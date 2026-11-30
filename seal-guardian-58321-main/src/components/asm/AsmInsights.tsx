@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { AlertOctagon, AlertTriangle, ChevronDown, ChevronRight, CircleCheck, Info, Loader2, Package, Search } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -237,7 +238,7 @@ export function AsmSchemes() {
 /* ---------------- POSM ---------------- */
 
 type PosmRow = {
-    store_id: string; store_name: string; city: string | null; sent: Record<string, number>; items_sent: number;
+    store_id: string; store_name: string; city: string | null; store_brands?: string | null; sent: Record<string, number>; items_sent: number;
     frp: { sent: number; limit: number | null; pending: number }; jacket: { sent: number; limit: number | null; pending: number };
     approval: "within" | "reached" | "over" | "new_open" | "new_used"; approval_label: string; plant_open: number; overdue: number; last_sent: string | null;
     low_sales: { frp: number; jackets: number; warranties: number } | null;
@@ -285,7 +286,7 @@ export function AsmPosm() {
                         {list.map(r => (
                             <tr key={r.store_id}>
                                 <td className="px-4 py-2.5">
-                                    <StoreLink id={r.store_id} name={r.store_name} onOpen={open} />
+                                    <StoreLink id={r.store_id} name={r.store_name} onOpen={open} /><StoreTypeTag b={r.store_brands} />
                                     <span className="block text-xs text-slate-400">{r.city}{r.items_sent ? ` · ${fmt(r.items_sent)} items in all` : " · nothing sent yet"}</span>
                                     {r.low_sales && <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-orange-50 px-1.5 py-0.5 text-[11px] font-semibold text-orange-800"><AlertTriangle className="h-3 w-3" />High POSM, low sales: {r.low_sales.warranties} warranties in 6 months</span>}
                                 </td>

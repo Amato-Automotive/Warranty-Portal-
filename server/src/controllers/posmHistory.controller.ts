@@ -143,10 +143,11 @@ export class POSMHistoryController {
     static async lines(req: AuthRequest, res: Response) {
         try {
             const [rows]: any = await db.query(
-                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name
+                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands
                    FROM posm_dispatch_history h LEFT JOIN vendor_details vd ON vd.id = h.store_id
                   WHERE h.deleted_at IS NULL ORDER BY COALESCE(h.dispatch_date, h.request_date) DESC, h.sheet_row`);
-            res.json({ success: true, lines: rows.map((r: any) => ({ ...readLine(r), portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null })) });
+            /* store_brands: the linked store's type (AF, AC, AFAC), for the tag beside its name (30 Nov). */
+            res.json({ success: true, lines: rows.map((r: any) => ({ ...readLine(r), portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null })) });
         } catch (error) {
             console.error('[POSM history] lines:', error);
             res.status(500).json({ success: false, error: 'Could not load the lines' });
@@ -286,7 +287,7 @@ export class POSMHistoryController {
     static async plantLines(req: AuthRequest, res: Response) {
         try {
             const [rows]: any = await db.query(
-                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, p.name AS updated_by_name, pr.ticket_id, pr.urgent AS req_urgent, pr.urgent_by AS req_urgent_by
+                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands, p.name AS updated_by_name, pr.ticket_id, pr.urgent AS req_urgent, pr.urgent_by AS req_urgent_by
                    FROM posm_dispatch_history h
                    LEFT JOIN vendor_details vd ON vd.id = h.store_id
                    LEFT JOIN profiles p ON p.id = h.updated_by
@@ -298,7 +299,7 @@ export class POSMHistoryController {
                 success: true, today,
                 lines: rows.map((r: any) => {
                     const l = readLine(r);
-                    return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today), urgent: Boolean(r.req_urgent), urgent_by: r.req_urgent_by ?? null };
+                    return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null, updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today), urgent: Boolean(r.req_urgent), urgent_by: r.req_urgent_by ?? null };
                 }),
             });
         } catch (error) {
@@ -376,7 +377,7 @@ export class POSMHistoryController {
     static async noidaDispatches(req: AuthRequest, res: Response) {
         try {
             const [rows]: any = await db.query(
-                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, pr.ticket_id
+                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands, pr.ticket_id
                    FROM posm_dispatch_history h LEFT JOIN vendor_details vd ON vd.id = h.store_id LEFT JOIN posm_requests pr ON pr.id = h.request_id
                   WHERE h.deleted_at IS NULL AND h.source = ? ORDER BY COALESCE(h.dispatch_date, h.request_date) DESC, h.sheet_row`, [NOIDA_SOURCE]);
             const groups = new Map<string, any>();
@@ -384,7 +385,7 @@ export class POSMHistoryController {
                 const l = readLine(r);
                 const key = noidaGroupKey(l);
                 const g = groups.get(key) ?? {
-                    key, line_ids: [] as string[], store_id: l.store_id, store_code: l.store_code, store_name: r.portal_store_name ? String(r.portal_store_name).trim() : l.sheet_store_name,
+                    key, line_ids: [] as string[], store_id: l.store_id, store_code: l.store_code, store_name: r.portal_store_name ? String(r.portal_store_name).trim() : l.sheet_store_name, store_brands: r.store_brands ?? null,
                     distributor: l.distributor, asm: l.asm, state: l.state, dispatch_date: l.dispatch_date, dispatched_by: l.dispatched_by, courier: l.courier, docket_no: l.docket_no,
                     delivery_date: l.delivery_date, status: l.status, remarks: l.remarks, items: {} as Record<string, number>, flags: [] as string[], tickets: [] as string[],
                 };

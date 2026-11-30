@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import api, { getErrorMessage } from "@/lib/api";
 import { formatToIST, cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
@@ -519,7 +520,7 @@ const AdminPOSMFull = () => {
                                 <button key={r.id} type="button" onClick={() => setSelectedId(r.id)}
                                     className={cn("w-full text-left p-4 space-y-1 hover:bg-slate-50", selectedId === r.id && "bg-orange-50/70 hover:bg-orange-50/70")}>
                                     <div className="flex items-start justify-between gap-2">
-                                        <p className="font-bold text-slate-800 leading-tight">{r.urgent && stage !== "done" ? <span className="mr-1.5 rounded bg-red-600 px-1.5 py-0.5 align-middle text-[10px] font-black uppercase text-white">Urgent</span> : null}{r.store_name}</p>
+                                        <p className="font-bold text-slate-800 leading-tight">{r.urgent && stage !== "done" ? <span className="mr-1.5 rounded bg-red-600 px-1.5 py-0.5 align-middle text-[10px] font-black uppercase text-white">Urgent</span> : null}{r.store_name}<StoreTypeTag b={r.allowed_brands} /></p>
                                         <span className="text-[11px] text-slate-400 whitespace-nowrap">{formatToIST(r.created_at)}</span>
                                     </div>
                                     <p className="text-[11px] text-slate-400">
@@ -551,7 +552,7 @@ const AdminPOSMFull = () => {
                                 <Button variant="ghost" size="icon" className="lg:hidden h-8 w-8 -ml-1" onClick={() => setSelectedId(null)} aria-label="Back to the list"><ChevronLeft className="h-5 w-5" /></Button>
                                 <div className="min-w-0">
                                     <p className="text-xs font-mono text-slate-400">{ticket.ticket_id} · {formatToIST(ticket.created_at)}</p>
-                                    <h2 className="text-xl font-black text-slate-800 leading-tight">{ticket.store_name}</h2>
+                                    <h2 className="text-xl font-black text-slate-800 leading-tight">{ticket.store_name}<StoreTypeTag b={ticket.allowed_brands} className="text-xs" /></h2>
                                     <p className="text-xs text-slate-500">
                                         {[ticket.store_city, ticket.store_state].filter(Boolean).join(", ")} · {brandsText(ticket.allowed_brands)}
                                         {ticket.created_by_role === 'admin' && <span className="text-purple-600"> · raised by {ticket.created_by_name || "an admin"}</span>}
