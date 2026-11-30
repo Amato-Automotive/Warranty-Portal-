@@ -77,7 +77,7 @@ const OPEN = (status: string) => !['Dispatched', 'In Transit', 'Delivered', 'Ret
  * Mark dispatch lines urgent, or not (30 Nov), by hand only: head office, the plant on its lines, on a line still to go out.
  * The plant and the Noida office see it first; the store never sees it.
  */
-function UrgentLines({ ids, urgent, by, onDone }: { ids: string[]; urgent: boolean; by?: string | null; onDone: (urgent: boolean) => void }) {
+function UrgentLines({ ids, urgent, by, onDone, className }: { ids: string[]; urgent: boolean; by?: string | null; onDone: (urgent: boolean) => void; className?: string }) {
     const { toast } = useToast();
     const [busy, setBusy] = useState(false);
     const flip = async () => {
@@ -87,7 +87,7 @@ function UrgentLines({ ids, urgent, by, onDone }: { ids: string[]; urgent: boole
         finally { setBusy(false); }
     };
     return (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-2">
+        <div className={cn("flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2", className)}>
             {urgent && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black uppercase text-white">Urgent</span>}
             {urgent && by && <span className="text-xs text-slate-600">Marked by {by}</span>}
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={flip} className={cn("ml-auto", !urgent && "border-red-200 text-red-700 hover:bg-red-50")}>
@@ -131,7 +131,7 @@ function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent
                         <textarea value={f.reason} onChange={set("reason")} rows={2} className={cn("w-full rounded-md border px-3 py-2 text-sm", needsReason ? "border-rose-400 bg-rose-50" : "border-slate-300")} /></Field>
                     <Field label="Remarks" className="sm:col-span-2"><textarea value={f.remarks} onChange={set("remarks")} rows={2} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" /></Field>
                     {l.urgent_on === "request" && OPEN(l.status) && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 sm:col-span-2">Urgent on request {l.ticket_id}{l.urgent_by ? ` · marked by ${l.urgent_by}` : ""}</p>}
-                    {canUrgent && l.urgent_on !== "request" && OPEN(l.status) && <UrgentLines ids={[l.id]} urgent={mark.urgent} by={mark.by} onDone={u => { setMark({ urgent: u, by: u ? "you" : null }); onSaved(); }} />}
+                    {canUrgent && l.urgent_on !== "request" && OPEN(l.status) && <UrgentLines className="sm:col-span-2" ids={[l.id]} urgent={mark.urgent} by={mark.by} onDone={u => { setMark({ urgent: u, by: u ? "you" : null }); onSaved(); }} />}
                     {l.address && <p className="text-xs text-slate-500 sm:col-span-2"><b>Send to:</b> {l.address}</p>}
                     {(l.dispatch_to || l.ticket_id) && <p className="text-xs text-slate-500 sm:col-span-2">{[l.dispatch_to, l.ticket_id ? `From POSM request ${l.ticket_id}: what you save here shows on the request too` : null].filter(Boolean).join(" · ")}</p>}
                 </div>
