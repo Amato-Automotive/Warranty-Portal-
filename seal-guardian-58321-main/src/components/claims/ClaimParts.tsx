@@ -10,7 +10,8 @@ import { compressImage, isCompressibleImage } from "@/lib/imageCompression";
 import { PhotoViewer } from "@/components/claims/PhotoViewer";
 import { CopyBtn, nodeText } from "@/components/claims/CopyButtons";
 import {
-    PROBLEMS, NEEDS_DESCRIPTION, STATUS, NOT_COVERED_LINE, AIRBAGS, trackerSteps, isPhoto, isVideo, day, vehicleText, useClaimComponents,
+    PROBLEMS, NEEDS_DESCRIPTION, STATUS, NOT_COVERED_LINE, AIRBAGS, trackerSteps, isPhoto, isVideo, day, vehicleText, useClaimComponents, useClaimPerforations, splitComponents,
+    type ComponentGroup,
     type Claim, type ClaimHistory, type ClaimStatus, type ClaimWarranty, type Vehicle,
 } from "@/lib/claims";
 
@@ -119,11 +120,15 @@ export const ProblemPicker = ({ options, value, onChange }: { options: string[];
 };
 
 export interface VehicleValue {
-    vehicle_make: string; vehicle_model: string; vehicle_year: string; airbags: '' | 'with' | 'sab' | 'without'; major_colour: string; minor_colour: string; component: string; component_remarks: string;
+    vehicle_make: string; vehicle_model: string; vehicle_year: string; airbags: '' | 'with' | 'sab' | 'without'; major_colour: string; minor_colour: string;
+    /** Several components joined with ", ". */
+    component: string; component_remarks: string;
+    /** Optional (30 Nov). */
+    perforation: string;
 }
-export const EMPTY_VEHICLE: VehicleValue = { vehicle_make: '', vehicle_model: '', vehicle_year: '', airbags: '', major_colour: '', minor_colour: '', component: '', component_remarks: '' };
+export const EMPTY_VEHICLE: VehicleValue = { vehicle_make: '', vehicle_model: '', vehicle_year: '', airbags: '', major_colour: '', minor_colour: '', component: '', component_remarks: '', perforation: '' };
 export const vehicleValueOf = (v: Vehicle | null | undefined): VehicleValue => ({
-    vehicle_make: v?.make ?? '', vehicle_model: v?.model ?? '', vehicle_year: v?.year ? String(v.year) : '', airbags: v?.airbags ?? '', major_colour: v?.major_colour ?? '', minor_colour: v?.minor_colour ?? '', component: v?.component ?? '', component_remarks: v?.component_remarks ?? '',
+    vehicle_make: v?.make ?? '', vehicle_model: v?.model ?? '', vehicle_year: v?.year ? String(v.year) : '', airbags: v?.airbags ?? '', major_colour: v?.major_colour ?? '', minor_colour: v?.minor_colour ?? '', component: v?.component ?? '', component_remarks: v?.component_remarks ?? '', perforation: v?.perforation ?? '',
 });
 const VEHICLE_YEARS = Array.from({ length: new Date().getFullYear() + 2 - 1990 }, (_, i) => String(new Date().getFullYear() + 1 - i));
 
@@ -147,6 +152,49 @@ function useVehicleLists() {
 }
 
 const OTHER = '__other';
+
+/**
+ * The components a request is for: one or several, ticked under their portions
+ * (front, rear, dicci). Folds to the chosen ones; anything already on the
+ * claim that has left the list stays and can be unticked.
+ */
+const ComponentPicker = ({ groups, value, onChange }: { groups: ComponentGroup[]; value: string; onChange: (v: string) => void }) => {
+    const chosen = splitComponents(value);
+    const [open, setOpen] = useState(!chosen.length);
+    const listed = new Set(groups.flatMap(g => g.items));
+    const extra = chosen.filter(c => !listed.has(c));
+    const all: ComponentGroup[] = extra.length ? [{ name: 'Already on the claim', items: extra }, ...groups] : groups;
+    const toggle = (c: string) => onChange((chosen.includes(c) ? chosen.filter(x => x !== c) : [...chosen, c]).join(', '));
+    return (
+        <div className="rounded-xl border border-gray-300 bg-white">
+            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+                className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-semibold">
+                <span className="min-w-0">
+                    {chosen.length ? <span className="text-gray-900">{chosen.join(', ')}</span> : <span className="text-gray-500">Request components (one or more)</span>}
+                </span>
+                <ChevronDown className={cn("h-4 w-4 shrink-0 text-gray-500 transition-transform", open && "rotate-180")} />
+            </button>
+            {open && (
+                <div className="space-y-3 border-t border-gray-100 px-3 pb-3 pt-2">
+                    {all.map(g => (
+                        <fieldset key={g.name || 'list'} className="space-y-1">
+                            {g.name && <legend className="text-[11px] font-bold uppercase tracking-wider text-gray-500">{g.name}</legend>}
+                            <div className="grid gap-1 sm:grid-cols-2">
+                                {g.items.map(c => (
+                                    <label key={c} className={cn("flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm",
+                                        chosen.includes(c) ? "border-orange-500 bg-orange-50 font-semibold text-gray-900" : "border-gray-200 text-gray-700")}>
+                                        <input type="checkbox" checked={chosen.includes(c)} onChange={() => toggle(c)} className="h-4 w-4 shrink-0 accent-orange-600" />{c}
+                                    </label>
+                                ))}
+                            </div>
+                        </fieldset>
+                    ))}
+                    {chosen.length > 0 && <button type="button" onClick={() => setOpen(false)} className="h-10 w-full rounded-lg bg-gray-900 text-sm font-bold text-white">Done · {chosen.length} chosen</button>}
+                </div>
+            )}
+        </div>
+    );
+};
 
 /** A list to pick from, with "Other" to type one that is not in it. */
 const PickOrType = ({ label, options, value, onChange, placeholder }: {
@@ -183,6 +231,7 @@ export const VehicleFields = ({ value, onChange, airbags, registered, plant = fa
 }) => {
     const lists = useVehicleLists();
     const components = useClaimComponents();
+    const perforations = useClaimPerforations();
     const models = Object.keys(lists.plant).length ? lists.plant : lists.models;
     const makes = Object.keys(models);
     const yearSelect = (
@@ -210,16 +259,15 @@ export const VehicleFields = ({ value, onChange, airbags, registered, plant = fa
                         <Input value={value.major_colour} onChange={e => onChange({ ...value, major_colour: e.target.value })} placeholder="Major colour" maxLength={40} className="h-12 rounded-xl" aria-label="Major colour" />
                         <Input value={value.minor_colour} onChange={e => onChange({ ...value, minor_colour: e.target.value })} placeholder="Minor colour" maxLength={40} className="h-12 rounded-xl" aria-label="Minor colour" />
                     </div>
+                    {components.length > 0 && <ComponentPicker groups={components} value={value.component} onChange={component => onChange({ ...value, component })} />}
+                    {/* Optional: the cover's perforation, from the admin's list. */}
+                    <select value={value.perforation} aria-label="Perforation (optional)" onChange={e => onChange({ ...value, perforation: e.target.value })}
+                        className="h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm font-semibold">
+                        <option value="">Perforation (optional)</option>
+                        {(value.perforation && !perforations.includes(value.perforation) ? [value.perforation, ...perforations] : perforations).map(p => <option key={p} value={p}>{p}</option>)}
+                    </select>
                     {components.length > 0 && (
                         <>
-                            <select value={value.component} aria-label="Request component" onChange={e => onChange({ ...value, component: e.target.value })}
-                                className="h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm font-semibold">
-                                <option value="">Request component</option>
-                                {value.component && !components.some(g => g.items.includes(value.component)) && <option value={value.component}>{value.component}</option>}
-                                {components.map(g => g.name
-                                    ? <optgroup key={g.name} label={g.name}>{g.items.map(c => <option key={c} value={c}>{c}</option>)}</optgroup>
-                                    : g.items.map(c => <option key={c} value={c}>{c}</option>))}
-                            </select>
                             <Textarea value={value.component_remarks} onChange={e => onChange({ ...value, component_remarks: e.target.value })} rows={2} maxLength={500}
                                 className="rounded-xl" placeholder="Remarks" aria-label="Remarks" />
                         </>
@@ -303,6 +351,7 @@ export const ClaimDetails = ({ c }: { c: Claim }) => (
     <dl className="grid grid-cols-[90px_1fr] gap-x-3 gap-y-1.5 text-sm">
         <dt className="text-gray-500">Vehicle</dt><dd className="font-semibold text-gray-900">{vehicleText(c.vehicle) ?? '—'}</dd>
         {c.vehicle?.component && <><dt className="text-gray-500">Component</dt><dd className="font-semibold text-gray-900">{c.vehicle.component}</dd></>}
+        {c.vehicle?.perforation && <><dt className="text-gray-500">Perforation</dt><dd className="font-semibold text-gray-900">{c.vehicle.perforation}</dd></>}
         {c.vehicle?.component_remarks && <><dt className="text-gray-500">Remarks</dt><dd className="text-gray-700 break-words">{c.vehicle.component_remarks}</dd></>}
         <dt className="text-gray-500">Issue</dt><dd className="font-semibold text-gray-900">{c.problem_text}{c.kind === 'alteration' ? ' (alteration)' : ''}</dd>
         {c.description && <><dt className="text-gray-500">Details</dt><dd className="text-gray-700 break-words">{c.description}</dd></>}

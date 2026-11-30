@@ -20,7 +20,7 @@ export interface ClaimHistory {
     by_role: 'customer' | 'vendor' | 'admin'; by_name?: string | null; undone?: boolean;
 }
 
-export interface Vehicle { material?: string | null; component?: string | null; component_remarks?: string | null; make: string; model: string; year?: number | null; airbags: 'with' | 'sab' | 'without' | null; major_colour?: string | null; minor_colour?: string | null; photo?: string | null }
+export interface Vehicle { material?: string | null; component?: string | null; component_remarks?: string | null; perforation?: string | null; make: string; model: string; year?: number | null; airbags: 'with' | 'sab' | 'without' | null; major_colour?: string | null; minor_colour?: string | null; photo?: string | null }
 
 export interface Claim {
     id: number;
@@ -101,6 +101,8 @@ export interface ClaimWarranty {
     asks_airbags: boolean;
     /** An old (pre-portal) warranty of this store. */
     old?: boolean;
+    /** Which old portal an old warranty came from: Autoform's (AF) or Autocruze's (AC). */
+    brand?: 'AF' | 'AC';
     /** Old warranty with no cover type recorded: head office confirms the cover. */
     cover_unknown?: boolean;
     purchase_date?: string | null;
@@ -272,6 +274,23 @@ export function useClaimComponents(refresh?: unknown): ComponentGroup[] {
     }, [refresh]);
     return list;
 }
+
+/** The perforations until the admin saves a list of their own (30 Nov). */
+export const DEFAULT_PERFORATIONS = ['A1 Perfo', 'A4 Perfo', 'TNT (Through N Through)', 'Volt Perfo'] as const;
+
+/** The perforations a seat cover claim may name (optional), read again when `refresh` changes; the defaults until a list is saved. */
+export function useClaimPerforations(refresh?: unknown): string[] {
+    const [list, setList] = useState<string[]>([...DEFAULT_PERFORATIONS]);
+    useEffect(() => {
+        let alive = true;
+        api.get('/settings/public/claim_perforations').then(r => { const saved = parseNames(r.data?.value); if (alive) setList(saved.length ? saved : [...DEFAULT_PERFORATIONS]); }).catch(() => {});
+        return () => { alive = false; };
+    }, [refresh]);
+    return list;
+}
+
+/** The components on a claim one by one: kept as one text joined with ", ". */
+export const splitComponents = (v: string | null | undefined) => [...new Set(String(v ?? '').split(',').map(x => x.trim()).filter(Boolean))];
 
 /** The couriers until the admin saves a list of their own. */
 export const DEFAULT_COURIERS = ['TRACKON COURIER', 'SHREE MARUTI COURIER', 'SHREE MAHAVIR COURIER', 'JETLINE COURIER'] as const;

@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import { readBrand } from '../services/oldWarrantyGroups.js';
 import db from '../config/database.js';
 import { modelList } from '../services/carModels.js';
 import { PLANT_VEHICLES, parseVehicles } from '../services/plantVehicles.js';
@@ -11,7 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { APP_URL, UPLOADS_BASE_DIR, urlToDiskPath } from '../config/localUpload.js';
 import {
-    applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, stepText, waitingOn, readVehicle, readProblem, asksAirbags, parseMaterials, readMaterial, readComponent, parseComponentGroups,
+    applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, stepText, waitingOn, readVehicle, readProblem, asksAirbags, parseMaterials, readMaterial, readComponent, readPerforation, DEFAULT_PERFORATIONS, parseComponentGroups,
     STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED,
     type Actor, type ClaimAction, type ClaimStatus, type FlowClaim, type PlantRight, type Who,
 } from '../services/claimFlow.js';
@@ -84,7 +85,7 @@ function snapshotOf(w: any) {
         registration_number: w.registration_number || d.carRegistration || null,
         warranty_type: w.warranty_type, cover_start: cov.start, cover_end: w.__cover_unknown ? null : cov.end,
         fitted_store: d.storeName || null,
-        ...(w.__old ? { source: 'old_portal' } : {}),
+        ...(w.__old ? { source: 'old_portal', old_brand: w.__brand ?? 'AF' } : {}),
         ...(w.__cover_unknown ? { cover_unknown: true } : {}),
     };
 }
@@ -118,16 +119,16 @@ function oldAsWarranty(o: any) {
         customer_name: o.customer_name, customer_phone: o.customer_mobile, customer_email: o.customer_email || null,
         product_type: 'seat-cover', product_details: JSON.stringify({ productName: o.product_name, storeName: o.store_name }),
         vendor_details_id: o.store_id, car_make: null, car_model: null, registration_number: null,
-        __old: true, __cover_unknown: coverUnknown,
+        __old: true, __cover_unknown: coverUnknown, __brand: o.brand ?? 'AF',
     };
 }
 function oldCard(o: any) {
     const w = oldAsWarranty(o);
-    const card: any = { ...warrantyCard(w), old: true, purchase_date: istDay(o.purchase_date) };
+    const card: any = { ...warrantyCard(w), old: true, brand: o.brand ?? 'AF', purchase_date: istDay(o.purchase_date) };
     if (w.__cover_unknown) Object.assign(card, { covered: false, cover_unknown: true, cover_end: null, why: 'Cover not recorded: head office confirms it', problems: problemsFor('seat-cover', true) });
     return card;
 }
-const OLD_COLS = 'id, uid, customer_name, customer_email, customer_mobile, product_name, warranty_type, purchase_date, store_name, store_id, created_at';
+const OLD_COLS = 'id, uid, customer_name, customer_email, customer_mobile, product_name, warranty_type, purchase_date, store_name, store_id, created_at, brand';
 /** Cover now of one old warranty: covered, over, or not recorded (blank type). */
 function oldCover(o: any): 'covered' | 'over' | 'not_recorded' {
     if (!warrantyYears(o.warranty_type)) return 'not_recorded';
@@ -145,8 +146,13 @@ async function oldWarrantiesOf(storeIds: string[], query: any) {
     const cover = ['covered', 'over', 'not_recorded'].includes(String(query.cover)) ? String(query.cover) : null;
     const page = Math.max(1, Math.min(500, Number(query.page) || 1));
     const counts = { covered: 0, over: 0, not_recorded: 0 };
-    if (!storeIds.length) return { total: 0, found: 0, page, pages: 1, years: [] as { year: number; n: number }[], cover: counts, stores: [] as any[], warranties: [] as any[] };
-    const [all]: any = await db.query('SELECT id, store_id, warranty_type, purchase_date, created_at FROM old_warranties_seatcovers WHERE store_id IN (?)', [storeIds]);
+    const brand = readBrand(query.brand);
+    const brands = { AF: 0, AC: 0 } as Record<string, number>;
+    if (!storeIds.length) return { total: 0, found: 0, page, pages: 1, years: [] as { year: number; n: number }[], cover: counts, brands, stores: [] as any[], warranties: [] as any[] };
+    const [every]: any = await db.query('SELECT id, store_id, warranty_type, purchase_date, created_at, brand FROM old_warranties_seatcovers WHERE store_id IN (?)', [storeIds]);
+    for (const o of every) brands[o.brand === 'AC' ? 'AC' : 'AF']++;
+    /* Counts follow the brand chosen (both when none). */
+    const all = brand ? every.filter((o: any) => (o.brand ?? 'AF') === brand) : every;
     const byYear = new Map<number, number>();
     const byStore = new Map<string, { n: number; covered: number; over: number; not_recorded: number; first: string | null; last: string | null }>();
     const coverOf = new Map<number, string>();
@@ -162,6 +168,7 @@ async function oldWarrantiesOf(storeIds: string[], query: any) {
     }
     const ids = query.store && storeIds.includes(String(query.store)) ? [String(query.store)] : storeIds;
     const where = ['store_id IN (?)']; const params: unknown[] = [ids];
+    if (brand) { where.push('brand = ?'); params.push(brand); }
     if (year) { where.push('YEAR(purchase_date) = ?'); params.push(year); }
     if (cover) {
         const pick = all.filter((o: any) => coverOf.get(Number(o.id)) === cover && ids.includes(String(o.store_id))).map((o: any) => Number(o.id));
@@ -177,16 +184,20 @@ async function oldWarrantiesOf(storeIds: string[], query: any) {
     const [rows]: any = await db.query(`SELECT ${OLD_COLS} FROM old_warranties_seatcovers WHERE ${W} ORDER BY purchase_date DESC, id DESC LIMIT 50 OFFSET ${(page - 1) * 50}`, params);
     return {
         total: all.length, found: Number(t.n), page, pages: Math.max(1, Math.ceil(Number(t.n) / 50)),
-        years: [...byYear].sort((a, b) => a[0] - b[0]).map(([year, n]) => ({ year, n })), cover: counts,
+        years: [...byYear].sort((a, b) => a[0] - b[0]).map(([year, n]) => ({ year, n })), cover: counts, brands,
         stores: [...byStore].map(([store_id, s]) => ({ store_id, ...s })),
         warranties: rows.map((o: any) => ({ ...oldCard(o), store_id: String(o.store_id) })),
     };
 }
 
-/** One of this store's old warranties by UID, or null. */
-async function oldWarrantyOf(storeId: string, uid: string) {
+/**
+ * One of this store's old warranties by UID, or null. The two old portals
+ * reused numbers, so the brand picks between an Autoform and an Autocruze
+ * warranty with the same UID (Autoform when not given).
+ */
+async function oldWarrantyOf(storeId: string, uid: string, brand?: string | null) {
     if (!uid) return null;
-    const [rows]: any = await db.execute(`SELECT ${OLD_COLS} FROM old_warranties_seatcovers WHERE uid = ? AND store_id = ? LIMIT 1`, [uid, storeId]);
+    const [rows]: any = await db.execute(`SELECT ${OLD_COLS} FROM old_warranties_seatcovers WHERE uid = ? AND store_id = ? ORDER BY brand = ? DESC LIMIT 1`, [uid, storeId, brand === 'AC' ? 'AC' : 'AF']);
     return rows[0] ?? null;
 }
 
@@ -325,6 +336,13 @@ async function claimMaterials(): Promise<string[]> {
     return parseMaterials(r[0]?.setting_value);
 }
 
+/** The perforations a seat cover claim may name (Admin › Claims › Perforation); the defaults until a list is saved. */
+async function claimPerforations(): Promise<string[]> {
+    const [r]: any = await db.execute("SELECT setting_value FROM system_settings WHERE setting_key = 'claim_perforations'");
+    const saved = parseMaterials(r[0]?.setting_value);
+    return saved.length ? saved : [...DEFAULT_PERFORATIONS];
+}
+
 async function loadClaim(id: unknown) {
     const [rows]: any = await db.execute('SELECT * FROM warranty_claims WHERE id = ?', [Number(id) || 0]);
     return rows[0] ? fromRow(rows[0]) : null;
@@ -446,7 +464,7 @@ async function claimComponents(): Promise<string[]> {
 }
 
 /** The claim's own fields from what was sent, checked against its warranty. */
-function readNew(w: any, b: any, materials: string[], components: string[]): { problem: string; description: string | null; vehicle: any } | { error: string } {
+function readNew(w: any, b: any, materials: string[], components: string[], perforations: string[]): { problem: string; description: string | null; vehicle: any } | { error: string } {
     if (w.status !== 'validated') return { error: 'Warranty is not approved yet' };
     const cov = coverage(w);
     /* An old warranty with no cover recorded may still be claimed; head office confirms the cover (decided 28 Nov). */
@@ -458,7 +476,9 @@ function readNew(w: any, b: any, materials: string[], components: string[]): { p
     if ('error' in m) return m;
     const k = readComponent(b, w.product_type, components);
     if ('error' in k) return k;
-    return { ...p, vehicle: { ...vehicle, material: m.material, component: k.component, component_remarks: k.component_remarks } };
+    const pf = readPerforation(b, w.product_type, perforations);
+    if ('error' in pf) return pf;
+    return { ...p, vehicle: { ...vehicle, material: m.material, component: k.component, component_remarks: k.component_remarks, perforation: pf.perforation } };
 }
 
 /** Creates a claim on a warranty; the caller has checked who may raise it. */
@@ -511,7 +531,7 @@ export default class ClaimsController {
             const [ws]: any = await db.execute('SELECT * FROM warranty_registrations WHERE uid = ? AND user_id = ? LIMIT 1', [String(b.warranty_uid ?? ''), req.user!.id]);
             const w = ws[0];
             if (!w) return bad(res, 'Warranty not found on your account', 404);
-            const fields = readNew(w, b, await claimMaterials(), await claimComponents());
+            const fields = readNew(w, b, await claimMaterials(), await claimComponents(), await claimPerforations());
             if ('error' in fields) return bad(res, fields.error);
             const media = filesOf(req, 'media');
             if (!media.some(isPhoto)) return bad(res, 'Add at least one photo of the problem');
@@ -680,12 +700,14 @@ export default class ClaimsController {
             if (!v) return bad(res, 'Store not found', 404);
             const b = req.body ?? {};
             const [ws]: any = await db.execute('SELECT * FROM warranty_registrations WHERE uid = ? LIMIT 1', [String(b.warranty_uid ?? '')]);
-            const old = ws[0] ? null : await oldWarrantyOf(String(v.id), String(b.warranty_uid ?? ''));
+            /* An old warranty, when the form says so, is looked up first: its UID can also be a new registration's. */
+            const oldBrand = readBrand(b.warranty_brand);
+            const old = ws[0] && !oldBrand ? null : await oldWarrantyOf(String(v.id), String(b.warranty_uid ?? ''), oldBrand);
             const w = ws[0] ?? (old ? oldAsWarranty(old) : null);
             if (!w) return bad(res, 'Warranty not found', 404);
             /* An old warranty with no cover recorded: head office confirms the cover before deciding. */
             if ((w as any).__cover_unknown) b.remarks = ['Old portal warranty, cover not recorded: please confirm the cover.', String(b.remarks ?? '').trim()].filter(Boolean).join(' ');
-            const fields = readNew(w, b, await claimMaterials(), await claimComponents());
+            const fields = readNew(w, b, await claimMaterials(), await claimComponents(), await claimPerforations());
             if ('error' in fields) return bad(res, fields.error);
             const media = filesOf(req, 'media');
             if (!media.some(isPhoto)) return bad(res, 'Add at least one photo of the problem');
@@ -779,7 +801,8 @@ export default class ClaimsController {
             const depots = dp.map((r: any) => ({ value: String(r.name), name: String(r.name), n: Number(r.n) }));
             const who = whoOf(req);
             return ok(res, {
-                claims: cs.map(fromRow).map((c: any) => view(c, who)), counts, stores, depots,
+                /* The list never shows the timeline (the claim's own page loads it), so it is left out: about an eighth of the payload. */
+                claims: cs.map(fromRow).map((c: any) => { const { history: _h, ...rest } = view(c, who) as any; return rest; }), counts, stores, depots,
                 total: Object.entries(counts).reduce((a, [k, v]) => (k === 'change' ? a : a + v), 0),
                 rights: who.rights ?? [],
             });
@@ -882,6 +905,8 @@ export default class ClaimsController {
                 if ('error' in k) return bad(res, k.error);
                 input.component = k.component ?? undefined; input.component_remarks = k.component_remarks ?? '';
                 if (input.component === undefined) delete input.component;
+                const pf = readPerforation(input, c.product_type, await claimPerforations(), c.vehicle?.perforation);
+                if ('error' in pf) return bad(res, pf.error);
             }
             // The plant changes it in the list or on the claim; a change must still be from the list.
             if (action === 'edit' && input.material !== undefined) {
@@ -891,6 +916,10 @@ export default class ClaimsController {
             if (action === 'edit' && (input.component !== undefined || input.component_remarks !== undefined)) {
                 const k = readComponent(input, c.product_type, await claimComponents(), c.vehicle);
                 if ('error' in k) return bad(res, k.error);
+            }
+            if (['edit', 'verify', 'change', 'resend'].includes(action) && input.perforation !== undefined) {
+                const pf = readPerforation(input, c.product_type, await claimPerforations(), c.vehicle?.perforation);
+                if ('error' in pf) return bad(res, pf.error);
             }
             const r = applyClaimAction({ ...c, trail: c.trail ?? [] }, action, who, input);
             if ('error' in r) return bad(res, r.error);

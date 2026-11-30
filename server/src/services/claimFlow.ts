@@ -49,8 +49,10 @@ export interface Vehicle {
     make: string; model: string; airbags: 'with' | 'sab' | 'without' | null;
     /** The seat cover's material, from the admin's list. */
     material?: string | null;
-    /** The component the request is for, from the admin's list, and the requester's remarks on it. */
+    /** The components the request is for, from the admin's list (several joined with ", "), and the requester's remarks on them. */
     component?: string | null;
+    /** The seat cover's perforation, from the admin's list; optional (30 Nov). */
+    perforation?: string | null;
     component_remarks?: string | null;
     /** The model year, when given. */
     year?: number | null;
@@ -290,10 +292,34 @@ export function readMaterial(input: ClaimInput, productType: string | null | und
 export function readComponent(input: ClaimInput, productType: string | null | undefined, list: string[], current?: { component?: string | null; component_remarks?: string | null } | null): { component: string | null; component_remarks: string | null } | { error: string } {
     const keep = { component: current?.component ?? null, component_remarks: current?.component_remarks ?? null };
     if (!asksAirbags(productType) || !list.length) return keep;
-    const chosen = input.component !== undefined ? text(input.component, 80) : keep.component ?? '';
-    if (!chosen || !(list.includes(chosen) || chosen === keep.component)) return { error: 'Choose the component' };
+    /* Several may be chosen (30 Nov): each must be on the list, or already on the claim. */
+    const had = splitComponents(keep.component);
+    const chosen = input.component !== undefined ? splitComponents(input.component) : had;
+    if (!chosen.length || chosen.some(c => !list.includes(c) && !had.includes(c))) return { error: 'Choose the component' };
     const remarks = input.component_remarks !== undefined ? text(input.component_remarks, 500) : keep.component_remarks ?? '';
-    return { component: chosen, component_remarks: remarks || null };
+    return { component: joinComponents(chosen), component_remarks: remarks || null };
+}
+
+/** The components on a claim, one by one: stored as one text joined with ", " (no component name has a comma). */
+export function splitComponents(v: unknown): string[] {
+    const list = Array.isArray(v) ? v : String(v ?? '').split(',');
+    return [...new Set(list.map(x => String(x ?? '').trim().slice(0, 80)).filter(Boolean))].slice(0, 30);
+}
+export const joinComponents = (list: string[]) => (list.length ? list.join(', ').slice(0, 1000) : null);
+
+/** The perforations until the admin saves a list of their own (30 Nov). */
+export const DEFAULT_PERFORATIONS = ['A1 Perfo', 'A4 Perfo', 'TNT (Through N Through)', 'Volt Perfo'];
+
+/**
+ * The seat cover's perforation: optional, from the admin's list (or the
+ * defaults). Not sent keeps what the claim has; empty clears it.
+ */
+export function readPerforation(input: ClaimInput, productType: string | null | undefined, list: string[], current?: string | null): { perforation: string | null } | { error: string } {
+    if (input.perforation === undefined || !asksAirbags(productType)) return { perforation: current ?? null };
+    const chosen = text(input.perforation, 60);
+    if (!chosen) return { perforation: null };
+    if (!list.includes(chosen) && chosen !== current) return { error: 'Choose the perforation from the list' };
+    return { perforation: chosen };
 }
 
 /** A new claim's issue and description, or why they are not complete. */
@@ -329,7 +355,7 @@ function correctDetails(c: FlowClaim, input: ClaimInput): { patch: Partial<Claim
         if (vehicleText(v) !== vehicleText(c.vehicle)) {
             changes.push(`Vehicle: ${vehicleText(c.vehicle)} → ${vehicleText(v)}`);
             // A correction keeps the vehicle's photo.
-            patch.vehicle = { ...v, photo: c.vehicle?.photo ?? null, material: c.vehicle?.material ?? null, component: c.vehicle?.component ?? null, component_remarks: c.vehicle?.component_remarks ?? null };
+            patch.vehicle = { ...v, photo: c.vehicle?.photo ?? null, material: c.vehicle?.material ?? null, component: c.vehicle?.component ?? null, component_remarks: c.vehicle?.component_remarks ?? null, perforation: c.vehicle?.perforation ?? null };
         }
     }
     if (input.material !== undefined && (patch.vehicle ?? c.vehicle)) {
@@ -341,11 +367,19 @@ function correctDetails(c: FlowClaim, input: ClaimInput): { patch: Partial<Claim
     }
     if ((input.component !== undefined || input.component_remarks !== undefined) && (patch.vehicle ?? c.vehicle)) {
         const base = (patch.vehicle ?? c.vehicle)!;
-        const component = input.component !== undefined ? text(input.component, 80) || null : base.component ?? null;
+        const component = input.component !== undefined ? joinComponents(splitComponents(input.component)) : base.component ?? null;
         const remarks = input.component_remarks !== undefined ? text(input.component_remarks, 500) || null : base.component_remarks ?? null;
         if (component !== (base.component ?? null)) changes.push(`Component: ${base.component || '(none)'} → ${component || '(none)'}`);
         if (remarks !== (base.component_remarks ?? null)) changes.push(`Component remarks: ${base.component_remarks || '(none)'} → ${remarks || '(none)'}`);
         if (changes.length && (component !== (base.component ?? null) || remarks !== (base.component_remarks ?? null))) patch.vehicle = { ...base, component, component_remarks: remarks };
+    }
+    if (input.perforation !== undefined && (patch.vehicle ?? c.vehicle)) {
+        const base = (patch.vehicle ?? c.vehicle)!;
+        const perforation = text(input.perforation, 60) || null;
+        if (perforation !== (base.perforation ?? null)) {
+            changes.push(`Perforation: ${base.perforation || '(none)'} → ${perforation || '(none)'}`);
+            patch.vehicle = { ...base, perforation };
+        }
     }
     if (input.problem !== undefined && input.problem !== c.problem) {
         const problem = String(input.problem);
@@ -492,7 +526,7 @@ const snap = (c: FlowClaim): ClaimSnapshot => ({
 });
 
 /** The detail fields a change sends, as text, leaving out what was not sent. */
-const DETAIL_FIELDS = ['vehicle_make', 'vehicle_model', 'vehicle_year', 'airbags', 'major_colour', 'minor_colour', 'component', 'component_remarks', 'problem', 'description'];
+const DETAIL_FIELDS = ['vehicle_make', 'vehicle_model', 'vehicle_year', 'airbags', 'major_colour', 'minor_colour', 'component', 'component_remarks', 'perforation', 'problem', 'description'];
 const detailFields = (input: ClaimInput): Record<string, string> =>
     Object.fromEntries(DETAIL_FIELDS.filter(k => input[k] !== undefined).map(k => [k, String(input[k] ?? '')]));
 const photoLine = (n: number) => n ? [`${n} photo${n === 1 ? '' : 's'} added`] : [];

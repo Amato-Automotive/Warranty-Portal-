@@ -19,6 +19,8 @@ type OldWarranty = ClaimWarranty & { old: true; purchase_date: string | null };
 type Data = {
     total: number; found: number; page: number; pages: number; claims_live: boolean;
     years: { year: number; n: number }[]; cover: { covered: number; over: number; not_recorded: number };
+    /** How many from each old portal (all of them, whatever is filtered). */
+    brands?: { AF: number; AC: number };
     warranties: OldWarranty[];
 };
 
@@ -69,6 +71,8 @@ export function FranchiseOldWarranties() {
     const [q, setQ] = useState("");
     const [query, setQuery] = useState("");
     const [year, setYear] = useState("");
+    /* Autoform's old portal, Autocruze's, or both (30 Nov). */
+    const [brand, setBrand] = useState<"" | "AF" | "AC">("");
     const [page, setPage] = useState(1);
     const [d, setD] = useState<Data | null>(null);
     const [loading, setLoading] = useState(true);
@@ -78,11 +82,11 @@ export function FranchiseOldWarranties() {
     useEffect(() => { const t = setTimeout(() => { setQuery(q.trim()); setPage(1); }, 400); return () => clearTimeout(t); }, [q]);
     useEffect(() => {
         setLoading(true);
-        api.get("/claims/store/old-warranties", { params: { ...(query ? { q: query } : {}), ...(year ? { year } : {}), page } })
+        api.get("/claims/store/old-warranties", { params: { ...(query ? { q: query } : {}), ...(year ? { year } : {}), ...(brand ? { brand } : {}), page } })
             .then(r => setD(r.data))
             .catch(e => toast({ title: "Could not load your old warranties", description: getErrorMessage(e, "Try again"), variant: "destructive" }))
             .finally(() => setLoading(false));
-    }, [query, year, page, toast]);
+    }, [query, year, brand, page, toast]);
 
     if (raising) return (
         <StoreRaise preset={raising} backLabel="Old warranties" onBack={() => setRaising(null)} onDone={c => { setRaising(null); setSent(c); }} />
@@ -127,6 +131,16 @@ export function FranchiseOldWarranties() {
                 </div>
             )}
 
+            {d?.brands && d.brands.AF > 0 && d.brands.AC > 0 && (
+                <div className="flex flex-wrap gap-2" role="tablist" aria-label="Old portal">
+                    {([["", "All", d.brands.AF + d.brands.AC], ["AF", "Autoform", d.brands.AF], ["AC", "Autocruze", d.brands.AC]] as const).map(([k, l, n]) => (
+                        <button key={k || "all"} type="button" role="tab" aria-selected={brand === k} onClick={() => { setBrand(k); setPage(1); }}
+                            className={cn("rounded-full px-4 py-1.5 text-sm font-semibold", brand === k ? "bg-gray-900 text-white" : "bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50")}>
+                            {l} <span className="tabular-nums opacity-75">{fmt(n)}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[220px] flex-1"><Search className="absolute left-3 top-3.5 h-4 w-4 text-gray-400" />
                     <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Customer name, mobile or UID" className="h-11 rounded-xl pl-9" aria-label="Search by customer name, mobile or UID" /></div>
@@ -144,7 +158,7 @@ export function FranchiseOldWarranties() {
                         <li key={w.uid + (w.purchase_date ?? "")} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
                             <div className="min-w-0 flex-1">
                                 <p className="text-sm font-semibold text-gray-900">{w.customer_name || "—"} <span className="font-normal tabular-nums text-gray-500">{w.customer_phone}</span></p>
-                                <p className="text-xs text-gray-600">{[w.product_name, w.warranty_type, `bought ${day(w.purchase_date)}`].filter(Boolean).join(" · ")}</p>
+                                <p className="text-xs text-gray-600">{w.brand === "AC" && <span className="mr-1.5 rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-bold text-sky-800">Autocruze</span>}{[w.product_name, w.warranty_type, `bought ${day(w.purchase_date)}`].filter(Boolean).join(" · ")}</p>
                                 <p className="font-mono text-[11px] text-gray-400">UID {w.uid}</p>
                             </div>
                             <div className="flex items-center gap-2">

@@ -103,7 +103,7 @@ function OldList({ storeId, store, onClearStore, onOpenStore, cover, onCover, sh
                                     </td>
                                 )}
                                 <td className="px-3 py-2.5 text-xs text-slate-700">{w.customer_name || "—"}{w.customer_phone && <span className="block font-mono text-slate-500">{w.customer_phone}</span>}</td>
-                                <td className="px-3 py-2.5 text-xs text-slate-700">{w.product_name || "—"}{w.warranty_type && <span className="block text-slate-400">{w.warranty_type}</span>}</td>
+                                <td className="px-3 py-2.5 text-xs text-slate-700">{w.brand === "AC" && <span className="mr-1 rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-bold text-sky-800">Autocruze</span>}{w.product_name || "—"}{w.warranty_type && <span className="block text-slate-400">{w.warranty_type}</span>}</td>
                                 <td className="px-3 py-2.5 text-xs"><OldCover w={w} /></td>
                             </tr>
                         ))}

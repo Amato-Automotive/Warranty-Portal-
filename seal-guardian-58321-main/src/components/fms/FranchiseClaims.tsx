@@ -344,7 +344,8 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
         if (asksMaterial && !material) return toast({ variant: "destructive", title: "Choose the material" });
         setSending(true);
         try {
-            const fd = await claimForm({ warranty_uid: w.uid, problem, description, remarks, ...vehicle, ...(asksMaterial ? { material } : {}) }, { media, vehicle_photo: vehiclePhoto });
+            /* An old warranty says which old portal it is from: Autoform's and Autocruze's reused UIDs. */
+            const fd = await claimForm({ warranty_uid: w.uid, ...(w.old ? { warranty_brand: w.brand ?? 'AF' } : {}), problem, description, remarks, ...vehicle, ...(asksMaterial ? { material } : {}) }, { media, vehicle_photo: vehiclePhoto });
             const r = await api.post('/claims/store', fd);
             toast({ title: `Claim ${r.data.claim.claim_no} sent to the plant`, description: 'The customer is told too.' });
             onDone(r.data.claim);
@@ -413,15 +414,19 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
                 <>
                     <FormStep n={2} title="Vehicle" done={!!(vehicle.vehicle_make && vehicle.vehicle_model && (!w.asks_airbags || (vehicle.airbags && vehicle.major_colour && (!components.length || vehicle.component))))}>
                         <VehicleFields value={vehicle} onChange={setVehicle} airbags={w.asks_airbags} registered={w.car} plant />
-                        <VehiclePhoto files={vehiclePhoto} onChange={setVehiclePhoto} />
                     </FormStep>
                     <FormStep n={3} title="Issue" done={!!problem}>
                         <ProblemPicker options={options} value={problem} onChange={setProblem} />
                         <Textarea value={description} onChange={e => setDescription(e.target.value)} rows={3} className="rounded-xl"
                             placeholder={NEEDS_DESCRIPTION.includes(problem) ? 'Describe the problem (needed)' : 'What the customer says (optional)'} />
                     </FormStep>
-                    <FormStep n={4} title="Photos" note="At least one photo" done={photoCount > 0}>
-                        <FilePicker files={media} onChange={setMedia} max={6} />
+                    {/* All the photos in one place: the seat cover and the problem, then the vehicle (30 Nov). */}
+                    <FormStep n={4} title="Photos" note="At least one photo of the problem" done={photoCount > 0}>
+                        <div className="space-y-1.5">
+                            <p className="text-sm font-semibold">{w.product_type === "seat-cover" ? "Seat cover and the problem *" : "The problem *"}</p>
+                            <FilePicker files={media} onChange={setMedia} max={6} hint="A close-up of the problem and one of the whole seat or part." />
+                        </div>
+                        <VehiclePhoto files={vehiclePhoto} onChange={setVehiclePhoto} />
                     </FormStep>
                     <FormStep n={5} title="Your remarks for the plant" done={!!remarks.trim()}>
                         <Textarea value={remarks} onChange={e => setRemarks(e.target.value)} rows={3} className="rounded-xl" placeholder="What you checked and what is needed" />
