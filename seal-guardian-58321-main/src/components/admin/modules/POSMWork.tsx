@@ -1,7 +1,7 @@
 import { storeMatches } from "@/lib/storeSearch";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import { Flame, Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -70,11 +70,37 @@ const Field = ({ label, children, className }: { label: string; children: React.
 /* ---------------- Plant ---------------- */
 
 /** urgent: its request was marked urgent by the ASM or head office (the list puts these first). */
-type PlantLine = HistoryLine & { portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null };
+type PlantLine = HistoryLine & { portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
+const OPEN = (status: string) => !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(status);
+
+/**
+ * Mark dispatch lines urgent, or not (30 Nov), by hand only: head office, the plant on its lines, on a line still to go out.
+ * The plant and the Noida office see it first; the store never sees it.
+ */
+function UrgentLines({ ids, urgent, by, onDone }: { ids: string[]; urgent: boolean; by?: string | null; onDone: (urgent: boolean) => void }) {
+    const { toast } = useToast();
+    const [busy, setBusy] = useState(false);
+    const flip = async () => {
+        setBusy(true);
+        try { await api.put("/posm/admin/history/urgent", { line_ids: ids, urgent: !urgent }); toast({ title: urgent ? "No longer urgent" : "Marked urgent" }); onDone(!urgent); }
+        catch (e) { toast({ title: "Could not change it", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
+        finally { setBusy(false); }
+    };
+    return (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-2">
+            {urgent && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black uppercase text-white">Urgent</span>}
+            {urgent && by && <span className="text-xs text-slate-600">Marked by {by}</span>}
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={flip} className={cn("ml-auto", !urgent && "border-red-200 text-red-700 hover:bg-red-50")}>
+                {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Flame className="mr-1.5 h-3.5 w-3.5" />}{urgent ? "Not urgent any more" : "Mark urgent"}
+            </Button>
+        </div>
+    );
+}
 const isUrgentOpen = (l: PlantLine) => Boolean(l.urgent) && !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(l.status);
 
 /** The plant's part of a line: status, dates, docket, courier, reason, remarks. */
-function PlantEdit({ l, onClose, onSaved }: { l: PlantLine; onClose: () => void; onSaved: () => void }) {
+function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent: boolean; onClose: () => void; onSaved: () => void }) {
+    const [mark, setMark] = useState({ urgent: l.urgent_on === "line", by: l.urgent_on === "line" ? l.urgent_by ?? null : null });
     const { toast } = useToast();
     const [f, setF] = useState({
         status: l.status, expected_dispatch: l.expected_dispatch ?? "", dispatch_date: l.dispatch_date ?? "", docket_no: l.docket_no ?? "", courier: l.courier ?? "", reason: l.reason ?? "", remarks: l.remarks ?? "",
@@ -104,6 +130,8 @@ function PlantEdit({ l, onClose, onSaved }: { l: PlantLine; onClose: () => void;
                     <Field label={needsReason ? "Reason (hold / delay / status change): needed" : "Reason (hold / delay / status change)"} className="sm:col-span-2">
                         <textarea value={f.reason} onChange={set("reason")} rows={2} className={cn("w-full rounded-md border px-3 py-2 text-sm", needsReason ? "border-rose-400 bg-rose-50" : "border-slate-300")} /></Field>
                     <Field label="Remarks" className="sm:col-span-2"><textarea value={f.remarks} onChange={set("remarks")} rows={2} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" /></Field>
+                    {l.urgent_on === "request" && OPEN(l.status) && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 sm:col-span-2">Urgent on request {l.ticket_id}{l.urgent_by ? ` · marked by ${l.urgent_by}` : ""}</p>}
+                    {canUrgent && l.urgent_on !== "request" && OPEN(l.status) && <UrgentLines ids={[l.id]} urgent={mark.urgent} by={mark.by} onDone={u => { setMark({ urgent: u, by: u ? "you" : null }); onSaved(); }} />}
                     {l.address && <p className="text-xs text-slate-500 sm:col-span-2"><b>Send to:</b> {l.address}</p>}
                     {(l.dispatch_to || l.ticket_id) && <p className="text-xs text-slate-500 sm:col-span-2">{[l.dispatch_to, l.ticket_id ? `From POSM request ${l.ticket_id}: what you save here shows on the request too` : null].filter(Boolean).join(" · ")}</p>}
                 </div>
@@ -224,7 +252,7 @@ function PlantOrder({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     );
 }
 
-export function PlantTab({ canEdit, canOrder }: { canEdit: boolean; canOrder: boolean }) {
+export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: boolean; canOrder: boolean; canUrgent?: boolean }) {
     const { toast } = useToast();
     const [lines, setLines] = useState<PlantLine[] | null>(null);
     const [depot, setDepot] = useState("all");
@@ -297,7 +325,7 @@ export function PlantTab({ canEdit, canOrder }: { canEdit: boolean; canOrder: bo
                     <Button variant="outline" size="sm" disabled={(page + 1) * PAGE >= shown.length} onClick={() => setPage(p => p + 1)}>Next</Button>
                 </span>
             </div>
-            {editing && <PlantEdit l={editing} onClose={() => setEditing(null)} onSaved={load} />}
+            {editing && <PlantEdit l={editing} canUrgent={canUrgent} onClose={() => setEditing(null)} onSaved={load} />}
             {ordering && <PlantOrder onClose={() => setOrdering(false)} onSaved={load} />}
         </div>
     );
@@ -311,11 +339,13 @@ interface Dispatch {
     key: string; line_ids: string[]; store_id: string | null; store_code: string | null; store_name: string | null; store_brands?: string | null; distributor: string | null; asm: string | null; state: string | null;
     dispatch_date: string | null; dispatched_by: string | null; courier: string | null; docket_no: string | null; delivery_date: string | null; status: string; remarks: string | null;
     items: Record<string, number>; flags: string[]; tickets?: string[];
+    urgent?: boolean; urgent_by?: string | null;
 }
 
 /** One Noida office dispatch: its details and a quantity per item. New when `d` is null. */
 function NoidaEdit({ d, onClose, onSaved }: { d: Dispatch | null; onClose: () => void; onSaved: () => void }) {
     const { toast } = useToast();
+    const [mark, setMark] = useState({ urgent: Boolean(d?.urgent), by: d?.urgent_by ?? null });
     const [store, setStore] = useState<Store | null>(null);
     const [f, setF] = useState({
         dispatch_date: d?.dispatch_date ?? istToday(), dispatched_by: d?.dispatched_by ?? "", courier: d?.courier ?? "", docket_no: d?.docket_no ?? "",
@@ -371,6 +401,7 @@ function NoidaEdit({ d, onClose, onSaved }: { d: Dispatch | null; onClose: () =>
                     </div>
                     <Field label="Remarks"><Input value={f.remarks} onChange={set("remarks")} className="h-9" /></Field>
                 </div>
+                {d && OPEN(d.status) && <UrgentLines ids={d.line_ids} urgent={mark.urgent} by={mark.by} onDone={u => { setMark({ urgent: u, by: u ? "you" : null }); onSaved(); }} />}
                 <DialogFooter className="gap-2 sm:justify-between">
                     {d ? <Button variant="ghost" className="text-rose-600" disabled={saving} onClick={remove}><Trash2 className="mr-1.5 h-4 w-4" />Remove dispatch</Button> : <span />}
                     <span className="flex gap-2">
@@ -420,9 +451,9 @@ export function NoidaTab({ canEdit }: { canEdit: boolean }) {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {page_.map(d => (
-                            <tr key={d.key} onClick={() => canEdit && setEditing(d)} className={cn(canEdit && "cursor-pointer hover:bg-orange-50/40", !d.store_id && "bg-rose-50/40")}>
+                            <tr key={d.key} onClick={() => canEdit && setEditing(d)} className={cn(canEdit && "cursor-pointer hover:bg-orange-50/40", !d.store_id && "bg-rose-50/40", d.urgent && OPEN(d.status) && "bg-red-50/50")}>
                                 <td className={cn(td, "whitespace-nowrap")}>{shortDate(d.dispatch_date)}</td>
-                                <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{d.store_name}<StoreTypeTag b={d.store_brands} />{!d.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{d.tickets?.map(t => <span key={t} className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {t}</span>)}</td>
+                                <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{d.urgent && OPEN(d.status) && <span className="mb-0.5 block w-fit rounded bg-red-600 px-1 text-[10px] font-black uppercase text-white" title={d.urgent_by ? `Marked by ${d.urgent_by}` : undefined}>Urgent</span>}{d.store_name}<StoreTypeTag b={d.store_brands} />{!d.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{d.tickets?.map(t => <span key={t} className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {t}</span>)}</td>
                                 <td className={cn(td, "font-mono")}>{d.store_code}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{d.distributor}</td><td className={cn(td, "min-w-[100px]")}>{d.asm}</td><td className={td}>{d.state}</td>
                                 <td className={td}>{d.dispatched_by}</td><td className={td}>{d.courier}</td><td className={cn(td, "font-mono")}>{d.docket_no}</td>

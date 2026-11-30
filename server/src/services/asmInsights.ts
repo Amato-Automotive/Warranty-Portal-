@@ -9,6 +9,8 @@ import { APPROVAL_LABEL, DEFAULT_SETTINGS, isPending, isSent, summarise, type Ap
 export interface PLine {
     id: string; store_id: string; source: string; item: string; qty: number; status: string;
     request_date: string | null; dispatch_date: string | null; expected_dispatch: string | null; reason: string | null;
+    /** Marked urgent on the line (head office or the ASM); never shown to the store. */
+    urgent?: boolean; urgent_by?: string | null;
 }
 
 const isPlant = (s: string) => /^Plant\b/i.test(s);

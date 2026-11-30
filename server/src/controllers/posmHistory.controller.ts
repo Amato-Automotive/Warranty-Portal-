@@ -5,6 +5,7 @@ import db from '../config/database.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { vendorRepository } from '../repositories/vendor.repository.js';
 import { ActivityLogService } from '../services/activity-log.service.js';
+import { urgentBy } from './posm.controller.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
     APPROVAL_LABEL, DEFAULT_LIMITS, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
@@ -45,7 +46,7 @@ const day = (v: unknown) => {
 };
 
 const LINE_COLS = `id, source, store_id, store_code, sheet_store_name, city, state, distributor, asm, item, design, major_colour, minor_colour, brand, store_kind,
-    qty, status, request_date, dispatch_date, delivery_date, expected_dispatch, status_changed_on, courier, docket_no, dispatched_by, reason, remarks, address, match_note, flags, updated_at, request_id, request_line, dispatch_to, dispatch_group`;
+    qty, status, request_date, dispatch_date, delivery_date, expected_dispatch, status_changed_on, courier, docket_no, dispatched_by, reason, remarks, address, match_note, flags, updated_at, request_id, request_line, dispatch_to, dispatch_group, urgent, urgent_by`;
 
 const readLine = (r: any) => ({
     id: r.id, source: r.source, store_id: r.store_id ? String(r.store_id) : null, store_code: r.store_code, sheet_store_name: r.sheet_store_name,
@@ -57,7 +58,12 @@ const readLine = (r: any) => ({
     flags: json<LineFlag[]>(r.flags, []), updated_at: r.updated_at,
     request_id: r.request_id ?? null, request_line: r.request_line ?? null, dispatch_to: r.dispatch_to ?? null, ticket_id: r.ticket_id ?? null,
     dispatch_group: r.dispatch_group ?? null,
+    /* Marked on the line itself; never shown to the store. */
+    urgent: Boolean(r.urgent), urgent_by: r.urgent_by ?? null,
 });
+
+/** A line still to go out: urgent only matters until then. */
+const OPEN_SQL = `h.status NOT IN ('Dispatched', 'In Transit', 'Delivered', 'Return')`;
 
 const readSettings = (r: any): StoreSettings => r
     ? { store_type: r.store_type === 'new' ? 'new' : 'old', type_assumed: Boolean(r.type_assumed), frp_limit: Number(r.frp_limit), jacket_limit: Number(r.jacket_limit) }
@@ -293,13 +299,16 @@ export class POSMHistoryController {
                    LEFT JOIN profiles p ON p.id = h.updated_by
                    LEFT JOIN posm_requests pr ON pr.id = h.request_id
                   WHERE h.deleted_at IS NULL AND h.source LIKE 'Plant%'
-                  ORDER BY (pr.urgent = 1 AND h.status NOT IN ('Dispatched', 'In Transit', 'Delivered')) DESC, COALESCE(h.request_date, h.dispatch_date) DESC, h.sheet_row`);
+                  ORDER BY ((pr.urgent = 1 OR h.urgent = 1) AND ${OPEN_SQL}) DESC, COALESCE(h.request_date, h.dispatch_date) DESC, h.sheet_row`);
             const today = istToday();
             res.json({
                 success: true, today,
                 lines: rows.map((r: any) => {
                     const l = readLine(r);
-                    return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null, updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today), urgent: Boolean(r.req_urgent), urgent_by: r.req_urgent_by ?? null };
+                    return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null, updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today),
+                        /* Urgent on the line, else through its request; urgent_on says which, as only the line's own mark can be changed here. */
+                        urgent: l.urgent || Boolean(r.req_urgent), urgent_by: l.urgent ? l.urgent_by : r.req_urgent_by ?? null,
+                        urgent_on: l.urgent ? 'line' : r.req_urgent ? 'request' : null };
                 }),
             });
         } catch (error) {
@@ -379,7 +388,7 @@ export class POSMHistoryController {
             const [rows]: any = await db.query(
                 `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands, pr.ticket_id
                    FROM posm_dispatch_history h LEFT JOIN vendor_details vd ON vd.id = h.store_id LEFT JOIN posm_requests pr ON pr.id = h.request_id
-                  WHERE h.deleted_at IS NULL AND h.source = ? ORDER BY COALESCE(h.dispatch_date, h.request_date) DESC, h.sheet_row`, [NOIDA_SOURCE]);
+                  WHERE h.deleted_at IS NULL AND h.source = ? ORDER BY (h.urgent = 1 AND ${OPEN_SQL}) DESC, COALESCE(h.dispatch_date, h.request_date) DESC, h.sheet_row`, [NOIDA_SOURCE]);
             const groups = new Map<string, any>();
             for (const r of rows) {
                 const l = readLine(r);
@@ -388,7 +397,9 @@ export class POSMHistoryController {
                     key, line_ids: [] as string[], store_id: l.store_id, store_code: l.store_code, store_name: r.portal_store_name ? String(r.portal_store_name).trim() : l.sheet_store_name, store_brands: r.store_brands ?? null,
                     distributor: l.distributor, asm: l.asm, state: l.state, dispatch_date: l.dispatch_date, dispatched_by: l.dispatched_by, courier: l.courier, docket_no: l.docket_no,
                     delivery_date: l.delivery_date, status: l.status, remarks: l.remarks, items: {} as Record<string, number>, flags: [] as string[], tickets: [] as string[],
+                    urgent: false, urgent_by: null as string | null,
                 };
+                if (l.urgent && !g.urgent) { g.urgent = true; g.urgent_by = l.urgent_by; }
                 if ((l as any).ticket_id && !g.tickets.includes((l as any).ticket_id)) g.tickets.push((l as any).ticket_id);
                 g.line_ids.push(l.id);
                 g.items[l.item] = (g.items[l.item] ?? 0) + l.qty;
@@ -501,6 +512,45 @@ export class POSMHistoryController {
             res.json({ success: true, report });
         } catch (error: any) {
             res.status(error?.message?.includes('already running') ? 409 : 500).json({ success: false, error: error?.message || 'Could not sync with the sheets' });
+        }
+    }
+
+    /**
+     * Mark dispatch lines urgent, or not, so the plant or the Noida office sends them first (30 Nov).
+     * Only ever by hand: nothing is marked urgent on its own.
+     * PUT /api/posm/admin/history/urgent (head office, or the plant on its own lines) and /api/asm-portal/posm-lines/urgent (the store's ASM,
+     * own stores' lines only) — { line_ids: string[], urgent: boolean }. Stores never see the mark.
+     */
+    static async setLinesUrgent(req: AuthRequest, res: Response) {
+        try {
+            const ids = [...new Set((Array.isArray(req.body?.line_ids) ? req.body.line_ids : []).map((x: unknown) => String(x)).filter((x: string) => /^\d+$/.test(x)))].slice(0, 200);
+            if (!ids.length) return res.status(400).json({ success: false, error: 'No lines picked' });
+            const urgent = req.body?.urgent === true;
+            const isAsm = req.user?.role === 'asm';
+            let asmName: string | null = null;
+            const [rows]: any = await db.query('SELECT h.id, h.store_id, h.item, h.source, vd.asm_id FROM posm_dispatch_history h LEFT JOIN vendor_details vd ON vd.id = h.store_id WHERE h.id IN (?) AND h.deleted_at IS NULL', [ids]);
+            if (rows.length !== ids.length) return res.status(404).json({ success: false, error: 'Line not found' });
+            if (isAsm) {
+                const [[a]]: any = await db.execute('SELECT id, name FROM asms WHERE profile_id = ? LIMIT 1', [req.user!.id]);
+                if (!a || rows.some((r: any) => String(r.asm_id ?? '') !== String(a.id))) return res.status(404).json({ success: false, error: 'Line not found' });
+                asmName = a.name ?? null;
+            }
+            /* The plant switch alone (no POSM / Noida office edit): its own depot lines only, marked as the plant. */
+            const perms = (req.user as any)?.permissions ?? {};
+            const plantOnly = !isAsm && !(req.user as any)?.isSuperAdmin && !perms.posm?.write && !perms.posm_noida?.write;
+            if (plantOnly && rows.some((r: any) => !/^Plant/i.test(String(r.source ?? '')))) return res.status(403).json({ success: false, error: 'The plant can mark its own lines only' });
+            const name = (req.user as any)?.name;
+            const by = !urgent ? null : plantOnly ? `Plant${name ? ` · ${name}` : ''}`.slice(0, 120) : urgentBy(req, isAsm ? 'asm' : 'admin', asmName);
+            await db.query('UPDATE posm_dispatch_history SET urgent = ?, urgent_by = ?, urgent_at = ? WHERE id IN (?)', [urgent ? 1 : 0, by, urgent ? new Date() : null, ids]);
+            await ActivityLogService.log({
+                adminId: req.user!.id, adminName: (req.user as any)?.name, adminEmail: (req.user as any)?.email,
+                actionType: urgent ? 'POSM_LINE_MARKED_URGENT' : 'POSM_LINE_URGENT_REMOVED', targetType: 'POSM_DISPATCH_LINE', targetId: ids.join(','),
+                details: { by: isAsm ? 'asm' : plantOnly ? 'plant' : 'admin', lines: ids, items: rows.map((r: any) => r.item) }, ipAddress: req.ip || req.socket?.remoteAddress,
+            }).catch(() => {});
+            res.json({ success: true, urgent, urgent_by: by });
+        } catch (error) {
+            console.error('[POSM history] urgent:', error);
+            res.status(500).json({ success: false, error: 'Could not change it' });
         }
     }
 

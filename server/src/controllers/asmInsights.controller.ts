@@ -67,11 +67,12 @@ async function schemesFor(storeIds: Set<string>) {
 async function posmFor(ids: string[], today: string) {
     if (!ids.length) return { rows: [], lines: [] as PLine[] };
     const [rows]: any = await db.query(
-        `SELECT id, store_id, source, item, qty, status, request_date, dispatch_date, expected_dispatch, reason
+        `SELECT id, store_id, source, item, qty, status, request_date, dispatch_date, expected_dispatch, reason, urgent, urgent_by
            FROM posm_dispatch_history WHERE store_id IN (?) AND deleted_at IS NULL`, [ids]);
     const lines: PLine[] = rows.map((r: any) => ({
         id: String(r.id), store_id: String(r.store_id), source: r.source, item: r.item, qty: Number(r.qty) || 0, status: r.status,
         request_date: day(r.request_date), dispatch_date: day(r.dispatch_date), expected_dispatch: day(r.expected_dispatch), reason: r.reason ?? null,
+        urgent: Boolean(r.urgent), urgent_by: r.urgent_by ?? null,
     }));
     const [set]: any = await db.query('SELECT * FROM posm_store_settings WHERE store_id IN (?)', [ids]);
     const settings = new Map<string, StoreSettings>(set.map((s: any) => [String(s.store_id), {

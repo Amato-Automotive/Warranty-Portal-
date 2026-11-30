@@ -30,6 +30,9 @@ export interface HistoryLine {
     portal_store_name?: string | null;
     /** The linked store's type: AF, AC or AFAC (30 Nov). */
     store_brands?: string | null;
+    /** Marked urgent on the line by head office or the ASM (30 Nov); never shown to the store. */
+    urgent?: boolean;
+    urgent_by?: string | null;
     /** A line made from a POSM request item. */
     request_id?: number | null; request_line?: number | null; ticket_id?: string | null; dispatch_to?: string | null;
 }

@@ -392,7 +392,7 @@ export function POSMHistory() {
             .sort((a, b) => Number(b.linked) - Number(a.linked) || a.store_name.localeCompare(b.store_name));
     }, [d, q, filter]);
 
-    if (!headOffice) return <div className="space-y-4"><SheetSyncBar /><PlantTab canEdit={canPlantEdit} canOrder={false} /></div>;
+    if (!headOffice) return <div className="space-y-4"><SheetSyncBar /><PlantTab canEdit={canPlantEdit} canOrder={false} canUrgent={canPlantEdit} /></div>;
     if (!d) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
     const t = d.totals;
     const typeText = (s: HistoryStoreRow) => s.settings.store_type === "new" ? "New" : s.settings.type_assumed ? "Old (assumed)" : "Old";
@@ -435,7 +435,7 @@ export function POSMHistory() {
             </div>
 
             {view === "noida" && <NoidaTab canEdit={canNoidaEdit} />}
-            {view === "plant" && <PlantTab canEdit={canPlantEdit} canOrder={canNoidaEdit} />}
+            {view === "plant" && <PlantTab canEdit={canPlantEdit} canOrder={canNoidaEdit} canUrgent={canPlantEdit || canNoidaEdit} />}
             {view === "unlinked" && <Unlinked onChanged={load} />}
             {view === "lines" && <AllDispatches onOpenStore={setOpen} />}
             {view === "stores" && <>

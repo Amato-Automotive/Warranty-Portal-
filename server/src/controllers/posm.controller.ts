@@ -56,8 +56,8 @@ const step = (req: AuthRequest, e: Omit<HistoryEntry, 'at' | 'by_role' | 'by' | 
     by: req.user?.id ?? null, by_name: (req.user as any)?.name ?? null,
 });
 
-/** Who marked a request urgent, as the plant sees it: "Ravi (ASM)" or "Head office · Name". */
-const urgentBy = (req: AuthRequest, role: 'admin' | 'asm' | 'franchise', asmName?: string | null) =>
+/** Who marked a request (or a dispatch line) urgent, as the plant sees it: "Ravi (ASM)" or "Head office · Name". */
+export const urgentBy = (req: AuthRequest, role: 'admin' | 'asm' | 'franchise', asmName?: string | null) =>
     (role === 'asm' ? `${asmName || (req.user as any)?.name || 'ASM'} (ASM)` : `Head office${(req.user as any)?.name ? ` · ${(req.user as any).name}` : ''}`).slice(0, 120);
 
 /** The item lists, as the admin last saved them (defaults until then). */
