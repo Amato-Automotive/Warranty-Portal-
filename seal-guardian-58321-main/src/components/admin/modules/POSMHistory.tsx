@@ -1,4 +1,5 @@
 import { storeMatches } from "@/lib/storeSearch";
+import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Link2, Loader2, Search, Trash2 } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
@@ -126,7 +127,7 @@ export function StoreDetail({ storeId, onClose, onChanged }: { storeId: string; 
             <DialogContent className="max-h-[92vh] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl sm:max-w-3xl">
                 {!d || !form ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div> : <>
                     <DialogHeader>
-                        <DialogTitle className="pr-8 text-lg font-black">{d.store.store_name}</DialogTitle>
+                        <DialogTitle className="pr-8 text-lg font-black">{d.store.store_name}<StoreTypeTag b={d.store.brand} /></DialogTitle>
                         <DialogDescription>{[d.store.store_code, d.store.city, d.store.state].filter(Boolean).join(" · ")}</DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4">
@@ -324,7 +325,7 @@ function AllDispatches({ onOpenStore }: { onOpenStore: (id: string) => void }) {
                                 <td className={cn(td, "whitespace-nowrap")}>{shortDate(l.dispatch_date)}</td>
                                 <td className={cn(td, "whitespace-nowrap font-mono", !l.store_id && "text-rose-600")}>{l.store_code}</td>
                                 <td className={cn(td, "min-w-[180px]")}>
-                                    <span className="font-semibold text-slate-900">{l.portal_store_name || l.sheet_store_name}</span>
+                                    <span className="font-semibold text-slate-900">{l.portal_store_name || l.sheet_store_name}</span><StoreTypeTag b={l.store_brands} />
                                     {l.portal_store_name && l.sheet_store_name && l.portal_store_name.toUpperCase() !== l.sheet_store_name.toUpperCase() && <span className="block text-slate-500">sheet: {l.sheet_store_name}</span>}
                                     {!l.store_id && <span className="block font-semibold text-rose-600">Not linked</span>}
                                     {l.flags.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{l.flags.map(f => <span key={f} className="rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">{FLAG_LABEL[f]}</span>)}</span>}
@@ -461,7 +462,7 @@ export function POSMHistory() {
                             {rows.map(s => (
                                 <tr key={s.key} onClick={() => s.store_id ? setOpen(s.store_id) : setView("unlinked")} className={cn("group cursor-pointer", s.linked ? "hover:bg-orange-50/40" : "bg-rose-50/40 hover:bg-rose-50")}>
                                     <td className={cn(td, "sticky left-0 z-10 min-w-[220px] max-w-[260px]", s.linked ? "bg-white group-hover:bg-orange-50" : "bg-rose-50")}>
-                                        <p className="font-semibold text-slate-900">{s.store_name}</p>
+                                        <p className="font-semibold text-slate-900">{s.store_name}{s.linked && <StoreTypeTag b={s.brand} />}</p>
                                         <p className="text-slate-500">{[s.store_code, s.city, s.state].filter(Boolean).join(" · ")}</p>
                                         <span className="flex flex-wrap gap-1">
                                             {!s.linked && <span className="rounded bg-rose-100 px-1 text-[10px] font-semibold text-rose-700">Not linked: link it</span>}

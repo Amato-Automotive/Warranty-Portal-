@@ -78,7 +78,7 @@ for (const r of rows) {
 }
 
 /* The portal's stores, by tidied name and by email (the store's, its login's, or its Autoform old entries') */
-const [vds]: any = await db.query(`SELECT vd.id, TRIM(vd.store_name) AS name, LOWER(TRIM(vd.store_email)) AS e, LOWER(TRIM(p.email)) AS pe FROM vendor_details vd LEFT JOIN profiles p ON p.id = vd.user_id`);
+const [vds]: any = await db.query(`SELECT vd.id, TRIM(vd.store_name) AS name, vd.allowed_brands AS brands, LOWER(TRIM(vd.store_email)) AS e, LOWER(TRIM(p.email)) AS pe FROM vendor_details vd LEFT JOIN profiles p ON p.id = vd.user_id`);
 const byTidy = new Map<string, any[]>();
 for (const v of vds) { const t = tidyStoreName(v.name ?? ''); if (t) byTidy.set(t, [...(byTidy.get(t) ?? []), v]); }
 const byLetters = new Map<string, any[]>();
@@ -89,6 +89,12 @@ for (const v of vds) { addEmail(v.e, v.id); addEmail(v.pe, v.id); }
 const [afg]: any = await db.query("SELECT LOWER(TRIM(store_email)) AS e, store_id FROM old_warranty_groups WHERE brand = 'AF' AND state = 'placed' AND store_email IS NOT NULL AND store_email <> ''");
 for (const g of afg) addEmail(g.e, g.store_id);
 const vName = new Map(vds.map((v: any) => [String(v.id), v.name]));
+/* Where Autoform's old entries under the same spelling went: the history that settles a name several stores share. */
+const [afNames]: any = await db.query("SELECT store_name, store_id FROM old_warranty_groups WHERE brand = 'AF' AND state = 'placed'");
+const afPlaced = new Map<string, Set<string>>();
+for (const g of afNames) { const l = letters(g.store_name ?? ''); if (l) afPlaced.set(l, (afPlaced.get(l) ?? new Set()).add(String(g.store_id))); }
+/* Other portal stores whose name holds this one ("Car fashion" in "Gudu car fashion"): then the name alone does not settle it. */
+const alsoFits = (l: string, except: string) => vds.filter((v: any) => String(v.id) !== except && l.length >= 4 && letters(v.name ?? '').includes(l));
 
 /* Suggestions for a name with no exact match: most shared words, or one name inside the other */
 /* Two words that are the same but for a typo or two ("gayatri" / "gaytri"). */
@@ -147,10 +153,19 @@ for (const g of groups.values()) {
     }
     /* Same letters as one store: placed. Else the same name without trade words, when what is left is long enough to be telling ("chaudhary libas", not "om"). */
     const same = byLetters.get(g.key.slice(5)) ?? [];
-    if (same.length === 1) { plans.push({ id, key: g.key, name, email, rows: g.rows, state: 'placed', store_id: String(same[0].id), grade: 'exact', candidates: [], note, exists: false }); continue; }
+    if (same.length === 1) {
+        const only = String(same[0].id);
+        const others = alsoFits(g.key.slice(5), only);
+        const history = afPlaced.get(g.key.slice(5));
+        /* Placed when no other store fits; or Autoform's entries under this name all went to this store; or it sells Autocruze (AC, AF+AC) and none of the others does (30 Nov). */
+        const sellsAc = (v: any) => v.brands === 'AC' || v.brands === 'AFAC';
+        if (!others.length || (history?.size === 1 && history.has(only)) || (sellsAc(same[0]) && !others.some(sellsAc))) { plans.push({ id, key: g.key, name, email, rows: g.rows, state: 'placed', store_id: only, grade: 'exact', candidates: [], note, exists: false }); continue; }
+        plans.push({ id, key: g.key, name, email, rows: g.rows, state: 'open', store_id: null, grade: 'unsure', candidates: [{ id: only, why: 'same name' }, ...others.slice(0, 3).map((v: any) => ({ id: String(v.id), why: 'name fits too' }))], note, exists: false });
+        continue;
+    }
     const tidy = tidyStoreName(name);
     const close = same.length ? [] : byTidy.get(tidy) ?? [];
-    if (close.length === 1 && tidy.replace(/s/g, '').length >= 7) { plans.push({ id, key: g.key, name, email, rows: g.rows, state: 'placed', store_id: String(close[0].id), grade: 'tidy', candidates: [], note, exists: false }); continue; }
+    if (close.length === 1 && tidy.replace(/s/g, '').length >= 7 && !alsoFits(letters(name), String(close[0].id)).length) { plans.push({ id, key: g.key, name, email, rows: g.rows, state: 'placed', store_id: String(close[0].id), grade: 'tidy', candidates: [], note, exists: false }); continue; }
     const cands = same.length > 1 ? same.map((v: any) => ({ id: String(v.id), why: 'same name' })) : close.length ? close.map((v: any) => ({ id: String(v.id), why: 'same name without car, accessories…' })) : [...new Map([...inside(name), ...suggest(tidy)].map(c => [c.id, c])).values()];
     plans.push({ id, key: g.key, name, email, rows: g.rows, state: cands.length ? 'open' : 'no_store', store_id: null, grade: same.length > 1 ? 'several' : cands.length ? 'suggested' : 'none', candidates: cands.slice(0, 4), note, exists: false });
 }

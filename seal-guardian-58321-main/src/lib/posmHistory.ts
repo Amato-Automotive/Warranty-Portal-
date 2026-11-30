@@ -28,6 +28,8 @@ export interface HistoryLine {
     courier: string | null; docket_no: string | null; dispatched_by: string | null; reason: string | null; remarks: string | null; address?: string | null; match_note: string | null;
     flags: LineFlag[];
     portal_store_name?: string | null;
+    /** The linked store's type: AF, AC or AFAC (30 Nov). */
+    store_brands?: string | null;
     /** A line made from a POSM request item. */
     request_id?: number | null; request_line?: number | null; ticket_id?: string | null; dispatch_to?: string | null;
 }

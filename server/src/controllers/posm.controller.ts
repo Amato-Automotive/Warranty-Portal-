@@ -668,11 +668,11 @@ class POSMController {
             const d = await this.distributorOf(req.user!.id);
             if (!d) return res.status(403).json({ success: false, error: 'Only a distributor can do this' });
             const [rows]: any = await db.execute(
-                `SELECT DISTINCT vd.id, TRIM(vd.store_name) AS store_name, vd.store_code, vd.city FROM franchise_distributors fd
+                `SELECT DISTINCT vd.id, TRIM(vd.store_name) AS store_name, vd.store_code, vd.city, COALESCE(vd.allowed_brands, 'AF') AS store_brands FROM franchise_distributors fd
                    JOIN vendor_details vd ON vd.user_id = fd.franchise_user_id
                   WHERE fd.distributor_id = ? AND COALESCE(vd.is_franchise, 1) = 1 AND vd.user_id <> ?
                   ORDER BY store_name`, [d.id, req.user!.id]);
-            return res.json({ success: true, distributor: d.name, stores: rows.map((r: any) => ({ id: String(r.id), store_name: r.store_name, store_code: r.store_code ?? null, city: r.city ?? null })) });
+            return res.json({ success: true, distributor: d.name, stores: rows.map((r: any) => ({ id: String(r.id), store_name: r.store_name, store_code: r.store_code ?? null, city: r.city ?? null, store_brands: r.store_brands })) });
         } catch (error: any) {
             console.error('POSM distributor stores error:', error);
             return res.status(500).json({ success: false, error: 'Could not load your stores' });
@@ -715,7 +715,7 @@ class POSMController {
             if (!d) return res.status(403).json({ success: false, error: 'Only a distributor can do this' });
             const [rows]: any = await db.execute(
                 `SELECT r.id, r.ticket_id, r.requirement, r.status, r.items, r.created_by_role, creator.name AS created_by_name, r.created_at, r.updated_at, r.dispatch,
-                        vd.id AS store_id, TRIM(vd.store_name) AS store_name, vd.city
+                        vd.id AS store_id, TRIM(vd.store_name) AS store_name, vd.city, COALESCE(vd.allowed_brands, 'AF') AS store_brands
                    FROM posm_requests r JOIN vendor_details vd ON vd.id = r.franchise_id
                    LEFT JOIN profiles creator ON creator.id = r.created_by
                   WHERE vd.user_id IN (SELECT franchise_user_id FROM franchise_distributors WHERE distributor_id = ?) AND vd.user_id <> ?

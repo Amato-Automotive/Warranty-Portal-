@@ -1,4 +1,5 @@
 import { storeMatches } from "@/lib/storeSearch";
+import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
@@ -269,7 +270,7 @@ export function PlantTab({ canEdit, canOrder }: { canEdit: boolean; canOrder: bo
                                 <td className={cn(td, "whitespace-nowrap")}>{shortDate(l.request_date)}</td>
                                 <td className={td}>{DEPOT_LABEL[l.source] ?? l.source}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.distributor}</td>
-                                <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{isUrgentOpen(l) && <span className="mb-0.5 block w-fit rounded bg-red-600 px-1 text-[10px] font-black uppercase text-white" title={l.urgent_by ? `Marked by ${l.urgent_by}` : undefined}>Urgent</span>}{l.portal_store_name || l.sheet_store_name}{!l.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{l.ticket_id && <span className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {l.ticket_id}</span>}</td>
+                                <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{isUrgentOpen(l) && <span className="mb-0.5 block w-fit rounded bg-red-600 px-1 text-[10px] font-black uppercase text-white" title={l.urgent_by ? `Marked by ${l.urgent_by}` : undefined}>Urgent</span>}{l.portal_store_name || l.sheet_store_name}<StoreTypeTag b={l.store_brands} />{!l.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{l.ticket_id && <span className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {l.ticket_id}</span>}</td>
                                 <td className={td}>{l.store_kind}</td>
                                 <td className={cn(td, "whitespace-nowrap font-semibold")}>{l.item}</td>
                                 <td className={cn(td, "min-w-[110px]")}>{l.design}</td><td className={td}>{l.minor_colour}</td><td className={td}>{l.major_colour}</td>
@@ -307,7 +308,7 @@ export function PlantTab({ canEdit, canOrder }: { canEdit: boolean; canOrder: bo
 const NOIDA_ITEMS = POSM_ITEMS.filter(i => i !== "FRP" && i !== "Sample Jacket");
 
 interface Dispatch {
-    key: string; line_ids: string[]; store_id: string | null; store_code: string | null; store_name: string | null; distributor: string | null; asm: string | null; state: string | null;
+    key: string; line_ids: string[]; store_id: string | null; store_code: string | null; store_name: string | null; store_brands?: string | null; distributor: string | null; asm: string | null; state: string | null;
     dispatch_date: string | null; dispatched_by: string | null; courier: string | null; docket_no: string | null; delivery_date: string | null; status: string; remarks: string | null;
     items: Record<string, number>; flags: string[]; tickets?: string[];
 }
@@ -343,7 +344,7 @@ function NoidaEdit({ d, onClose, onSaved }: { d: Dispatch | null; onClose: () =>
         <Dialog open onOpenChange={v => { if (!v && !saving) onClose(); }}>
             <DialogContent className="max-h-[92vh] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl sm:max-w-2xl">
                 <DialogHeader>
-                    <DialogTitle className="pr-8 text-lg font-black">{d ? d.store_name : "New dispatch"}</DialogTitle>
+                    <DialogTitle className="pr-8 text-lg font-black">{d ? <>{d.store_name}<StoreTypeTag b={d.store_brands} /></> : "New dispatch"}</DialogTitle>
                     <DialogDescription>{d ? [d.store_code, d.distributor, d.state].filter(Boolean).join(" · ") : "Material sent from the Noida office to a store."}</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3">
@@ -421,7 +422,7 @@ export function NoidaTab({ canEdit }: { canEdit: boolean }) {
                         {page_.map(d => (
                             <tr key={d.key} onClick={() => canEdit && setEditing(d)} className={cn(canEdit && "cursor-pointer hover:bg-orange-50/40", !d.store_id && "bg-rose-50/40")}>
                                 <td className={cn(td, "whitespace-nowrap")}>{shortDate(d.dispatch_date)}</td>
-                                <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{d.store_name}{!d.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{d.tickets?.map(t => <span key={t} className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {t}</span>)}</td>
+                                <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{d.store_name}<StoreTypeTag b={d.store_brands} />{!d.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{d.tickets?.map(t => <span key={t} className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {t}</span>)}</td>
                                 <td className={cn(td, "font-mono")}>{d.store_code}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{d.distributor}</td><td className={cn(td, "min-w-[100px]")}>{d.asm}</td><td className={td}>{d.state}</td>
                                 <td className={td}>{d.dispatched_by}</td><td className={td}>{d.courier}</td><td className={cn(td, "font-mono")}>{d.docket_no}</td>

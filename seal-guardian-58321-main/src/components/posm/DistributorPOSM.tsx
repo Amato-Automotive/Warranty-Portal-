@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { Loader2, Plus, Search, Truck } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -17,10 +18,10 @@ import { POSMShop, requestForm } from "./POSMShop";
  * distributor raised it. Urgent is left to the ASM and head office.
  */
 
-type Store = { id: string; store_name: string; store_code: string | null; city: string | null };
+type Store = { id: string; store_name: string; store_code: string | null; city: string | null; store_brands?: string | null };
 type Req = {
     id: number; ticket_id: string; requirement: string; status: string | null; items: PosmLine[] | null; created_by_role: string; created_by_name: string | null;
-    created_at: string; store_id: string; store_name: string; city: string | null; dispatch: { courier?: string; tracking?: string } | null;
+    created_at: string; store_id: string; store_name: string; city: string | null; store_brands?: string | null; dispatch: { courier?: string; tracking?: string } | null;
 };
 const DONE = new Set(["delivered", "closed", "rejected"]);
 const tone = (s: string) => (s === "rejected" ? "bg-rose-50 text-rose-700" : DONE.has(s) ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800");
@@ -52,7 +53,7 @@ function RaiseForStore({ store, onClose, onRaised }: { store: Store; onClose: ()
         <Dialog open onOpenChange={o => { if (!o) onClose(); }}>
             <DialogContent className="flex max-h-[92vh] max-w-6xl flex-col gap-0 p-0">
                 <DialogHeader className="shrink-0 border-b border-gray-100 px-6 pb-4 pt-6">
-                    <DialogTitle className="text-base">POSM for {store.store_name}</DialogTitle>
+                    <DialogTitle className="text-base">POSM for {store.store_name}<StoreTypeTag b={store.store_brands} /></DialogTitle>
                     <DialogDescription className="text-xs">The store's own items and limits. It goes to head office as the store's request, marked as raised by you, and the store is told.</DialogDescription>
                 </DialogHeader>
                 <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
@@ -104,7 +105,7 @@ export function DistributorPOSM() {
                     return (
                         <li key={r.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-4 py-3">
                             <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold text-gray-900">{r.store_name}{r.city && <span className="font-normal text-gray-500"> · {r.city}</span>}</p>
+                                <p className="text-sm font-semibold text-gray-900">{r.store_name}<StoreTypeTag b={r.store_brands} />{r.city && <span className="font-normal text-gray-500"> · {r.city}</span>}</p>
                                 <p className="text-sm text-gray-700 line-clamp-2">{r.items?.length ? r.items.map(l => `${l.item_name} ×${l.approved_qty ?? l.qty}`).join(", ") : r.requirement}</p>
                                 <p className="text-[11px] text-gray-400">
                                     <span className="font-mono">{r.ticket_id}</span> · {formatToIST(r.created_at)} · raised by {raisedBy(r)}
@@ -128,7 +129,7 @@ export function DistributorPOSM() {
                     <ul className="max-h-80 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
                         {pickList.map(s => (
                             <li key={s.id}><button type="button" onClick={() => { setPicking(false); setPickQ(""); setRaiseFor(s); }} className="w-full px-3 py-2.5 text-left text-sm hover:bg-orange-50">
-                                <span className="block font-semibold text-gray-900">{s.store_name}</span><span className="block text-xs text-gray-500">{[s.store_code, s.city].filter(Boolean).join(" · ")}</span>
+                                <span className="block font-semibold text-gray-900">{s.store_name}<StoreTypeTag b={s.store_brands} /></span><span className="block text-xs text-gray-500">{[s.store_code, s.city].filter(Boolean).join(" · ")}</span>
                             </button></li>
                         ))}
                         {!pickList.length && <li className="px-3 py-6 text-center text-sm text-gray-500">No store matches.</li>}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { Loader2, Plus, Search } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -20,7 +21,7 @@ import { AsmPosm } from "./AsmInsights";
  * A ticket's chat and remarks live on the store's page; a row opens it.
  */
 
-type PickStore = { id: string; name: string; city: string | null; live: boolean };
+type PickStore = { id: string; name: string; city: string | null; live: boolean; brands?: string | null };
 const fmtDay = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
 const sentence = (v: string) => { const s = v.replace(/_/g, " ").trim(); return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(); };
 const raisedBy = (role: string, name: string | null) => (role === "admin" ? "Head office" : role === "asm" ? `${name || "ASM"} (you)` : role === "distributor" ? `${name || "Distributor"} (distributor)` : role === "customer" ? "Customer" : "Store");
@@ -42,7 +43,7 @@ function StorePicker({ open, title, onClose, onPick }: { open: boolean; title: s
     useEffect(() => {
         if (!open || stores) return;
         api.get("/asm-portal/stores").then(r => setStores((r.data.stores ?? []).map((s: any) => ({
-            id: String(s.vendor_details_id), name: displayName(String(s.store_name ?? "")), city: s.city ?? null, live: Boolean(s.is_verified && s.is_active),
+            id: String(s.vendor_details_id), name: displayName(String(s.store_name ?? "")), city: s.city ?? null, live: Boolean(s.is_verified && s.is_active), brands: s.store_brands ?? null,
         })).sort((a: PickStore, b: PickStore) => Number(b.live) - Number(a.live) || a.name.localeCompare(b.name)))).catch(() => setStores([]));
     }, [open, stores]);
     const list = useMemo(() => {
@@ -62,7 +63,7 @@ function StorePicker({ open, title, onClose, onPick }: { open: boolean; title: s
                     {list.map(s => (
                         <li key={s.id}>
                             <button type="button" onClick={() => { onPick(s); setQ(""); }} className="w-full px-3 py-2.5 text-left text-sm hover:bg-orange-50">
-                                <span className="block font-semibold text-slate-900">{s.name}</span>
+                                <span className="block font-semibold text-slate-900">{s.name}<StoreTypeTag b={s.brands} /></span>
                                 <span className="block text-xs text-slate-500">{[s.city, !s.live && "not live"].filter(Boolean).join(" · ")}</span>
                             </button>
                         </li>
@@ -76,7 +77,7 @@ function StorePicker({ open, title, onClose, onPick }: { open: boolean; title: s
 
 /* ---------------- POSM: sent to stores + requests ---------------- */
 
-type Request = { id: number; ticket_id: string; status: string; urgent: boolean; urgent_by: string | null; what: string; created_by_role: string; created_by_name: string | null; created: string | null; updated: string | null; store_id: string; store_name: string; city: string | null };
+type Request = { id: number; ticket_id: string; status: string; urgent: boolean; urgent_by: string | null; what: string; created_by_role: string; created_by_name: string | null; created: string | null; updated: string | null; store_id: string; store_name: string; city: string | null; store_brands?: string | null };
 const POSM_DONE = new Set(["delivered", "closed", "rejected"]);
 const reqTone = (s: string) => (s === "rejected" ? "bg-red-50 text-red-700" : POSM_DONE.has(s) ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800");
 
@@ -150,7 +151,7 @@ function PosmRequests({ reload }: { reload: number }) {
                         {list.map(r => (
                             <tr key={r.id} className={cn("cursor-pointer align-top hover:bg-slate-50/60", r.urgent && !POSM_DONE.has(r.status) && "bg-red-50/40")} onClick={() => open(r.store_id)} title="Open the store to see the request and its chat">
                                 <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold text-slate-900">{r.urgent && !POSM_DONE.has(r.status) && <span className="mb-0.5 block w-fit rounded bg-red-600 px-1 font-sans text-[10px] font-black uppercase text-white" title={r.urgent_by ? `Marked by ${r.urgent_by}` : undefined}>Urgent</span>}{r.ticket_id}<span className="block font-sans font-normal text-slate-400">{fmtDay(r.created)}</span></td>
-                                <td className="px-3 py-2.5"><span className="font-semibold text-slate-900">{displayName(r.store_name)}</span>{r.city && <span className="block text-xs text-slate-400">{r.city}</span>}</td>
+                                <td className="px-3 py-2.5"><span className="font-semibold text-slate-900">{displayName(r.store_name)}<StoreTypeTag b={r.store_brands} /></span>{r.city && <span className="block text-xs text-slate-400">{r.city}</span>}</td>
                                 <td className="max-w-[320px] px-3 py-2.5 text-xs text-slate-700">{r.what || "—"}</td>
                                 <td className="px-3 py-2.5 text-xs text-slate-600">{raisedBy(r.created_by_role, r.created_by_name)}</td>
                                 <td className="px-3 py-2.5 text-xs"><span className={cn("whitespace-nowrap rounded px-1.5 py-0.5 font-bold", reqTone(r.status))}>{STATUS_LABEL[r.status] ?? sentence(r.status)}</span></td>

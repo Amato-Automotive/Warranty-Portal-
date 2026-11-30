@@ -56,7 +56,7 @@ const STORE_GRIEVANCE = `(g.franchise_id = vd.id OR (g.source_type = 'franchise'
 
 const STORE_COLUMNS = `
     vd.id AS vendor_details_id, vd.user_id, vd.store_name, vd.store_code, vd.store_email,
-    vd.city, vd.state,
+    vd.city, vd.state, COALESCE(vd.allowed_brands, 'AF') AS store_brands,
     p.name AS contact_name, p.phone_number, p.email,
     COALESCE(vd.is_franchise, TRUE) AS is_franchise,
     COALESCE(vd.is_distributor, FALSE) AS is_distributor,

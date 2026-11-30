@@ -106,7 +106,7 @@ export class AsmInsightsController {
             const stores = await storesOfAsm(asmId);
             const names = new Map(stores.map((s: any) => [String(s.vendor_details_id), s]));
             const { rows } = await posmFor([...names.keys()], istToday());
-            res.json({ success: true, stores: rows.map(r => ({ ...r, store_name: String(names.get(r.store_id)?.store_name ?? '').trim(), city: names.get(r.store_id)?.city ?? null })) });
+            res.json({ success: true, stores: rows.map(r => ({ ...r, store_name: String(names.get(r.store_id)?.store_name ?? '').trim(), city: names.get(r.store_id)?.city ?? null, store_brands: names.get(r.store_id)?.store_brands ?? 'AF' })) });
         } catch (error) { fail(res, 'the POSM', error); }
     }
 
@@ -320,7 +320,7 @@ export class AsmInsightsController {
             if (!asmId) return res.status(403).json({ error: 'Your ASM account was not found' });
             const [rows]: any = await db.execute(
                 `SELECT r.id, r.ticket_id, r.requirement, r.status, r.items, r.urgent, r.urgent_by, r.created_by_role, creator.name AS created_by_name, r.created_at, r.updated_at,
-                        vd.id AS store_id, TRIM(vd.store_name) AS store_name, vd.city
+                        vd.id AS store_id, TRIM(vd.store_name) AS store_name, vd.city, COALESCE(vd.allowed_brands, 'AF') AS store_brands
                    FROM posm_requests r JOIN vendor_details vd ON vd.id = r.franchise_id
                    LEFT JOIN profiles creator ON creator.id = r.created_by
                   WHERE vd.asm_id = ? ORDER BY r.created_at DESC LIMIT 500`, [asmId]);
@@ -330,7 +330,7 @@ export class AsmInsightsController {
                     const items = json<any[] | null>(r.items, null);
                     return {
                         id: r.id, ticket_id: r.ticket_id, status: r.status ?? 'open', urgent: Boolean(r.urgent), urgent_by: r.urgent_by ?? null, created_by_role: r.created_by_role, created_by_name: r.created_by_name ?? null,
-                        created: day(r.created_at), updated: day(r.updated_at), store_id: String(r.store_id), store_name: r.store_name, city: r.city ?? null,
+                        created: day(r.created_at), updated: day(r.updated_at), store_id: String(r.store_id), store_name: r.store_name, city: r.city ?? null, store_brands: r.store_brands,
                         what: Array.isArray(items) && items.length ? items.map(l => `${l.item_name ?? l.item_id}${l.qty ? ` × ${l.approved_qty && l.approved_qty > 0 ? l.approved_qty : l.qty}` : ''}`).join(', ') : String(r.requirement ?? '').slice(0, 160),
                     };
                 }),
