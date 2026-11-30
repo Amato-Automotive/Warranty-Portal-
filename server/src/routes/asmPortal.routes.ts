@@ -7,6 +7,7 @@ import { AsmInsightsController } from '../controllers/asmInsights.controller.js'
 import ClaimsController from '../controllers/claims.controller.js';
 import { signalAdminAttentionOnSuccess } from '../services/adminAttention.service.js';
 import POSMController from '../controllers/posm.controller.js';
+import { POSMHistoryController } from '../controllers/posmHistory.controller.js';
 import GrievanceController from '../controllers/grievance.controller.js';
 import { GrievanceCategoryController } from '../controllers/grievanceCategory.controller.js';
 import { handleUpload as posmNoteUpload, handleItemUpload as posmItemUpload } from './posm.routes.js';
@@ -80,6 +81,7 @@ router.post('/stores/:id/posm', ...asmOnly, signalAdminAttentionOnSuccess, posmI
 router.get('/posm/:id', ...asmOnly, POSMController.getTicketDetails);
 router.post('/posm/:id/messages', ...asmOnly, posmNoteUpload, POSMController.sendMessage);
 router.put('/posm/:id/urgent', ...asmOnly, POSMController.setUrgent);
+router.put('/posm-lines/urgent', ...asmOnly, POSMHistoryController.setLinesUrgent);
 
 router.get('/grievance-categories', ...asmOnly, GrievanceCategoryController.listForForm);
 router.post('/stores/:id/grievances', ...asmOnly, signalAdminAttentionOnSuccess, grievanceUpload,

@@ -654,6 +654,10 @@ async function runMigrations() {
     await addColumn('posm_requests', 'urgent', 'urgent TINYINT(1) NOT NULL DEFAULT 0');
     await addColumn('posm_requests', 'urgent_by', 'urgent_by VARCHAR(120) NULL');
     await addColumn('posm_requests', 'urgent_at', 'urgent_at TIMESTAMP NULL');
+    /* Urgent on a dispatch line itself (30 Nov): head office or the store's ASM, on any plant or Noida line. */
+    await addColumn('posm_dispatch_history', 'urgent', 'urgent TINYINT(1) NOT NULL DEFAULT 0');
+    await addColumn('posm_dispatch_history', 'urgent_by', 'urgent_by VARCHAR(120) NULL');
+    await addColumn('posm_dispatch_history', 'urgent_at', 'urgent_at TIMESTAMP NULL');
     await pool.query(`CREATE TABLE IF NOT EXISTS posm_settings (
          id TINYINT NOT NULL PRIMARY KEY,
          catalog JSON NOT NULL,

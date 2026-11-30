@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
-import { AlertOctagon, AlertTriangle, ChevronDown, ChevronRight, CircleCheck, Info, Loader2, Package, Search } from "lucide-react";
+import { AlertOctagon, AlertTriangle, ChevronDown, ChevronRight, CircleCheck, Flame, Info, Loader2, Package, Search } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
@@ -307,12 +307,25 @@ export function AsmPosm() {
 
 /* ---------------- One store's POSM (on the store page) ---------------- */
 
-type StoreLine = { id: string; from: string; item: string; qty: number; status: string; request_date: string | null; dispatch_date: string | null; expected_dispatch: string | null; reason: string | null };
+type StoreLine = { id: string; from: string; item: string; qty: number; status: string; request_date: string | null; dispatch_date: string | null; expected_dispatch: string | null; reason: string | null; urgent?: boolean; urgent_by?: string | null };
+const LINE_OPEN = (s: string) => !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(s);
 
 export function AsmStorePosm({ storeId }: { storeId: string }) {
     const [d, setD] = useState<{ summary: PosmRow | null; lines: StoreLine[] } | null>(null);
     const [all, setAll] = useState(false);
+    const [busy, setBusy] = useState<string | null>(null);
+    const { toast } = useToast();
     useEffect(() => { api.get(`/asm-portal/stores/${storeId}/posm-sent`).then(r => setD(r.data)).catch(() => setD({ summary: null, lines: [] })); }, [storeId]);
+    /* The ASM marks a line still to go out urgent, so the plant or Noida office sends it first (30 Nov). */
+    const flip = async (l: StoreLine) => {
+        setBusy(l.id);
+        try {
+            const r = await api.put("/asm-portal/posm-lines/urgent", { line_ids: [l.id], urgent: !l.urgent });
+            setD(v => v && { ...v, lines: v.lines.map(x => x.id === l.id ? { ...x, urgent: r.data.urgent, urgent_by: r.data.urgent_by } : x) });
+            toast({ title: l.urgent ? `${l.item} no longer urgent` : `${l.item} marked urgent` });
+        } catch (e) { toast({ title: "Could not change it", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
+        finally { setBusy(null); }
+    };
     if (!d) return null;
     const s = d.summary;
     const lines = all ? d.lines : d.lines.slice(0, 8);
@@ -332,7 +345,12 @@ export function AsmStorePosm({ storeId }: { storeId: string }) {
                         {lines.map(l => (
                             <li key={l.id} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
                                 <span><span className="font-semibold text-slate-900">{l.item}</span> <span className="tabular-nums text-slate-600">× {l.qty}</span><span className="ml-2 text-xs text-slate-400">{l.from}</span></span>
-                                <span className="text-xs text-slate-600">{l.status}{l.dispatch_date ? ` · ${dateText(l.dispatch_date)}` : l.expected_dispatch ? ` · expected ${dateText(l.expected_dispatch)}` : ""}{l.reason ? ` · ${l.reason}` : ""}</span>
+                                <span className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                                    {l.urgent && LINE_OPEN(l.status) && <span className="rounded bg-red-50 px-1.5 py-0.5 font-bold text-red-700" title={l.urgent_by ? `Marked by ${l.urgent_by}` : undefined}>Urgent</span>}
+                                    <span>{l.status}{l.dispatch_date ? ` · ${dateText(l.dispatch_date)}` : l.expected_dispatch ? ` · expected ${dateText(l.expected_dispatch)}` : ""}{l.reason ? ` · ${l.reason}` : ""}</span>
+                                    {LINE_OPEN(l.status) && <button type="button" disabled={busy === l.id} onClick={() => flip(l)} className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-semibold", l.urgent ? "border-slate-200 text-slate-600" : "border-red-200 text-red-700 hover:bg-red-50")}>
+                                        {busy === l.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Flame className="h-3 w-3" />}{l.urgent ? "Not urgent" : "Mark urgent"}</button>}
+                                </span>
                             </li>
                         ))}
                     </ul>

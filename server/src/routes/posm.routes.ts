@@ -57,6 +57,8 @@ router.get('/admin/history/unlinked', ...historyRead, POSMHistoryController.unli
 router.post('/admin/history/link', ...historyWrite, POSMHistoryController.link);
 router.put('/admin/history/lines/:id', ...historyWrite, POSMHistoryController.updateLine);
 router.delete('/admin/history/lines/:id', ...historyWrite, POSMHistoryController.removeLine);
+/* Urgent on dispatch lines: head office (POSM or the Noida office), or the plant on its own lines (checked in the controller). */
+router.put('/admin/history/urgent', authenticateToken, requireRole('admin'), requireAnyPermission(['posm', 'posm_noida', 'posm_plant'], 'write'), POSMHistoryController.setLinesUrgent);
 router.get('/history', authenticateToken, requireRole('vendor'), POSMHistoryController.mine);
 
 // The item lists: stores read them to fill a request; the admin edits them.
