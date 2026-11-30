@@ -222,7 +222,7 @@ export function registerClaimRoutes(on: On, S: any, d: Deps) {
         const media = d.fileUrls(form, k => k === "media");
         if (!media.length) d.fail(400, "Add at least one photo of the problem");
         const vehiclePhoto = d.fileUrls(form, k => k === "vehicle_photo")[0] ?? null;
-        const vehicle: any = { ...(v as any), material: body.material || null, component: body.component || null, component_remarks: body.component_remarks || null, photo: vehiclePhoto };
+        const vehicle: any = { ...(v as any), material: body.material || null, component: body.component || null, component_remarks: body.component_remarks || null, perforation: body.perforation || null, photo: vehiclePhoto };
         const raised = newClaim(S, d.nextId(), w, { problem: (p as any).problem, description: (p as any).description, vehicle, via: "store", by: STORE, media, at: d.now() });
         // The store has the customer in front of it, so the claim goes straight to the plant.
         const r = step(raised, "verify", STORE, { note: body.remarks }, d.now());

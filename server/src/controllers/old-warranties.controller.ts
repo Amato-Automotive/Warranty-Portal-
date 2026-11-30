@@ -71,6 +71,10 @@ export class OldWarrantiesController {
             // Filter by store name (exact or partial)
             /* One store's old warranties (Admin › Old Warranties › a store, and the franchise page). */
             if (req.query.store_id) { whereConditions.push('store_id = ?'); params.push(String(req.query.store_id)); }
+            /* Autoform's old portal (AF) or Autocruze's (AC), 30 Nov. */
+            if (req.query.brand === 'AF' || req.query.brand === 'AC') { whereConditions.push('brand = ?'); params.push(String(req.query.brand)); }
+            /* An Autocruze old store name's rows, by its group (its spellings vary). */
+            if (req.query.group_id) { whereConditions.push('group_id = ?'); params.push(String(req.query.group_id)); }
 
             if (store_name && (store_name as string).trim()) {
                 whereConditions.push('store_name LIKE ?');
@@ -172,6 +176,8 @@ export class OldWarrantiesController {
      */
     static async getStats(req: Request, res: Response) {
         try {
+            /* One old portal's (?brand=AF|AC), or both. */
+            const brand = req.query.brand === 'AF' || req.query.brand === 'AC' ? String(req.query.brand) : null;
             const [stats]: any = await db.execute(`
                 SELECT 
                     COUNT(*) as total_records,
@@ -180,7 +186,8 @@ export class OldWarrantiesController {
                     MIN(purchase_date) as earliest_date,
                     MAX(purchase_date) as latest_date
                 FROM old_warranties_seatcovers
-            `);
+                ${brand ? 'WHERE brand = ?' : ''}
+            `, brand ? [brand] : []);
 
             res.json({
                 success: true,
@@ -231,6 +238,8 @@ export class OldWarrantiesController {
                 params.push(date_to);
             }
 
+            if (req.query.brand === 'AF' || req.query.brand === 'AC') { whereConditions.push('brand = ?'); params.push(String(req.query.brand)); }
+
             const whereClause = whereConditions.length > 0
                 ? `WHERE ${whereConditions.join(' AND ')}`
                 : '';
@@ -238,7 +247,7 @@ export class OldWarrantiesController {
             const [warranties]: any = await db.execute(
                 `SELECT uid, customer_name, customer_email, customer_mobile, 
                         product_name, warranty_type, store_email, purchase_date, 
-                        store_name, file_proof_url
+                        store_name, file_proof_url, brand
                  FROM old_warranties_seatcovers 
                  ${whereClause}
                  ORDER BY purchase_date DESC

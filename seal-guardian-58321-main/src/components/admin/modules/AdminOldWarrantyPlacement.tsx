@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Search } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -14,10 +14,17 @@ import { storeMatches } from "@/lib/storeSearch";
  * franchise), the names with no store in the portal, and the ones still to
  * confirm. Placing or moving a name moves all its warranties; the store sees
  * them on its Old Warranties page straight away.
+ *
+ * Two old portals (30 Nov): Autoform's and Autocruze's, each with its own
+ * tabs; the brand chosen above them is read by every list here.
  */
+export type OldBrand = "AF" | "AC";
+export const BRAND_NAME: Record<OldBrand, string> = { AF: "Autoform", AC: "Autocruze" };
+export const OldBrandContext = createContext<OldBrand>("AF");
+const useBrand = () => useContext(OldBrandContext);
 
 export type OwTab = "stores" | "none" | "open" | "all";
-type Summary = { total: number; placed: number; stores: number; no_store: { names: number; rows: number }; open: { names: number; rows: number } };
+type Summary = { total: number; placed: number; stores: number; no_store: { names: number; rows: number }; open: { names: number; rows: number }; brands?: Partial<Record<OldBrand, number>> };
 type StoreRow = { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string; rows: number; period: string; names: string };
 type Group = { id: string; name: string | null; email: string | null; rows: number; period: string; note?: string | null; candidates?: { store_id: string; store_name: string; city: string | null; why: string | null }[] };
 type PickStore = { id: string; name: string; code: string | null; city: string | null };
@@ -31,9 +38,10 @@ function useCanPlace() {
 }
 
 /** The tab bar with counts. */
-export function OldWarrantyTabs({ tab, onTab, reload }: { tab: OwTab; onTab: (t: OwTab) => void; reload: number }) {
+export function OldWarrantyTabs({ tab, onTab, reload, onBrand }: { tab: OwTab; onTab: (t: OwTab) => void; reload: number; onBrand: (b: OldBrand) => void }) {
+    const brand = useBrand();
     const [s, setS] = useState<Summary | null>(null);
-    useEffect(() => { api.get("/admin/old-warranties/placement/summary").then(r => setS(r.data)).catch(() => setS(null)); }, [reload]);
+    useEffect(() => { setS(null); api.get("/admin/old-warranties/placement/summary", { params: { brand } }).then(r => setS(r.data)).catch(() => setS(null)); }, [reload, brand]);
     const tabs: [OwTab, string, string][] = [
         ["stores", "By franchise", s ? fmt(s.stores) : ""],
         ["none", "Store not found", s ? fmt(s.no_store.names) : ""],
@@ -42,10 +50,19 @@ export function OldWarrantyTabs({ tab, onTab, reload }: { tab: OwTab; onTab: (t:
     ];
     return (
         <div className="space-y-3">
+            {/* Autoform's old portal or Autocruze's: everything below is for the one chosen. */}
+            <div className="inline-flex rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Old portal">
+                {(["AF", "AC"] as const).map(b => (
+                    <button key={b} type="button" role="tab" aria-selected={brand === b} onClick={() => onBrand(b)}
+                        className={cn("rounded-lg px-4 py-2 text-sm font-bold", brand === b ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}>
+                        {BRAND_NAME[b]}{s?.brands?.[b] != null && <span className="ml-1.5 font-semibold tabular-nums text-slate-500">{fmt(s.brands[b]!)}</span>}
+                    </button>
+                ))}
+            </div>
             {s && (
                 <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                     {[
-                        ["All old warranties", fmt(s.total), ""],
+                        [`All ${BRAND_NAME[brand]} old warranties`, fmt(s.total), ""],
                         ["On a franchise", fmt(s.placed), `${fmt(s.stores)} stores`],
                         ["Store not found", fmt(s.no_store.rows), `${fmt(s.no_store.names)} old store names`],
                         ["To confirm", fmt(s.open.rows), `${fmt(s.open.names)} old store names`],
@@ -135,25 +152,25 @@ function PlaceDialog({ group, title, allowNone, onClose, onPlaced }: { group: Gr
 }
 
 /** One store's old warranties, paged, with search and year (also on the admin's franchise page). */
-export function OldWarrantyStoreRows({ storeId }: { storeId: string }) {
+export function OldWarrantyStoreRows({ storeId, brand }: { storeId: string; brand?: OldBrand }) {
     const [q, setQ] = useState("");
     const [query, setQuery] = useState("");
     const [page, setPage] = useState(1);
     const [d, setD] = useState<{ rows: any[]; total: number; pages: number } | null>(null);
     useEffect(() => { const t = setTimeout(() => { setQuery(q.trim()); setPage(1); }, 400); return () => clearTimeout(t); }, [q]);
     useEffect(() => {
-        const p = new URLSearchParams({ store_id: storeId, page: String(page), limit: "25", ...(query ? { search: query } : {}) });
+        const p = new URLSearchParams({ store_id: storeId, page: String(page), limit: "25", ...(query ? { search: query } : {}), ...(brand ? { brand } : {}) });
         api.get(`/admin/old-warranties/seatcovers?${p}`).then(r => {
             const data = r.data.data ?? r.data; const pg = r.data.pagination ?? data.pagination ?? {};
             setD({ rows: data.warranties ?? [], total: pg.totalCount ?? 0, pages: pg.totalPages ?? 1 });
         }).catch(() => setD({ rows: [], total: 0, pages: 1 }));
-    }, [storeId, query, page]);
+    }, [storeId, query, page, brand]);
     return (
         <div className="space-y-2">
             <div className="relative max-w-md"><Search className="absolute left-2.5 top-3 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search customer, phone, UID or product" className="h-10 pl-8" aria-label="Search old warranties" /></div>
             <div className="overflow-x-auto rounded-xl border bg-white">
                 <table className="w-full text-sm">
-                    <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2">UID</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Product</th><th className="px-3 py-2">Warranty</th><th className="px-3 py-2">Purchased</th><th className="px-3 py-2">Old store name</th></tr></thead>
+                    <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2">UID</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Product</th><th className="px-3 py-2">Warranty</th><th className="px-3 py-2">Purchased</th><th className="px-3 py-2">Old store name</th>{!brand && <th className="px-3 py-2">Portal</th>}</tr></thead>
                     <tbody className="divide-y">
                         {(d?.rows ?? []).map((w: any) => (
                             <tr key={w.id}>
@@ -163,10 +180,11 @@ export function OldWarrantyStoreRows({ storeId }: { storeId: string }) {
                                 <td className="px-3 py-2 text-slate-600">{w.warranty_type || "Not recorded"}</td>
                                 <td className="whitespace-nowrap px-3 py-2 text-slate-600">{day(w.purchase_date)}</td>
                                 <td className="px-3 py-2 text-xs text-slate-500">{w.store_name}</td>
+                                {!brand && <td className="px-3 py-2 text-xs font-semibold text-slate-600">{BRAND_NAME[(w.brand === "AC" ? "AC" : "AF") as OldBrand]}</td>}
                             </tr>
                         ))}
-                        {d && !d.rows.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">No old warranties here.</td></tr>}
-                        {!d && <tr><td colSpan={6} className="px-3 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-orange-500" /></td></tr>}
+                        {d && !d.rows.length && <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">No old warranties here.</td></tr>}
+                        {!d && <tr><td colSpan={7} className="px-3 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-orange-500" /></td></tr>}
                     </tbody>
                 </table>
             </div>
@@ -188,7 +206,8 @@ function StoreView({ storeId, onBack, onChanged }: { storeId: string; onBack: ()
     const [moving, setMoving] = useState<Group | null>(null);
     const [v, setV] = useState(0);
     const canPlace = useCanPlace();
-    useEffect(() => { api.get(`/admin/old-warranties/placement/stores/${storeId}`).then(r => setD(r.data)).catch(() => setD(null)); }, [storeId, v]);
+    const brand = useBrand();
+    useEffect(() => { api.get(`/admin/old-warranties/placement/stores/${storeId}`, { params: { brand } }).then(r => setD(r.data)).catch(() => setD(null)); }, [storeId, v, brand]);
     if (!d) return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
     return (
         <div className="space-y-4">
@@ -212,7 +231,7 @@ function StoreView({ storeId, onBack, onChanged }: { storeId: string; onBack: ()
                     ))}
                 </ul>
             </div>
-            <OldWarrantyStoreRows key={v} storeId={d.store.store_id} />
+            <OldWarrantyStoreRows key={v} storeId={d.store.store_id} brand={brand} />
             {moving && <PlaceDialog group={moving} title="Move to another store" allowNone onClose={() => setMoving(null)} onPlaced={() => { setMoving(null); setV(n => n + 1); onChanged(); }} />}
         </div>
     );
@@ -224,8 +243,9 @@ function ByFranchise({ onChanged }: { onChanged: () => void }) {
     const [page, setPage] = useState(1);
     const [d, setD] = useState<{ stores: StoreRow[]; total: number; pages: number } | null>(null);
     const [open, setOpen] = useState<string | null>(null);
+    const brand = useBrand();
     useEffect(() => { const t = setTimeout(() => { setQuery(q.trim()); setPage(1); }, 400); return () => clearTimeout(t); }, [q]);
-    const load = useCallback(() => api.get("/admin/old-warranties/placement/stores", { params: { ...(query ? { q: query } : {}), page } }).then(r => setD(r.data)).catch(() => setD({ stores: [], total: 0, pages: 1 })), [query, page]);
+    const load = useCallback(() => api.get("/admin/old-warranties/placement/stores", { params: { ...(query ? { q: query } : {}), page, brand } }).then(r => setD(r.data)).catch(() => setD({ stores: [], total: 0, pages: 1 })), [query, page, brand]);
     useEffect(() => { load(); }, [load]);
     if (open) return <StoreView storeId={open} onBack={() => { setOpen(null); load(); }} onChanged={onChanged} />;
     return (
@@ -268,7 +288,8 @@ function Names({ state, onChanged }: { state: "no_store" | "open"; onChanged: ()
     const [placing, setPlacing] = useState<Group | null>(null);
     const [viewing, setViewing] = useState<Group | null>(null);
     const canPlace = useCanPlace();
-    const load = useCallback(() => api.get("/admin/old-warranties/placement/groups", { params: { state } }).then(r => setGroups(r.data.groups)).catch(() => setGroups([])), [state]);
+    const brand = useBrand();
+    const load = useCallback(() => api.get("/admin/old-warranties/placement/groups", { params: { state, brand } }).then(r => setGroups(r.data.groups)).catch(() => setGroups([])), [state, brand]);
     useEffect(() => { load(); }, [load]);
     if (!groups) return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
     return (
@@ -280,7 +301,7 @@ function Names({ state, onChanged }: { state: "no_store" | "open"; onChanged: ()
                 {groups.map(g => (
                     <li key={g.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
                         <div className="min-w-0 flex-1">
-                            <p className="font-semibold text-slate-900">{g.name || "(no store name)"} <span className="font-normal text-slate-500">· {g.email || "no email"}</span></p>
+                            <p className="font-semibold text-slate-900">{g.name || "(no store name)"} {(g.email || brand === "AF") && <span className="font-normal text-slate-500">· {g.email || "no email"}</span>}</p>
                             <p className="text-xs text-slate-500">{fmt(g.rows)} warranties{g.period ? ` · ${g.period}` : ""}{g.candidates?.length ? ` · suggested: ${g.candidates.map(c => c.store_name).join(", ")}` : ""}</p>
                             {g.note && <p className="mt-1 text-xs text-amber-800">{g.note}</p>}
                         </div>
@@ -301,10 +322,11 @@ function Names({ state, onChanged }: { state: "no_store" | "open"; onChanged: ()
 /** The warranties of one old store name (by the name as written). */
 function GroupRows({ group }: { group: Group }) {
     const [rows, setRows] = useState<any[] | null>(null);
+    const brand = useBrand();
     useEffect(() => {
-        const p = new URLSearchParams({ store_name: group.name ?? "", limit: "50" });
-        api.get(`/admin/old-warranties/seatcovers?${p}`).then(r => { const data = r.data.data ?? r.data; setRows((data.warranties ?? data.data ?? data ?? []).filter((w: any) => (w.store_email || null) === (group.email || null) || !group.email)); }).catch(() => setRows([]));
-    }, [group]);
+        const p = new URLSearchParams(brand === "AC" ? { group_id: group.id, brand, limit: "50" } : { store_name: group.name ?? "", brand, limit: "50" });
+        api.get(`/admin/old-warranties/seatcovers?${p}`).then(r => { const data = r.data.data ?? r.data; setRows((data.warranties ?? data.data ?? data ?? []).filter((w: any) => brand === "AC" || (w.store_email || null) === (group.email || null) || !group.email)); }).catch(() => setRows([]));
+    }, [group, brand]);
     if (!rows) return <Loader2 className="mx-auto my-3 h-5 w-5 animate-spin text-orange-500" />;
     return (
         <div className="mt-2 max-h-72 overflow-auto rounded-lg border">

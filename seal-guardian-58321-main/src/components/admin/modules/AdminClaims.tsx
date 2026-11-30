@@ -1,6 +1,21 @@
 import { vehicleNumberOf } from "@/lib/vehicleNumber";
 import { useEffect, useState } from "react";
-import { ChevronLeft, Columns3, Copy, Eye, FileSpreadsheet, Car, Layers, ListChecks, Loader2, Pencil, Phone, RefreshCw, Search, Settings, Truck, Undo2, X } from "lucide-react";
+
+/** Rows drawn at a time; more on request, so a long list stays quick (30 Nov). */
+const PAGE = 100;
+/** Whether the wide sheet is on screen (else the phone cards), so only one of the two is drawn. */
+function useWide() {
+    const q = "(min-width: 768px)";
+    const [wide, setWide] = useState(() => typeof window === "undefined" || window.matchMedia(q).matches);
+    useEffect(() => {
+        const m = window.matchMedia(q);
+        const on = () => setWide(m.matches);
+        m.addEventListener("change", on);
+        return () => m.removeEventListener("change", on);
+    }, []);
+    return wide;
+}
+import { ChevronLeft, Columns3, Copy, Eye, FileSpreadsheet, Car, Layers, ListChecks, Loader2, Pencil, Phone, RefreshCw, Search, Settings, Truck, Undo2, X, CircleDot } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +29,7 @@ import { cn, formatToIST } from "@/lib/utils";
 import { CopyBtn, CopyTd, nodeText, rowText, sheetText } from "@/components/claims/CopyButtons";
 import { ClaimComponentList, ClaimVehicleList } from "@/components/admin/modules/ClaimVehicleList";
 import { ClaimNameList } from "@/components/admin/modules/ClaimNameList";
-import { decisionText, day, DEFAULT_COURIERS, forgetClaimsLive, guessMaterial, useClaimCouriers, HOLD_REASONS, useClaimMaterials, useClaimComponents, type ComponentGroup, PROBLEMS, REJECT_REASONS, vehicleText, type Claim, type ClaimStatus, type PlantRight } from "@/lib/claims";
+import { decisionText, day, DEFAULT_COURIERS, DEFAULT_PERFORATIONS, forgetClaimsLive, guessMaterial, useClaimCouriers, HOLD_REASONS, useClaimMaterials, useClaimComponents, type ComponentGroup, PROBLEMS, REJECT_REASONS, vehicleText, type Claim, type ClaimStatus, type PlantRight } from "@/lib/claims";
 import { ChangeRequestBox } from "@/components/claims/ClaimChange";
 import { CompareTable, StageDates } from "@/components/claims/ClaimView";
 import { ClaimStatusPill, ClaimSummary, ClaimTimeline, MediaGrid, ChoiceRow, InfoRows, ProblemPicker, VehicleFields, EMPTY_VEHICLE, vehicleValueOf, type VehicleValue } from "@/components/claims/ClaimParts";
@@ -303,6 +318,8 @@ const componentField = (c: Claim, groups: ComponentGroup[]) => {
     };
 };
 const canSetComponent = (c: Claim, groups: ComponentGroup[]) => c.snapshot?.product_type === 'seat-cover' && groups.length > 0 && Boolean(c.vehicle);
+/** The remarks as the list shows them, with the perforation when one is given (30 Nov). */
+const remarksText = (c: Claim) => [c.vehicle?.perforation ? `Perforation: ${c.vehicle.perforation}` : null, c.vehicle?.component_remarks].filter(Boolean).join(' · ');
 /** A list to choose from that keeps a name already on the claim, even one no longer listed. */
 const withCurrent = (list: string[], now: string) => (now && !list.includes(now) ? [now, ...list] : list);
 const CourierSelect = ({ value, onChange, options, className }: { value: string; onChange: (v: string) => void; options: string[]; className: string }) => (
@@ -324,7 +341,7 @@ const claimCopyText = (c: Claim & { store_name?: string }) => {
         ['Design', s?.product_name], ['Material', v?.material], ['UID', c.warranty_uid],
         ['Car', [v?.make, v?.model, v?.year].filter(Boolean).join(' ') || null], ['Car number', vehicleNumberOf(s?.registration_number)],
         ['Major colour', v?.major_colour], ['Minor colour', v?.minor_colour],
-        ['Component', v?.component], ['Remarks', v?.component_remarks],
+        ['Component', v?.component], ['Remarks', v?.component_remarks], ['Perforation', v?.perforation],
         ['Issue', c.problem_text], ['Details', c.description], ['Decision', decisionText(c)],
         ['Alteration no.', c.plan?.alteration_no], ['Dispatch date', dispatch?.date ? day(dispatch.date) : null],
         ['Docket no.', dispatch?.docket], ['Courier / Transporter', dispatch?.courier],
@@ -355,13 +372,17 @@ export const AdminClaims = () => {
     const { toast } = useToast();
     const { user } = useAuth() as any;
     // The team is run by super admins, who alone can change admin access.
-    const [tab, setTab] = useState<'claims' | 'team' | 'sheets' | 'materials' | 'components' | 'vehicles' | 'couriers'>('claims');
+    const [tab, setTab] = useState<'claims' | 'team' | 'sheets' | 'materials' | 'components' | 'vehicles' | 'couriers' | 'perforations'>('claims');
     const materials = useClaimMaterials(tab);
     const components = useClaimComponents(tab);
     const couriers = useClaimCouriers(tab);
     const [sheetColumns, setSheetColumns] = useClaimSheetColumns(tab);
     const [editColumns, setEditColumns] = useState(false);
     const [claims, setClaims] = useState<(Claim & { store_name?: string })[]>([]);
+    /* How many rows are drawn: one page to start; a refresh (after closing a claim) keeps it. */
+    const [shown, setShown] = useState(PAGE);
+    const wide = useWide();
+    const page = claims.slice(0, shown);
     const [counts, setCounts] = useState<Record<string, number>>({});
     const [rights, setRights] = useState<PlantRight[] | null>(null);
     const [card, setCard] = useState<number>(CARDS.length - 1);
@@ -424,6 +445,7 @@ export const AdminClaims = () => {
         }
     };
     useEffect(() => { load(); }, [card, query, store, depot, brand, charge, from, to]);
+    useEffect(() => { setShown(PAGE); }, [card, query, store, depot, brand, charge, from, to]);
     const pickRange = (key: string) => {
         setRange(key);
         const r = RANGES.find(x => x.key === key)?.range?.();
@@ -445,11 +467,11 @@ export const AdminClaims = () => {
         }
     };
 
-    if (tab === 'materials' || tab === 'components' || tab === 'vehicles' || tab === 'couriers') return (
+    if (tab === 'materials' || tab === 'components' || tab === 'vehicles' || tab === 'couriers' || tab === 'perforations') return (
         <div className="space-y-4">
             <div className="flex items-center gap-2">
                 <Button variant="outline" size="icon" className="h-11 w-11 rounded-xl" aria-label="Back to claims" onClick={() => setTab('claims')}><ChevronLeft className="h-5 w-5" /></Button>
-                <h1 className="text-xl font-extrabold text-gray-900">{tab === 'materials' ? 'Materials' : tab === 'components' ? 'Request components' : tab === 'vehicles' ? 'Vehicles (make and model)' : 'Couriers / Transporters'}</h1>
+                <h1 className="text-xl font-extrabold text-gray-900">{tab === 'materials' ? 'Materials' : tab === 'components' ? 'Request components' : tab === 'vehicles' ? 'Vehicles (make and model)' : tab === 'perforations' ? 'Perforation' : 'Couriers / Transporters'}</h1>
             </div>
             {tab === 'materials'
                 ? <ClaimNameList key="materials" settingKey="claim_materials" what="Material" />
@@ -457,6 +479,8 @@ export const AdminClaims = () => {
                 ? <ClaimVehicleList />
                 : tab === 'components'
                 ? <ClaimComponentList />
+                : tab === 'perforations'
+                ? <ClaimNameList key="perforations" settingKey="claim_perforations" what="Perforation" start={DEFAULT_PERFORATIONS} />
                 : <ClaimNameList key="couriers" settingKey="claim_couriers" what="Courier / Transporter" start={DEFAULT_COURIERS} />}
         </div>
     );
@@ -593,8 +617,8 @@ export const AdminClaims = () => {
             );
             case 'remarks': return (
                                                 <CopyTd key="remarks" className={cn(cell, "max-w-[260px] whitespace-normal break-words")}>{canSetComponent(c, components)
-                                                    ? detailCell(c, c.vehicle?.component_remarks || <Empty />, 'Component remarks', [{ key: 'component_remarks', label: 'Remarks', value: c.vehicle?.component_remarks ?? '' }], true)
-                                                    : c.vehicle?.component_remarks || <Empty />}</CopyTd>
+                                                    ? detailCell(c, remarksText(c) || <Empty />, 'Component remarks', [{ key: 'component_remarks', label: 'Remarks', value: c.vehicle?.component_remarks ?? '' }], true)
+                                                    : remarksText(c) || <Empty />}</CopyTd>
             );
             case 'issue': return (
                                                 <CopyTd key="issue" className={cell}>{detailCell(c, <>{c.problem_text}{c.kind === 'alteration' ? ' · alteration' : ''}</>, 'Issue', [{ key: 'problem', label: 'Issue', value: c.problem, need: true, options: PROBLEM_OPTIONS }])}</CopyTd>
@@ -655,6 +679,9 @@ export const AdminClaims = () => {
                     </Button>
                     <Button variant="outline" size="icon" title="Request components" aria-label="Request components" onClick={() => setTab('components')} className="h-11 w-11 rounded-xl">
                         <ListChecks className="h-5 w-5" />
+                    </Button>
+                    <Button variant="outline" size="icon" title="Perforation" aria-label="Perforation" onClick={() => setTab('perforations')} className="h-11 w-11 rounded-xl">
+                        <CircleDot className="h-5 w-5" />
                     </Button>
                     <Button variant="outline" size="icon" title="Sheet columns and copy order" aria-label="Sheet columns and copy order" onClick={() => setEditColumns(true)} className="h-11 w-11 rounded-xl">
                         <Columns3 className="h-5 w-5" />
@@ -721,8 +748,8 @@ export const AdminClaims = () => {
                     : !claims.length ? <p className="p-10 text-center text-sm text-gray-500">No claims here.</p>
                         : <>
                             {/* On a phone each claim is a card; the sheet needs a wide screen. */}
-                            <ul className="divide-y divide-gray-100 md:hidden">
-                                {claims.map(c => (
+                            {!wide && <ul className="divide-y divide-gray-100">
+                                {page.map(c => (
                                     <li key={c.id}>
                                         <button onClick={() => setOpen(c.id)} className="flex w-full gap-3 p-4 text-left active:bg-orange-50/40">
                                             <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-700"><Eye className="h-4 w-4" /></span>
@@ -741,8 +768,8 @@ export const AdminClaims = () => {
                                         </button>
                                     </li>
                                 ))}
-                            </ul>
-                            <div className="hidden md:block max-h-[70vh] overflow-auto rounded-xl">
+                            </ul>}
+                            {wide && <div className="max-h-[70vh] overflow-auto rounded-xl">
                                 <table className="w-full border-collapse text-sm">
                                     <thead className="sticky top-0 z-10 bg-gray-100 text-left text-xs font-bold text-gray-700">
                                         <tr>
@@ -753,7 +780,7 @@ export const AdminClaims = () => {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {claims.map((c, i) => (
+                                        {page.map((c, i) => (
                                             // A click on the row opens the claim; the cells filled in here stop it.
                                             <tr key={c.id} onClick={() => setOpen(c.id)} className="cursor-pointer even:bg-gray-50/70 hover:bg-orange-50/60">
                                                 <td className="w-9 border border-gray-200 px-1 py-2.5 text-center"><CopyBtn getText={rowText} title="Copy this row" /></td>
@@ -762,7 +789,13 @@ export const AdminClaims = () => {
                                         ))}
                                     </tbody>
                                 </table>
-                            </div>
+                            </div>}
+                            {claims.length > shown && (
+                                <button type="button" onClick={() => setShown(n => n + PAGE)}
+                                    className="w-full border-t border-gray-200 py-3 text-sm font-bold text-orange-700 hover:bg-orange-50/60">
+                                    Show {Math.min(PAGE, claims.length - shown)} more · {shown} of {claims.length} shown
+                                </button>
+                            )}
                         </>}
             </div>
 
@@ -922,6 +955,7 @@ const AdminClaim = ({ id, onClose }: { id: number; onClose: () => void }) => {
                                         onSave={async v => { await act('edit', v, 'Component changed'); return true; }} />
                                 ) : c.vehicle?.component],
                                 ['Remarks', c.vehicle?.component_remarks],
+                                ['Perforation', c.vehicle?.perforation],
                                 ['UID', c.warranty_uid],
                                 ['Warranty', [c.snapshot?.warranty_type, c.snapshot?.cover_end ? `covered till ${day(c.snapshot.cover_end)}` : null].filter(Boolean).join(' · ')],
                                 ['Vehicle', vehicleText(c.vehicle)],

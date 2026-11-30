@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, readVehicle, readProblem, waitingOn, parseMaterials, readMaterial, readComponent,
+    applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, readVehicle, readProblem, waitingOn, parseMaterials, readMaterial, readComponent, readPerforation, splitComponents, DEFAULT_PERFORATIONS,
     type FlowClaim, type Who,
 } from '../claimFlow.js';
 
@@ -294,4 +294,34 @@ test('the plant edits a claim\'s component and remarks, and a vehicle correction
     const d = ok(applyClaimAction(base, 'edit', anuka, { major_colour: 'Grey', note: 'Colour fix' }));
     assert.equal(d.vehicle?.component, 'Hatti');
     assert.equal(d.vehicle?.component_remarks, 'torn');
+});
+
+test("several components (30 Nov): each from the list, kept as one text joined with commas", () => {
+    const list = ["Headrest", "Hatti", "Dicci Seat"];
+    assert.deepEqual(readComponent({ component: "Headrest, Dicci Seat" }, "seat-cover", list), { component: "Headrest, Dicci Seat", component_remarks: null });
+    assert.deepEqual(readComponent({ component: ["Hatti", "Headrest", "Hatti"] }, "seat-cover", list), { component: "Hatti, Headrest", component_remarks: null });
+    assert.deepEqual(readComponent({ component: "Headrest, Bumper" }, "seat-cover", list), { error: "Choose the component" });
+    assert.deepEqual(readComponent({ component: " , " }, "seat-cover", list), { error: "Choose the component" });
+    // one already on the claim stays allowed beside a listed one, though it has left the list
+    assert.deepEqual(readComponent({ component: "Old, Hatti" }, "seat-cover", list, { component: "Old", component_remarks: null }), { component: "Old, Hatti", component_remarks: null });
+    assert.deepEqual(splitComponents("A,  B ,A"), ["A", "B"]);
+});
+
+test("perforation (30 Nov): optional, from the list; not sent keeps it, empty clears it", () => {
+    const list = [...DEFAULT_PERFORATIONS];
+    assert.deepEqual(readPerforation({}, "seat-cover", list), { perforation: null });
+    assert.deepEqual(readPerforation({ perforation: "" }, "seat-cover", list), { perforation: null });
+    assert.deepEqual(readPerforation({ perforation: "A4 Perfo" }, "seat-cover", list), { perforation: "A4 Perfo" });
+    assert.deepEqual(readPerforation({ perforation: "B2" }, "seat-cover", list), { error: "Choose the perforation from the list" });
+    assert.deepEqual(readPerforation({}, "seat-cover", list, "Volt Perfo"), { perforation: "Volt Perfo" });
+    assert.deepEqual(readPerforation({ perforation: "Old perfo" }, "seat-cover", list, "Old perfo"), { perforation: "Old perfo" });
+    assert.deepEqual(readPerforation({ perforation: "A4 Perfo" }, "ppf", list), { perforation: null });
+});
+
+test("the store verifying, or the plant editing, can set or change the perforation; a vehicle fix keeps it", () => {
+    const v = ok(applyClaimAction(claim(), "verify", { actor: "vendor" }, { perforation: "TNT (Through N Through)" }));
+    assert.equal(v.vehicle?.perforation, "TNT (Through N Through)");
+    assert.ok(v.verification?.corrections.some(x => x.includes("Perforation")));
+    const kept = ok(applyClaimAction(claim({ status: "review", vehicle: { make: "Hyundai", model: "Creta", airbags: "with", major_colour: "Black", perforation: "A1 Perfo" } }), "edit", { actor: "admin", rights: ["edit"] }, { vehicle_model: "Venue", note: "Model fix" }));
+    assert.equal(kept.vehicle?.perforation, "A1 Perfo");
 });

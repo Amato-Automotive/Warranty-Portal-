@@ -52,7 +52,7 @@ import { ensureCustomerMobileLimitTable } from './utils/customerMobileLimits.js'
 import { ensureAsmExpenseTables } from './controllers/asmExpense.controller.js';
 import { backfillWarrantyStores } from './services/warrantyStore.js';
 import { PORTAL_ACTIVITY_TABLE } from './services/portalActivity.service.js';
-import { APP_ORIGINS } from './config/appOrigins.js';
+import { APP_ORIGINS } from './config/appOrigins.js';
 import { runStoreRatingRequests } from './services/storeRatingRequest.service.js';
 
 // Keep the process alive on stray async errors. A single unhandled promise
@@ -624,6 +624,23 @@ async function runMigrations() {
     {
         const [[c]]: any = await pool.query("SELECT COLLATION_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'old_warranty_groups' AND COLUMN_NAME = 'store_id'");
         if (c && c.c !== 'utf8mb4_unicode_ci') await pool.query('ALTER TABLE old_warranty_groups CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+    }
+    /*
+     * Autocruze's old portal too (30 Nov): each old warranty carries its brand
+     * (the first import, Autoform's, is AF) and, for Autocruze, the old store
+     * name it was grouped under (its export has no store email, so spellings
+     * of one name are grouped by a tidied name instead).
+     */
+    await addColumn('old_warranties_seatcovers', 'brand', "brand VARCHAR(4) NOT NULL DEFAULT 'AF'");
+    await addColumn('old_warranties_seatcovers', 'group_id', 'group_id VARCHAR(16) NULL');
+    await addColumn('old_warranty_groups', 'brand', "brand VARCHAR(4) NOT NULL DEFAULT 'AF'");
+    for (const [name, cols] of [['idx_ow_group', 'group_id'], ['idx_ow_brand', 'brand, store_id']] as const) {
+        const [ix]: any = await pool.query(`SHOW INDEX FROM old_warranties_seatcovers WHERE Key_name = '${name}'`);
+        if (!ix.length) await pool.query(`ALTER TABLE old_warranties_seatcovers ADD INDEX ${name} (${cols})`);
+    }
+    {
+        const [ix]: any = await pool.query("SHOW INDEX FROM old_warranty_groups WHERE Key_name = 'idx_owg_brand'");
+        if (!ix.length) await pool.query('ALTER TABLE old_warranty_groups ADD INDEX idx_owg_brand (brand, state)');
     }
     /* Urgent: the ASM or head office marks a request so the plant makes it first. */
     /* A distributor can raise POSM for its stores (27 Nov): the raiser and message roles take 'distributor'. */

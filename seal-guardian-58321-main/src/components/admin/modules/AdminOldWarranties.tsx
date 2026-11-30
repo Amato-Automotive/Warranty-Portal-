@@ -9,7 +9,7 @@ import { Search, Download, ExternalLink, ChevronLeft, ChevronRight, Calendar, St
 import { formatToIST } from "@/lib/utils";
 import api from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
-import { OldWarrantyPlacement, OldWarrantyTabs, type OwTab } from "./AdminOldWarrantyPlacement";
+import { BRAND_NAME, OldBrandContext, OldWarrantyPlacement, OldWarrantyTabs, type OldBrand, type OwTab } from "./AdminOldWarrantyPlacement";
 
 interface OldWarranty {
     id: number;
@@ -48,6 +48,8 @@ export function AdminOldWarranties() {
     /* By franchise / Store not found / To confirm, then the full table as All warranties. */
     const [owTab, setOwTab] = useState<OwTab>("stores");
     const [owReload, setOwReload] = useState(0);
+    /* Autoform's old portal or Autocruze's (30 Nov): every tab below shows the one chosen. */
+    const [brand, setBrand] = useState<OldBrand>("AF");
     const { toast } = useToast();
     const [warranties, setWarranties] = useState<OldWarranty[]>([]);
     const [stats, setStats] = useState<Stats | null>(null);
@@ -101,6 +103,7 @@ export function AdminOldWarranties() {
             if (storeName) params.append("store_name", storeName);
             if (dateFrom) params.append("date_from", dateFrom);
             if (dateTo) params.append("date_to", dateTo);
+            params.append("brand", brand);
 
             const response = await api.get(`/admin/old-warranties/seatcovers?${params}`);
             setWarranties(response.data.warranties);
@@ -115,12 +118,12 @@ export function AdminOldWarranties() {
         } finally {
             setLoading(false);
         }
-    }, [debouncedSearch, warrantyType, storeName, dateFrom, dateTo, sortBy, sortOrder, toast]);
+    }, [debouncedSearch, warrantyType, storeName, dateFrom, dateTo, sortBy, sortOrder, toast, brand]);
 
     // Fetch stats
     const fetchStats = async () => {
         try {
-            const response = await api.get("/admin/old-warranties/seatcovers/stats");
+            const response = await api.get("/admin/old-warranties/seatcovers/stats", { params: { brand } });
             setStats(response.data.stats);
         } catch (error) {
             console.error("Failed to fetch stats:", error);
@@ -145,7 +148,7 @@ export function AdminOldWarranties() {
     useEffect(() => {
         fetchStats();
         fetchFilterOptions();
-    }, []);
+    }, [brand]);
 
     // Fetch when filters change
     useEffect(() => {
@@ -161,6 +164,7 @@ export function AdminOldWarranties() {
             if (storeName) params.append("store_name", storeName);
             if (dateFrom) params.append("date_from", dateFrom);
             if (dateTo) params.append("date_to", dateTo);
+            params.append("brand", brand);
 
             const response = await api.get(`/admin/old-warranties/seatcovers/export?${params}`);
             const data = response.data.data;
@@ -217,8 +221,9 @@ export function AdminOldWarranties() {
                 </Button>
             </div>
 
-            <OldWarrantyTabs tab={owTab} onTab={setOwTab} reload={owReload} />
-            {owTab !== "all" ? <OldWarrantyPlacement tab={owTab} onChanged={() => setOwReload(n => n + 1)} /> : <>
+            <OldBrandContext.Provider value={brand}>
+            <OldWarrantyTabs tab={owTab} onTab={setOwTab} reload={owReload} onBrand={b => { setBrand(b); setOwTab("stores"); }} />
+            {owTab !== "all" ? <OldWarrantyPlacement key={brand} tab={owTab} onChanged={() => setOwReload(n => n + 1)} /> : <>
 
             {/* Stats Cards */}
             {stats && (
@@ -456,6 +461,7 @@ export function AdminOldWarranties() {
                 </CardContent>
             </Card>
             </>}
+            </OldBrandContext.Provider>
         </div>
     );
 }

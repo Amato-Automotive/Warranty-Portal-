@@ -155,6 +155,7 @@ export const CompareTable = ({ c, who }: { c: Claim; who: Who }) => {
             { k: 'Component', left: null, right: c.vehicle.component },
             ...(c.vehicle.component_remarks ? [{ k: 'Remarks', left: null, right: c.vehicle.component_remarks }] : []),
         ] : []),
+        ...(c.vehicle?.perforation ? [{ k: 'Perforation', left: null, right: c.vehicle.perforation }] : []),
         ...(c.vehicle?.major_colour || c.vehicle?.minor_colour ? [
             { k: 'Major colour', left: null, right: c.vehicle?.major_colour },
             { k: 'Minor colour', left: null, right: c.vehicle?.minor_colour },

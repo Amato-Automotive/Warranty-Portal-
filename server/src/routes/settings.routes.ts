@@ -46,6 +46,8 @@ const SETTING_WRITERS: Record<string, express.RequestHandler> = {
     claim_vehicles: requirePermission('claims', 'write'),
     // The components a seat cover claim is raised for, as a JSON list.
     claim_components: requirePermission('claims', 'write'),
+    // The perforations a seat cover claim may name, as a JSON list (defaults until saved).
+    claim_perforations: requirePermission('claims', 'write'),
     // The couriers and transporters a dispatch chooses from, as a JSON list.
     claim_couriers: requirePermission('claims', 'write'),
     // The plant's claim sheet: which columns, in what order, as a JSON list of keys.
