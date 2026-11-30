@@ -273,6 +273,43 @@ function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone }
 type Review = (inv: AdminBuyMoreInvoice, status: "approved" | "rejected" | "pending", sets: Sets, note: string) => Promise<boolean>;
 
 /** The invoice being reviewed: the file on one side, the sets and the decision on the other. */
+/* ---------- sorting and a date range for the invoice lists ---------- */
+
+type InvoiceView = { newest: boolean; by: "sent" | "invoice"; from: string; to: string };
+const INVOICE_VIEW: InvoiceView = { newest: true, by: "sent", from: "", to: "" };
+/** The day an invoice was sent (India's date) or the invoice's own date, as YYYY-MM-DD. */
+const dayOf = (inv: AdminBuyMoreInvoice, by: InvoiceView["by"]) =>
+    by === "invoice" ? String(inv.invoice_date ?? "").slice(0, 10) : inv.created_at ? new Date(new Date(inv.created_at).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : "";
+function arrange(list: AdminBuyMoreInvoice[], v: InvoiceView) {
+    const at = (inv: AdminBuyMoreInvoice) => (v.by === "invoice" ? `${dayOf(inv, "invoice")} ${inv.created_at}` : inv.created_at);
+    return list
+        .filter(inv => { const d = dayOf(inv, v.by); return (!v.from || d >= v.from) && (!v.to || d <= v.to); })
+        .sort((a, b) => (v.newest ? at(b).localeCompare(at(a)) : at(a).localeCompare(at(b))));
+}
+
+function InvoiceViewBar({ v, onChange, shown, total }: { v: InvoiceView; onChange: (v: InvoiceView) => void; shown: number; total: number }) {
+    const ranged = Boolean(v.from || v.to);
+    const field = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm";
+    return (
+        <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">Sort</span>
+                <select value={v.newest ? "new" : "old"} onChange={e => onChange({ ...v, newest: e.target.value === "new" })} className={field} aria-label="Sort">
+                    <option value="new">Newest first</option><option value="old">Oldest first</option>
+                </select></label>
+            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">Dates by</span>
+                <select value={v.by} onChange={e => onChange({ ...v, by: e.target.value as InvoiceView["by"] })} className={field} aria-label="Dates by">
+                    <option value="sent">Date sent</option><option value="invoice">Invoice date</option>
+                </select></label>
+            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">From</span>
+                <input type="date" value={v.from} max={v.to || undefined} onChange={e => onChange({ ...v, from: e.target.value })} className={field} aria-label="From date" /></label>
+            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">To</span>
+                <input type="date" value={v.to} min={v.from || undefined} onChange={e => onChange({ ...v, to: e.target.value })} className={field} aria-label="To date" /></label>
+            {ranged && <Button variant="ghost" size="sm" className="h-9 text-slate-500" onClick={() => onChange({ ...v, from: "", to: "" })}>Clear dates</Button>}
+            <span className="ml-auto self-center text-xs text-slate-500">{ranged ? `${shown} of ${total}` : `${total}`} invoice{total === 1 ? "" : "s"}</span>
+        </div>
+    );
+}
+
 function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store: AdminBuyMoreStore | undefined; onReview: Review }) {
     const [sets, setSets] = useState<Sets>(inv.sets);
     const [note, setNote] = useState("");
@@ -492,6 +529,9 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
     const [adding, setAdding] = useState<string | null>(null);
     /* One store's invoices open in the review window, at this invoice (null: its oldest waiting one). */
     const [viewing, setViewing] = useState<{ store: string; id: string | null } | null>(null);
+    /* Sort and date range, shared by the review queue and All invoices. */
+    const [invView, setInvView] = useState<InvoiceView>(INVOICE_VIEW);
+    const changeView = (v: InvoiceView) => { setInvView(v); setAt(0); };
 
     const load = useCallback(() => api.get(`/schemes/admin/${schemeId}/buy-more`).then(r => setD(r.data))
         .catch(e => toast({ title: "Could not load the invoices", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [schemeId, toast]);
@@ -505,8 +545,9 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
 
     if (!d) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
 
-    /* Oldest first, so nothing waits longest by accident. */
-    const queue = d.invoices.filter(i => i.status === "pending").sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const pending = d.invoices.filter(i => i.status === "pending");
+    const queue = arrange(pending, invView);
+    const history = arrange(d.invoices, invView);
     const current = queue[Math.min(at, queue.length - 1)];
     const requests = d.free_sets.filter(c => c.status === "requested");
     const given = d.free_sets.filter(c => c.status === "approved").length;
@@ -539,13 +580,13 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
         "Offer 1 ready": s.eligibility.offer1.ready ? "Yes" : "No", "Offer 2 ready": s.eligibility.offer2_ready ? "Yes" : "No", "Free sets given": s.rewards,
     })), "buy_more_get_more.csv");
 
-    const tabs = [["review", `Invoices to review (${queue.length})`], ["redeem", `Redeem requests (${requests.length})`], ["stores", `Stores (${d.stores.length})`], ["distributors", `Distributors (${(d.distributors ?? []).length})`], ["history", "All invoices"]] as const;
+    const tabs = [["review", `Invoices to review (${pending.length})`], ["redeem", `Redeem requests (${requests.length})`], ["stores", `Stores (${d.stores.length})`], ["distributors", `Distributors (${(d.distributors ?? []).length})`], ["history", "All invoices"]] as const;
 
     return (
         <div className="space-y-4">
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-4 [&>div]:bg-white [&>div]:px-4 [&>div]:py-3">
                 <div><p className="text-xs text-slate-500">Opted Option 2</p><p className="text-2xl font-bold tabular-nums">{d.stores.length}</p></div>
-                <div><p className="text-xs text-slate-500">Invoices waiting</p><p className={cn("text-2xl font-bold tabular-nums", queue.length && "text-amber-700")}>{queue.length}</p></div>
+                <div><p className="text-xs text-slate-500">Invoices waiting</p><p className={cn("text-2xl font-bold tabular-nums", pending.length && "text-amber-700")}>{pending.length}</p></div>
                 <div><p className="text-xs text-slate-500">Redeem requests waiting</p><p className={cn("text-2xl font-bold tabular-nums", requests.length && "text-amber-700")}>{requests.length}</p></div>
                 <div><p className="text-xs text-slate-500">Free sets given</p><p className="text-2xl font-bold tabular-nums">{given}</p></div>
             </div>
@@ -562,12 +603,16 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
             {adding !== null && <AdminAddInvoice key={adding || "any"} schemeId={schemeId} stores={d.stores} products={d.products ?? []} preset={adding || null} onClose={() => setAdding(null)} onDone={load} />}
             {viewing && (() => { const vs = d.stores.find(x => x.store_id === viewing.store); return vs ? <StoreInvoices key={viewing.store} store={vs} invoices={d.invoices.filter(i => i.store_id === vs.store_id)} startId={viewing.id} onReview={review} onClose={() => setViewing(null)} /> : null; })()}
 
+            {(view === "review" || view === "history") && (
+                <InvoiceViewBar v={invView} onChange={changeView} shown={view === "review" ? queue.length : history.length} total={view === "review" ? pending.length : d.invoices.length} />
+            )}
+
             {view === "review" && (
                 <section className="rounded-xl border border-slate-200 bg-white p-4">
                     {current ? (
                         <div className="space-y-3">
                             <div className="flex items-center justify-between gap-2 text-sm">
-                                <p className="font-semibold text-slate-700">{Math.min(at, queue.length - 1) + 1} of {queue.length}, oldest first</p>
+                                <p className="font-semibold text-slate-700">{Math.min(at, queue.length - 1) + 1} of {queue.length}, {invView.newest ? "newest" : "oldest"} first</p>
                                 <span className="flex gap-1">
                                     <Button variant="outline" size="icon" className="h-8 w-8" disabled={at <= 0} aria-label="Previous invoice" onClick={() => setAt(n => n - 1)}><ChevronLeft className="h-4 w-4" /></Button>
                                     <Button variant="outline" size="icon" className="h-8 w-8" disabled={at >= queue.length - 1} aria-label="Next invoice" onClick={() => setAt(n => n + 1)}><ChevronRight className="h-4 w-4" /></Button>
@@ -575,7 +620,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                             </div>
                             <ReviewPanel key={current.id} inv={current} store={d.stores.find(s => s.store_id === current.store_id)} onReview={review} />
                         </div>
-                    ) : <p className="py-10 text-center text-sm text-slate-500">No invoices waiting.</p>}
+                    ) : <p className="py-10 text-center text-sm text-slate-500">{pending.length ? "No invoices waiting in these dates." : "No invoices waiting."}</p>}
                 </section>
             )}
 
@@ -592,7 +637,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                     <table className="w-full min-w-[720px] text-sm">
                         <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2.5 font-semibold">Sent</th><th className="px-3 py-2.5 font-semibold">Store</th><th className="px-3 py-2.5 font-semibold">Invoice</th><th className="px-3 py-2.5 font-semibold">Added by</th><th className="px-3 py-2.5 font-semibold">Sets</th><th className="px-3 py-2.5 font-semibold">Status</th><th className="px-3 py-2.5" /></tr></thead>
                         <tbody className="divide-y divide-slate-100">
-                            {d.invoices.map(inv => (
+                            {history.map(inv => (
                                 <tr key={inv.id}>
                                     <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{stampDay(inv.created_at)}</td>
                                     <td className="px-3 py-2 font-medium text-slate-900">{inv.store_name}</td>
@@ -603,7 +648,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                                     <td className="px-3 py-2 text-right">{inv.status !== "pending" && <button type="button" className="text-xs text-slate-400 hover:text-orange-600" onClick={() => review(inv, "pending", inv.sets, "")}>Undo</button>}</td>
                                 </tr>
                             ))}
-                            {!d.invoices.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">No invoices yet.</td></tr>}
+                            {!history.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">{d.invoices.length ? "No invoices in these dates." : "No invoices yet."}</td></tr>}
                         </tbody>
                     </table>
                 </section>
