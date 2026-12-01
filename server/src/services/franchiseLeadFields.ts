@@ -21,23 +21,26 @@ export function siteFields(l: SiteLead) {
 }
 
 
-export interface ManualLead { name: string | null; mobile: string; email: string | null; pincode: string | null; location: string | null; store_name: string | null; category: string | null }
+export interface ManualLead { name: string; mobile: string; email: string | null; pincode: string; location: string | null; store_name: string | null; store_area: string | null; category: string | null }
 
 /**
- * An enquiry the ASM or head office adds by hand (a call, a walk-in): the
- * WhatsApp number is all it needs, the rest is optional.
+ * An enquiry the ASM or head office adds by hand (a call, a walk-in), with
+ * the website form's questions: name, WhatsApp number and pincode are needed;
+ * email, proposed store, its area and the type are optional.
  */
 export function readManualLead(body: Record<string, unknown>): { value: ManualLead } | { errors: string[] } {
     const errors: string[] = [];
+    const name = clean(body.name, 160);
+    if (!name) errors.push('Enter the name');
     const digits = String(body.mobile ?? '').replace(/\D/g, '');
     const mobile = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
     if (!/^[6-9]\d{9}$/.test(mobile)) errors.push('Enter a 10-digit WhatsApp number');
-    const rawPin = String(body.pincode ?? '').trim();
-    const pincode = pin(rawPin);
-    if (rawPin && !pincode) errors.push('The pincode must be 6 digits');
+    const pincode = pin(String(body.pincode ?? '').trim());
+    if (!pincode) errors.push('Enter the 6-digit pincode');
     const email = clean(body.email);
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push('The email does not look right');
     const category = body.category === '4-Wheeler' || body.category === '2-Wheeler' ? body.category : null;
+    const area = String(body.store_area ?? '').replace(/[^\d.]/g, '');
     if (errors.length) return { errors };
-    return { value: { name: clean(body.name, 160), mobile, email, pincode, location: clean(body.location, 255), store_name: clean(body.store_name), category } };
+    return { value: { name: name!, mobile, email, pincode: pincode!, location: clean(body.location, 255), store_name: clean(body.store_name), store_area: area ? area.slice(0, 12) : null, category } };
 }

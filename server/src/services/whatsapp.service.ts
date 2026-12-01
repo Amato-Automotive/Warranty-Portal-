@@ -541,8 +541,8 @@ export class WhatsAppService {
      * Template af_franchise_application_form: {{1}} applicant, {{2}} ASM;
      * button 0 is a URL whose dynamic suffix is the form code.
      */
-    static async sendFranchiseApplicationForm(phone: string, applicant: string, asmName: string, formCode: string, enquiryId: string): Promise<boolean> {
-        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName], 'franchise_application_form', enquiryId, [formCode]);
+    static async sendFranchiseApplicationForm(phone: string, applicant: string, asmName: string, formCode: string, enquiryId: string, context: 'franchise_application_form' | 'franchise_application_form_auto' = 'franchise_application_form'): Promise<boolean> {
+        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName], context, enquiryId, [formCode]);
     }
 
     /**

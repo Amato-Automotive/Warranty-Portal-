@@ -1,5 +1,7 @@
+import { v4 as uuidv4 } from 'uuid';
 import db from '../config/database.js';
-import { findAsmForPincode } from './asmTerritoryQuery.js';
+import { isContextEnabled } from './notificationSettings.service.js';
+import { findAsmForPincode, placeOf } from './asmTerritoryQuery.js';
 import { WhatsAppService } from './whatsapp.service.js';
 import { siteFields, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
 
@@ -83,6 +85,28 @@ export async function alertAsm(enquiryId: string): Promise<boolean> {
     return ok;
 }
 
+/**
+ * The application form to a new website enquiry's applicant, by itself, in the name of the ASM it
+ * was given to (switch "franchise_application_form_auto", OFF until turned on in WhatsApp Settings).
+ */
+export async function autoSendForm(enquiryId: string): Promise<boolean> {
+    if (!(await isContextEnabled('franchise_application_form_auto'))) return false;
+    const [[e]]: any = await db.execute(
+        `SELECT e.id, e.name, e.mobile, e.form_token, e.form_sent_at, e.filled_at, e.history, a.name AS asm_name
+           FROM franchise_enquiries e JOIN asms a ON a.id = e.asm_id WHERE e.id = ?`, [enquiryId]);
+    if (!e || e.form_sent_at || e.filled_at || !/^[6-9]\d{9}$/.test(String(e.mobile ?? ''))) return false;
+    if (!e.form_token) await db.execute('UPDATE franchise_enquiries SET form_token = ? WHERE id = ? AND form_token IS NULL', [uuidv4(), e.id]);
+    const [[t]]: any = await db.execute('SELECT form_token FROM franchise_enquiries WHERE id = ?', [e.id]);
+    const ok = await WhatsAppService.sendFranchiseApplicationForm(e.mobile, String(e.name || 'there').trim(), e.asm_name, t.form_token, String(e.id), 'franchise_application_form_auto');
+    if (!ok) return false;
+    const list = typeof e.history === 'string' ? JSON.parse(e.history) : e.history ?? [];
+    list.push(historyEntry('form_sent', { by: 'Automatic' }));
+    await db.execute(
+        `UPDATE franchise_enquiries SET form_sent_at = NOW(), form_sent_by = 'Automatic', status = IF(status IN ('new', 'contacted'), 'form_sent', status), history = ? WHERE id = ?`,
+        [JSON.stringify(list.slice(-200)), e.id]);
+    return true;
+}
+
 export interface SyncResult { fetched: number; added: number; updated: number; to_asm: number; no_asm: number; admin_only: number; since: string }
 
 /**
@@ -135,8 +159,9 @@ export async function runFranchiseSync(opts: { dryRun?: boolean } = {}): Promise
             [id, f.name, f.mobile, f.email, f.pincode, f.location, f.store_name, f.store_area, f.category, f.site_status, f.received_at, f.site_updated_at,
                 asm?.id ?? null, asm ? 'pincode' : null, adminOnly ? 1 : 0, JSON.stringify(history)]);
         if (ins.insertId) await db.execute('UPDATE franchise_enquiries SET enquiry_no = ? WHERE id = ?', [`FE-${String(ins.insertId).padStart(4, '0')}`, ins.insertId]);
-        /* Only a fresh enquiry is announced: the first import of old leads must message no one. */
+        /* Only a fresh enquiry is announced: the first import of old leads must message no one. The form goes first, so the ASM's alert finds it sent. */
         if (ins.insertId && asm && f.received_at && Date.now() - f.received_at.getTime() < ALERT_WITHIN_MS) {
+            await autoSendForm(String(ins.insertId)).catch(err => console.error('[Franchise enquiries] automatic form failed:', err?.message));
             await alertAsm(String(ins.insertId)).catch(err => console.error('[Franchise enquiries] ASM alert failed:', err?.message));
         }
     }
@@ -193,6 +218,11 @@ export async function createManualEnquiry(lead: ManualLead, opts: { by: string; 
     const [[had]]: any = await db.execute('SELECT id, asm_id FROM franchise_enquiries WHERE mobile = ? ORDER BY id DESC LIMIT 1', [lead.mobile]);
     if (had) return { id: String(had.id), existing: true, asm: null };
 
+    /* The area from the pincode, as the website shows it. */
+    if (!lead.location) {
+        const place = await placeOf(lead.pincode).catch(() => null);
+        lead = { ...lead, location: [place?.district, place?.state].filter(Boolean).join(', ') || null };
+    }
     let asm = opts.asm ?? null;
     let asmBy: string | null = asm ? (opts.by.endsWith('(ASM)') ? 'asm' : 'admin') : null;
     if (!asm && opts.byPincode && lead.pincode) {
@@ -202,9 +232,9 @@ export async function createManualEnquiry(lead: ManualLead, opts: { by: string; 
     const history: any[] = [historyEntry('received', { from: 'manual', by: opts.by })];
     if (asm && asmBy !== 'asm') history.push(historyEntry('asm', { asm: asm.name, by: asmBy === 'pincode' ? 'pincode' : opts.by, ...(asmBy === 'pincode' ? { pincode: lead.pincode } : {}) }));
     const [ins]: any = await db.execute(
-        `INSERT INTO franchise_enquiries (source, name, mobile, email, pincode, location, store_name, category, received_at, asm_id, asm_by, admin_only, status, history)
-         VALUES ('manual', ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, 0, 'new', ?)`,
-        [lead.name, lead.mobile, lead.email, lead.pincode, lead.location, lead.store_name, lead.category, asm?.id ?? null, asmBy, JSON.stringify(history)]);
+        `INSERT INTO franchise_enquiries (source, name, mobile, email, pincode, location, store_name, store_area, category, received_at, asm_id, asm_by, admin_only, status, history)
+         VALUES ('manual', ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, 0, 'new', ?)`,
+        [lead.name, lead.mobile, lead.email, lead.pincode, lead.location, lead.store_name, lead.store_area, lead.category, asm?.id ?? null, asmBy, JSON.stringify(history)]);
     await db.execute('UPDATE franchise_enquiries SET enquiry_no = ? WHERE id = ?', [`FE-${String(ins.insertId).padStart(4, '0')}`, ins.insertId]);
     return { id: String(ins.insertId), existing: false, asm };
 }

@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/ApplicationSummary";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
-import { STATUSES, historyText, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
+import { STATUSES, historyText, sentBy, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
 
 /**
  * Franchise Enquiries (1 Dec 2026): the website's franchise leads, for head
@@ -235,7 +235,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                         {canWrite && !d.filled_at && (
                             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
                                 <span className="font-semibold text-slate-700">Application form</span>
-                                {d.form_sent_at && <span className="text-xs text-slate-500">Sent {when(d.form_sent_at)}{d.form_sent_by ? ` by ${d.form_sent_by}` : ""}</span>}
+                                {d.form_sent_at && <span className="text-xs text-slate-500">Sent {when(d.form_sent_at)}{sentBy(d.form_sent_by)}</span>}
                                 <span className="ml-auto flex flex-wrap items-center gap-2">
                                     {sending === "confirm" || sending === "send" ? (
                                         <>
@@ -266,7 +266,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                                 </section>
                                 <section className="grid gap-2">
                                     <h3 className="text-sm font-black uppercase tracking-wide text-slate-500">Application{d.filled_at && <span className="ml-2 font-semibold normal-case tracking-normal text-slate-400">{d.filled_by === "asm" ? `filled by ${d.filled_by_name ?? "the ASM"}` : "filled by the applicant"} · {when(d.filled_at)}</span>}</h3>
-                                    {d.application ? <ApplicationSummary app={d.application} /> : <p className="text-sm text-slate-500">{d.form_sent_at ? `Form sent ${when(d.form_sent_at)}${d.form_sent_by ? ` by ${d.form_sent_by}` : ""}; not filled yet.` : "Not filled yet."}</p>}
+                                    {d.application ? <ApplicationSummary app={d.application} /> : <p className="text-sm text-slate-500">{d.form_sent_at ? `Form sent ${when(d.form_sent_at)}${sentBy(d.form_sent_by)}; not filled yet.` : "Not filled yet."}</p>}
                                 </section>
                                 {d.assessment && (
                                     <section className="grid gap-2">
