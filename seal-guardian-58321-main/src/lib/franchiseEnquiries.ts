@@ -83,7 +83,7 @@ export const when = (iso: string | null | undefined) => {
 /** One line of an enquiry's history, in words. */
 export function historyText(h: HistoryEntry): string {
     switch (h.what) {
-        case "received": return "Received from the website";
+        case "received": return h.from === "manual" ? "Added by hand" : "Received from the website";
         case "asm": return h.asm ? `Given to ${h.asm}${h.pincode ? ` by pincode ${h.pincode}` : ""}` : "ASM removed";
         case "status": return `Status: ${statusOf(h.to ?? "").label}`;
         case "note": return h.note ?? "";
@@ -109,3 +109,6 @@ export const blankAssessment = (): Record<string, string> => ({
 /** Saved answers into the form's text values. */
 export const toFields = (src: Record<string, unknown> | null | undefined, blank: Record<string, string>) =>
     Object.fromEntries(Object.keys(blank).map(k => [k, src?.[k] == null ? "" : String(src[k])]));
+
+/** Where an enquiry came from, in words. */
+export const sourceLabel = (s: string) => (s === "website" ? "Website" : s === "manual" ? "Added by hand" : s === "example" ? "Example" : s);
