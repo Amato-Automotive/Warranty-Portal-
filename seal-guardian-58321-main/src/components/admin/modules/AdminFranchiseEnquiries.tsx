@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CloudDownload, Loader2, RefreshCw, Search } from "lucide-react";
+import { CloudDownload, Copy, Loader2, Plus, RefreshCw, Search, Send } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/ApplicationSummary";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
-import { STATUSES, historyText, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
+import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
+import { STATUSES, historyText, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
 
 /**
  * Franchise Enquiries (1 Dec 2026): the website's franchise leads, for head
@@ -34,6 +35,7 @@ export function AdminFranchiseEnquiries() {
     const [q, setQ] = useState("");
     const [page, setPage] = useState(0);
     const [openId, setOpenId] = useState<string | null>(null);
+    const [adding, setAdding] = useState(false);
 
     const load = useCallback(() => api.get("/franchise-enquiries/admin").then(r => { setRows(r.data.enquiries); setAsms(r.data.asms); setSync(r.data.sync); })
         .catch(e => toast({ title: "Could not load the enquiries", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [toast]);
@@ -56,8 +58,9 @@ export function AdminFranchiseEnquiries() {
             <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                     <h1 className="text-2xl font-black text-slate-900">Franchise Enquiries</h1>
-                    <p className="text-sm text-slate-500">From the website's Become a Franchise form</p>
+                    <p className="text-sm text-slate-500">From the website's Become a Franchise form, and added by hand</p>
                 </div>
+                {canWrite && <Button onClick={() => setAdding(true)} className="bg-orange-500 font-bold hover:bg-orange-600"><Plus className="mr-1.5 h-4 w-4" />Add enquiry</Button>}
             </div>
 
             {sync && <SyncBar sync={sync} canWrite={canWrite} onChanged={load} />}
@@ -90,12 +93,12 @@ export function AdminFranchiseEnquiries() {
                     <tbody className="divide-y divide-slate-100">
                         {pageRows.map(e => (
                             <tr key={e.id} onClick={() => setOpenId(e.id)} className="cursor-pointer align-top hover:bg-orange-50/40">
-                                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{when(e.received_at)}<span className="block text-xs text-slate-400">{e.enquiry_no}</span></td>
+                                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{when(e.received_at)}<span className="block text-xs text-slate-400">{e.enquiry_no}{e.source !== "website" && ` · ${sourceLabel(e.source)}`}</span></td>
                                 <td className="px-3 py-2.5"><span className="font-semibold text-slate-900">{e.name || "—"}</span><span className="block text-xs tabular-nums text-slate-500">{e.mobile}</span></td>
                                 <td className="max-w-[240px] px-3 py-2.5">{e.location || "—"}<span className="block text-xs tabular-nums text-slate-500">{e.pincode ?? "No pincode"}</span></td>
                                 <td className="px-3 py-2.5">{e.store_name || "—"}{e.store_area && <span className="block text-xs text-slate-500">{e.store_area} sq ft</span>}</td>
                                 <td className="px-3 py-2.5 text-slate-600">{e.category}</td>
-                                <td className="px-3 py-2.5">{e.asm_name ? e.asm_name : e.admin_only ? <span className="text-slate-500">Head office only</span> : <span className="font-semibold text-rose-600">No ASM for pincode</span>}</td>
+                                <td className="px-3 py-2.5">{e.asm_name ? e.asm_name : e.admin_only ? <span className="text-slate-500">Head office only</span> : <span className="font-semibold text-rose-600">{e.source === "website" ? "No ASM for pincode" : "No ASM"}</span>}</td>
                                 <td className="px-3 py-2.5"><Pill s={e.status} /></td>
                                 <td className="px-3 py-2.5 text-xs text-slate-500">{e.filled_at ? (e.filled_by === "asm" ? "By ASM" : "By applicant") : e.form_sent_at ? `Sent ${when(e.form_sent_at)}` : "—"}{e.applied_brand && <StoreTypeTag b={e.applied_brand} />}</td>
                             </tr>
@@ -112,6 +115,17 @@ export function AdminFranchiseEnquiries() {
                 </span>
             </div>
 
+            {adding && (
+                <Dialog open onOpenChange={v => { if (!v) setAdding(false); }}>
+                    <DialogContent className="max-h-[92vh] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl sm:max-w-lg">
+                        <DialogHeader>
+                            <DialogTitle className="text-xl font-black">New enquiry</DialogTitle>
+                            <DialogDescription className="sr-only">Add a franchise enquiry</DialogDescription>
+                        </DialogHeader>
+                        <NewEnquiryForm base="/franchise-enquiries/admin" asms={asms} onOpen={id => { setAdding(false); load(); setOpenId(id); }} />
+                    </DialogContent>
+                </Dialog>
+            )}
             {openId && <EnquiryDialog id={openId} asms={asms} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={load} />}
         </div>
     );
@@ -174,12 +188,26 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
     const [d, setD] = useState<EnquiryDetail | null>(null);
     const [note, setNote] = useState("");
     const [busy, setBusy] = useState(false);
+    const [sending, setSending] = useState<"confirm" | "send" | "link" | null>(null);
     useEffect(() => { api.get(`/franchise-enquiries/admin/${id}`).then(r => setD(r.data.enquiry)).catch(e => { toast({ title: "Could not open it", description: getErrorMessage(e, "Try again"), variant: "destructive" }); onClose(); }); }, [id, toast, onClose]);
     const save = async (body: Record<string, unknown>, ok: string) => {
         setBusy(true);
         try { const r = await api.put(`/franchise-enquiries/admin/${id}`, body); setD(r.data.enquiry); toast({ title: ok }); onChanged(); return true; }
         catch (e) { toast({ title: "Could not save", description: getErrorMessage(e, "Try again"), variant: "destructive" }); return false; }
         finally { setBusy(false); }
+    };
+    const sendForm = async () => {
+        setSending("send");
+        try { const r = await api.post(`/franchise-enquiries/admin/${id}/send-form`); setD(r.data.enquiry); toast({ title: "Form sent on WhatsApp" }); onChanged(); setSending(null); }
+        catch (e) { toast({ title: "Could not send", description: getErrorMessage(e, "Try again"), variant: "destructive" }); setSending("confirm"); }
+    };
+    const copyLink = async () => {
+        setSending("link");
+        try {
+            const link = (await api.post(`/franchise-enquiries/admin/${id}/link`)).data.link as string;
+            try { await navigator.clipboard.writeText(link); toast({ title: "Form link copied" }); } catch { window.prompt("Copy the form link", link); }
+        } catch (e) { toast({ title: "Could not make the link", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
+        finally { setSending(null); }
     };
     return (
         <Dialog open onOpenChange={v => { if (!v) onClose(); }}>
@@ -188,7 +216,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                     <>
                         <DialogHeader>
                             <DialogTitle className="flex flex-wrap items-center gap-2 pr-8 text-xl font-black">{d.name || "No name"}<Pill s={d.status} /></DialogTitle>
-                            <DialogDescription>{[d.enquiry_no, "Website", when(d.received_at), d.site_status && `Website status: ${d.site_status}`].filter(Boolean).join(" · ")}</DialogDescription>
+                            <DialogDescription>{[d.enquiry_no, sourceLabel(d.source), when(d.received_at), d.site_status && `Website status: ${d.site_status}`].filter(Boolean).join(" · ")}</DialogDescription>
                         </DialogHeader>
                         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5 text-sm">
                             <label className="flex items-center gap-2 font-semibold text-slate-700">ASM
@@ -202,14 +230,37 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                                     {STATUSES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                                 </select>
                             </label>
-                            {d.asm_by && d.asm_name && <span className="text-xs text-slate-500">{d.asm_by === "pincode" ? `Given by pincode ${d.pincode}` : "Given by head office"}</span>}
+                            {d.asm_by && d.asm_name && <span className="text-xs text-slate-500">{d.asm_by === "pincode" ? `Given by pincode ${d.pincode}` : d.asm_by === "asm" ? "Added by the ASM" : "Given by head office"}</span>}
                         </div>
+                        {canWrite && !d.filled_at && (
+                            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                                <span className="font-semibold text-slate-700">Application form</span>
+                                {d.form_sent_at && <span className="text-xs text-slate-500">Sent {when(d.form_sent_at)}{d.form_sent_by ? ` by ${d.form_sent_by}` : ""}</span>}
+                                <span className="ml-auto flex flex-wrap items-center gap-2">
+                                    {sending === "confirm" || sending === "send" ? (
+                                        <>
+                                            <span className="text-slate-700">Send to <b className="tabular-nums">{d.mobile}</b>{d.asm_name ? <> as from <b>{d.asm_name}</b></> : null}?</span>
+                                            <Button size="sm" className="bg-green-600 font-bold hover:bg-green-700" disabled={sending === "send"} onClick={sendForm}>
+                                                {sending === "send" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}Send</Button>
+                                            <Button size="sm" variant="ghost" disabled={sending === "send"} onClick={() => setSending(null)}>Cancel</Button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Button size="sm" className="bg-green-600 font-bold hover:bg-green-700" disabled={!d.mobile || !!sending} onClick={() => setSending("confirm")}>
+                                                <Send className="mr-1.5 h-3.5 w-3.5" />{d.form_sent_at ? "Send again on WhatsApp" : "Send form on WhatsApp"}</Button>
+                                            <Button size="sm" variant="outline" disabled={!!sending} onClick={copyLink}>
+                                                {sending === "link" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Copy className="mr-1.5 h-3.5 w-3.5" />}Copy link</Button>
+                                        </>
+                                    )}
+                                </span>
+                            </div>
+                        )}
                         <div className="grid gap-4 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
                             <div className="grid content-start gap-4">
                                 <section className="grid gap-2">
-                                    <h3 className="text-sm font-black uppercase tracking-wide text-slate-500">From the website</h3>
+                                    <h3 className="text-sm font-black uppercase tracking-wide text-slate-500">{d.source === "website" ? "From the website" : "Enquiry"}</h3>
                                     <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-                                        {([["Mobile", d.mobile], ["Email", d.email], ["Place", d.location], ["Pincode", d.pincode ?? "Not asked then"], ["Proposed store", d.store_name], ["Store area", d.store_area && `${d.store_area} sq ft`], ["Type", d.category]] as [string, string | null][])
+                                        {([["Mobile", d.mobile], ["Email", d.email], ["Place", d.location], ["Pincode", d.pincode ?? (d.source === "website" ? "Not asked then" : null)], ["Proposed store", d.store_name], ["Store area", d.store_area && `${d.store_area} sq ft`], ["Type", d.category]] as [string, string | null][])
                                             .filter(([, v]) => v).map(([k, v]) => <div key={k} className="contents"><dt className="text-slate-500">{k}</dt><dd className="break-words text-slate-900">{v}</dd></div>)}
                                     </dl>
                                 </section>
@@ -230,7 +281,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                                     {[...d.history].reverse().map((h, i) => (
                                         <li key={i} className="grid grid-cols-[10px_minmax(0,1fr)] gap-2.5 text-sm">
                                             <span className="mt-1.5 h-2 w-2 rounded-full bg-orange-400" />
-                                            <span className="min-w-0"><span className="break-words">{historyText(h)}</span><span className="block text-xs text-slate-400">{when(h.at)}{h.by && h.what !== "received" ? ` · ${h.by}` : ""}</span></span>
+                                            <span className="min-w-0"><span className="break-words">{historyText(h)}</span><span className="block text-xs text-slate-400">{when(h.at)}{h.by ? ` · ${h.by}` : ""}</span></span>
                                         </li>
                                     ))}
                                 </ol>

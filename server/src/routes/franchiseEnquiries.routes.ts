@@ -26,7 +26,10 @@ router.get('/admin/sync', ...read, C.syncInfo);
 router.post('/admin/sync/preview', ...write, C.syncPreview);
 router.post('/admin/sync/run', ...write, C.syncNow);
 router.post('/admin/sync', ...write, C.syncSwitch);
+router.post('/admin', ...write, C.adminCreate);
 router.get('/admin/:id', ...read, C.adminGet);
 router.put('/admin/:id', ...write, C.adminUpdate);
+router.post('/admin/:id/link', ...write, C.adminLink);
+router.post('/admin/:id/send-form', ...write, C.adminSendForm);
 
 export default router;

@@ -1,9 +1,9 @@
 import db from '../config/database.js';
 import { findAsmForPincode } from './asmTerritoryQuery.js';
 import { WhatsAppService } from './whatsapp.service.js';
-import { siteFields, type SiteLead } from './franchiseLeadFields.js';
+import { siteFields, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
 
-export { siteFields, tenDigits, type SiteLead } from './franchiseLeadFields.js';
+export { siteFields, tenDigits, readManualLead, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
 
 /**
  * Franchise enquiries from autoformindia.com (1 Dec 2026).
@@ -73,7 +73,7 @@ export async function alertAsm(enquiryId: string): Promise<boolean> {
         `SELECT e.id, e.name, e.mobile, e.location, e.pincode, e.store_name, e.history, a.name AS asm_name, a.phone_number, a.is_active
            FROM franchise_enquiries e JOIN asms a ON a.id = e.asm_id WHERE e.id = ?`, [enquiryId]);
     if (!e || !e.is_active || !e.phone_number) return false;
-    const dash = (v: unknown) => String(v ?? '').replace(/s+/g, ' ').trim() || '-';
+    const dash = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim() || '-';
     const place = [e.location, e.pincode].filter(Boolean).join(', ');
     const ok = await WhatsAppService.sendAsmFranchiseEnquiry(e.phone_number,
         [dash(e.asm_name), dash(e.name), dash(e.mobile), dash(place), dash(e.store_name)], String(e.id));
@@ -181,4 +181,30 @@ export function startFranchiseSyncSchedule() {
     };
     setTimeout(tick, 75_000).unref?.();
     setInterval(tick, 5 * 60 * 1000).unref?.();
+}
+
+/**
+ * An enquiry added by hand by the ASM (theirs) or head office (the ASM they
+ * pick, else the pincode's). One enquiry per number: a number already here
+ * gives back that enquiry instead of a second one.
+ */
+export async function createManualEnquiry(lead: ManualLead, opts: { by: string; asm?: { id: string; name: string } | null; byPincode?: boolean }):
+    Promise<{ id: string; existing: boolean; asm: { id: string; name: string } | null }> {
+    const [[had]]: any = await db.execute('SELECT id, asm_id FROM franchise_enquiries WHERE mobile = ? ORDER BY id DESC LIMIT 1', [lead.mobile]);
+    if (had) return { id: String(had.id), existing: true, asm: null };
+
+    let asm = opts.asm ?? null;
+    let asmBy: string | null = asm ? (opts.by.endsWith('(ASM)') ? 'asm' : 'admin') : null;
+    if (!asm && opts.byPincode && lead.pincode) {
+        const found = await findAsmForPincode(lead.pincode).catch(() => null);
+        if (found) { asm = { id: String(found.id), name: found.name }; asmBy = 'pincode'; }
+    }
+    const history: any[] = [historyEntry('received', { from: 'manual', by: opts.by })];
+    if (asm && asmBy !== 'asm') history.push(historyEntry('asm', { asm: asm.name, by: asmBy === 'pincode' ? 'pincode' : opts.by, ...(asmBy === 'pincode' ? { pincode: lead.pincode } : {}) }));
+    const [ins]: any = await db.execute(
+        `INSERT INTO franchise_enquiries (source, name, mobile, email, pincode, location, store_name, category, received_at, asm_id, asm_by, admin_only, status, history)
+         VALUES ('manual', ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, 0, 'new', ?)`,
+        [lead.name, lead.mobile, lead.email, lead.pincode, lead.location, lead.store_name, lead.category, asm?.id ?? null, asmBy, JSON.stringify(history)]);
+    await db.execute('UPDATE franchise_enquiries SET enquiry_no = ? WHERE id = ?', [`FE-${String(ins.insertId).padStart(4, '0')}`, ins.insertId]);
+    return { id: String(ins.insertId), existing: false, asm };
 }

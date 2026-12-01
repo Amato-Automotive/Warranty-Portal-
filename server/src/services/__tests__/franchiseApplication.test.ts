@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readApplication, readAssessment, readStatus } from '../franchiseApplication.js';
-import { siteFields, tenDigits } from '../franchiseLeadFields.js';
+import { readManualLead, siteFields, tenDigits } from '../franchiseLeadFields.js';
 
 const base = { brand: 'AFAC', client_name: 'Rohit Yadav', store_name: 'Yadav Car Decor', address: 'Shop 12, Sector 14 Market', pincode: '122001' };
 
@@ -101,5 +101,43 @@ describe('website lead fields', () => {
     test('statuses', () => {
         assert.equal(readStatus('form_sent'), 'form_sent');
         assert.equal(readStatus('done'), null);
+    });
+});
+
+describe('readManualLead', () => {
+    test('a WhatsApp number is enough', () => {
+        const r = readManualLead({ mobile: '98765 43210' });
+        assert.ok('value' in r);
+        assert.equal(r.value.mobile, '9876543210');
+        assert.equal(r.value.name, null);
+        assert.equal(r.value.pincode, null);
+    });
+
+    test('takes +91 and a leading 0 off', () => {
+        const a = readManualLead({ mobile: '+91 98765-43210' });
+        const b = readManualLead({ mobile: '09876543210' });
+        assert.ok('value' in a && 'value' in b);
+        assert.equal(a.value.mobile, '9876543210');
+        assert.equal(b.value.mobile, '9876543210');
+    });
+
+    test('refuses a bad number, pincode or email', () => {
+        const r = readManualLead({ mobile: '12345', pincode: '1234', email: 'x@' });
+        assert.ok('errors' in r);
+        assert.equal(r.errors.length, 3);
+    });
+
+    test('keeps the optional fields, tidied', () => {
+        const r = readManualLead({ mobile: '9876543210', name: '  Rohit   Yadav ', pincode: '122001', location: 'Gurugram', store_name: 'Yadav Car Decor', category: '2-Wheeler' });
+        assert.ok('value' in r);
+        assert.equal(r.value.name, 'Rohit Yadav');
+        assert.equal(r.value.pincode, '122001');
+        assert.equal(r.value.category, '2-Wheeler');
+    });
+
+    test('an unknown type is dropped', () => {
+        const r = readManualLead({ mobile: '9876543210', category: 'Truck' });
+        assert.ok('value' in r);
+        assert.equal(r.value.category, null);
     });
 });

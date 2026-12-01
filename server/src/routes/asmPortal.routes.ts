@@ -86,6 +86,7 @@ router.put('/posm/:id/urgent', ...asmOnly, POSMController.setUrgent);
 router.put('/posm-lines/urgent', ...asmOnly, POSMHistoryController.setLinesUrgent);
 /* Franchise enquiries given to this ASM (1 Dec). */
 router.get('/franchise-enquiries', ...asmOnly, FE.asmList);
+router.post('/franchise-enquiries', ...asmOnly, FE.asmCreate);
 router.get('/franchise-enquiries/:id', ...asmOnly, FE.asmGet);
 router.put('/franchise-enquiries/:id', ...asmOnly, FE.asmUpdate);
 router.post('/franchise-enquiries/:id/link', ...asmOnly, FE.asmLink);

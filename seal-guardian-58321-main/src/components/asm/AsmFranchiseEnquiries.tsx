@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-    ArrowLeft, Calendar, Check, ChevronRight, ClipboardList, Copy, Hash, Handshake, Loader2, Mail, MapPin, MessageCircle, PenLine, Phone, Ruler, Search, Send, Store, Truck,
+    ArrowLeft, Calendar, Check, ChevronRight, ClipboardList, Copy, Hash, Handshake, Loader2, Mail, MapPin, MessageCircle, PenLine, Phone, Plus, Ruler, Search, Send, Store, Truck,
 } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -8,9 +8,10 @@ import { cn } from "@/lib/utils";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { ApplicationForm, Choice, Field } from "@/components/franchise/ApplicationForm";
 import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/ApplicationSummary";
+import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
 import {
     APPROACHES, AREA_POTENTIAL, GO_AHEAD, LEGAL_AGREEMENT, REPUTATION, SHOP_CATEGORIES, STATUSES,
-    blankApplication, blankAssessment, historyText, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
+    blankApplication, blankAssessment, historyText, sourceLabel, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
 } from "@/lib/franchiseEnquiries";
 
 /**
@@ -37,6 +38,7 @@ export function AsmFranchiseEnquiries() {
     const [filter, setFilter] = useState<string>("");
     const [q, setQ] = useState("");
     const [openId, setOpenId] = useState<string | null>(null);
+    const [adding, setAdding] = useState(false);
 
     const load = useCallback(() => api.get("/asm-portal/franchise-enquiries").then(r => setList(r.data.enquiries))
         .catch(e => toast({ title: "Could not load the enquiries", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [toast]);
@@ -49,6 +51,21 @@ export function AsmFranchiseEnquiries() {
     }, [list, filter, q]);
 
     if (openId) return <EnquiryView id={openId} onBack={() => { setOpenId(null); load(); }} />;
+    if (adding) return (
+        <div className="space-y-3">
+            <button type="button" onClick={() => setAdding(false)} className="inline-flex min-h-10 items-center gap-1.5 px-1 text-sm font-bold text-slate-600">
+                <ArrowLeft className="h-4 w-4" />Franchise enquiries
+            </button>
+            <section className={cn(card, "overflow-hidden")}>
+                <div className="border-b border-slate-100 px-4 pb-3 pt-4">
+                    <h2 className="text-lg font-black text-slate-900">New enquiry</h2>
+                </div>
+                <div className="px-4 py-5">
+                    <NewEnquiryForm base="/asm-portal/franchise-enquiries" onOpen={id => { setAdding(false); setOpenId(id); }} />
+                </div>
+            </section>
+        </div>
+    );
     if (!list) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
 
     const count = (s: string) => list.filter(e => e.status === s).length;
@@ -56,10 +73,15 @@ export function AsmFranchiseEnquiries() {
 
     return (
         <div className="space-y-3">
-            <div className="relative">
-                <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input id="fe-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, number, store, place…" aria-label="Search"
-                    className="h-12 w-full rounded-2xl border border-slate-200 bg-white pl-10 pr-3 text-[15px] outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100" />
+            <div className="flex gap-2">
+                <div className="relative min-w-0 flex-1">
+                    <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input id="fe-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, number, store, place…" aria-label="Search"
+                        className="h-12 w-full rounded-2xl border border-slate-200 bg-white pl-10 pr-3 text-[15px] outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100" />
+                </div>
+                <button type="button" onClick={() => setAdding(true)} className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-orange-500 px-4 text-sm font-black text-white shadow-md shadow-orange-500/20 active:scale-95">
+                    <Plus className="h-4 w-4" />Add
+                </button>
             </div>
             <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {chips.map(c => (
@@ -191,7 +213,7 @@ function EnquiryView({ id, onBack }: { id: string; onBack: () => void }) {
                     <span className={cn("grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-lg font-black text-white", avatarFor(d.id))}>{name.charAt(0).toUpperCase()}</span>
                     <div className="min-w-0 flex-1">
                         <h2 className="flex flex-wrap items-center gap-1 text-lg font-black leading-tight text-slate-900">{name}{d.application?.brand && <StoreTypeTag b={d.application.brand} />}</h2>
-                        <p className="mt-0.5 text-xs text-slate-500">{[d.enquiry_no, "Website"].filter(Boolean).join(" · ")}</p>
+                        <p className="mt-0.5 text-xs text-slate-500">{[d.enquiry_no, sourceLabel(d.source)].filter(Boolean).join(" · ")}</p>
                     </div>
                     <Pill s={d.status} />
                 </div>
@@ -308,7 +330,7 @@ function EnquiryView({ id, onBack }: { id: string; onBack: () => void }) {
                             <li key={i} className="relative">
                                 <span className={cn("absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-white", i === 0 ? "bg-orange-500" : "bg-slate-300")} />
                                 <p className="break-words text-sm text-slate-800">{historyText(h)}</p>
-                                <p className="text-[11px] text-slate-400">{when(h.at)}{h.by && h.what !== "received" ? ` · ${h.by}` : ""}</p>
+                                <p className="text-[11px] text-slate-400">{when(h.at)}{h.by ? ` · ${h.by}` : ""}</p>
                             </li>
                         ))}
                     </ol>
