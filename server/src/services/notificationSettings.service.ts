@@ -209,7 +209,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
         key: 'asm_franchise_enquiry',
         label: 'ASM — New Franchise Enquiry',
         group: 'Franchise Enquiries',
-        template: 'af_asm_franchise_enquiry',
+        template: 'af_asm_franchise_enquiry_asm',
         recipient: 'ASM',
         context: 'asm_franchise_enquiry',
         // OFF until the template is approved in Interakt and switched on here.
@@ -225,7 +225,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
         context: 'franchise_application_form',
         // OFF until the template is approved in Interakt and switched on here.
         defaultEnabled: false,
-        description: 'Sent when an ASM or head office presses "Send form on WhatsApp" on a franchise enquiry. {{1}} applicant name, {{2}} ASM name; the button opens the application form (dynamic URL suffix = the form code).'
+        description: 'Sent when an ASM or head office presses "Send form on WhatsApp" on a franchise enquiry. {{1}} applicant name, {{2}} ASM name, {{3}} ASM mobile; the button opens the application form (dynamic URL suffix = the form code).'
     },
     {
         key: 'franchise_application_form_auto',
