@@ -163,3 +163,32 @@ describe('phoneForMessage', () => {
         assert.equal(phoneForMessage('1234567890'), null);
     });
 });
+
+describe('readAssessment: franchise fee and legal policies', () => {
+    test('a part payment needs its amount', () => {
+        const r = readAssessment({ fee_status: 'Partially received' });
+        assert.ok('errors' in r);
+        assert.deepEqual(r.errors, ['Enter the fee amount received so far']);
+    });
+    test('a part payment keeps the amount', () => {
+        const r = readAssessment({ fee_status: 'partially received', fee_received_amount: '25,000' });
+        assert.ok('value' in r);
+        assert.equal(r.value.fee_status, 'Partially received');
+        assert.equal(r.value.fee_received_amount, 25000);
+    });
+    test('the amount is dropped unless it is a part payment', () => {
+        const r = readAssessment({ fee_status: 'Full fee received', fee_received_amount: '5000' });
+        assert.ok('value' in r);
+        assert.equal(r.value.fee_received_amount, null);
+    });
+    test('the old "Agreement" choice saves as not answered', () => {
+        const r = readAssessment({ legal_agreement: 'Agreement' });
+        assert.ok('value' in r);
+        assert.equal(r.value.legal_agreement, null);
+    });
+    test('MoU and Not yet are the legal choices', () => {
+        const r = readAssessment({ legal_agreement: 'mou' });
+        assert.ok('value' in r);
+        assert.equal(r.value.legal_agreement, 'MoU');
+    });
+});

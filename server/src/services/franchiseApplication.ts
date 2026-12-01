@@ -21,7 +21,8 @@ export const SHOP_CATEGORIES = ['Studio', 'SAM', 'LTL'] as const;
 export const AREA_POTENTIAL = ['Good', 'Average', 'Low'] as const;
 export const REPUTATION = ['Good', 'Average', 'Poor'] as const;
 export const GO_AHEAD = ['Yes', 'No', 'Not asked yet'] as const;
-export const LEGAL_AGREEMENT = ['MoU', 'Agreement', 'Not yet'] as const;
+export const LEGAL_AGREEMENT = ['MoU', 'Not yet'] as const;
+export const FEE_STATUS = ['Full fee received', 'Partially received', 'Not yet'] as const;
 
 /** Up to 4 store photos: shop front, inside, and the road seen from the shop. */
 export const MAX_STORE_IMAGES = 4;
@@ -58,6 +59,9 @@ export interface Assessment {
     market_reputation: string | null;
     nearest_dealer: string | null;
     nearest_dealer_km: number | null;
+    /** Franchise / licence fee, and the amount when only part of it has come in. */
+    fee_status?: string | null;
+    fee_received_amount?: number | null;
     distributor_go_ahead: string | null;
     legal_agreement: string | null;
 }
@@ -155,8 +159,15 @@ export function readAssessment(body: any): { value: Assessment } | { errors: str
         nearest_dealer: text(body?.nearest_dealer),
         nearest_dealer_km: num(body?.nearest_dealer_km, 'Distance to the nearest dealer', errors, 10000),
         distributor_go_ahead: pick(body?.distributor_go_ahead, GO_AHEAD, 'Distributor go-ahead', errors),
-        legal_agreement: pick(body?.legal_agreement, LEGAL_AGREEMENT, 'Agreement on legal policies', errors),
+        /* "Agreement" was a choice until 1 Dec 2026; an assessment that still has it saves as not answered. */
+        legal_agreement: String(body?.legal_agreement ?? '').trim().toLowerCase() === 'agreement' ? null : pick(body?.legal_agreement, LEGAL_AGREEMENT, 'Agreement on legal policies', errors),
+        fee_status: pick(body?.fee_status, FEE_STATUS, 'Franchise / licence fee', errors),
+        fee_received_amount: null,
     };
+    if (value.fee_status === 'Partially received') {
+        value.fee_received_amount = num(body?.fee_received_amount, 'Fee received', errors, 1e9);
+        if (value.fee_received_amount == null && !errors.some(e => e.startsWith('Fee received'))) errors.push('Enter the fee amount received so far');
+    }
     return errors.length ? { errors } : { value };
 }
 

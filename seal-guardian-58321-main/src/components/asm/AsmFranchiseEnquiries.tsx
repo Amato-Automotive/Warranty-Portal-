@@ -10,7 +10,7 @@ import { ApplicationForm, Choice, Field } from "@/components/franchise/Applicati
 import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/ApplicationSummary";
 import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
 import {
-    APPROACHES, AREA_POTENTIAL, GO_AHEAD, LEGAL_AGREEMENT, REPUTATION, SHOP_CATEGORIES, STATUSES,
+    APPROACHES, AREA_POTENTIAL, FEE_STATUS, GO_AHEAD, LEGAL_AGREEMENT, REPUTATION, SHOP_CATEGORIES, STATUSES,
     blankApplication, blankAssessment, historyText, sentBy, sourceLabel, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
 } from "@/lib/franchiseEnquiries";
 
@@ -370,6 +370,8 @@ function AssessView({ d, back, onSaved }: { d: EnquiryDetail; back: React.ReactN
                     <Field label="Its distance" hint="km"><input id="as-km" className={field} inputMode="decimal" value={a.nearest_dealer_km ?? ""} onChange={e => setA(x => ({ ...x, nearest_dealer_km: e.target.value.replace(/[^\d.]/g, "") }))} /></Field>
                     <Field label="Distributor go-ahead"><Choice label="Distributor go-ahead" value={a.distributor_go_ahead ?? ""} options={GO_AHEAD} onChange={pick("distributor_go_ahead")} /></Field>
                     <Field label="Agreement on legal policies"><Choice label="Agreement on legal policies" value={a.legal_agreement ?? ""} options={LEGAL_AGREEMENT} onChange={pick("legal_agreement")} /></Field>
+                        <Field label="Franchise / licence fee"><Choice label="Franchise / licence fee" value={a.fee_status ?? ""} options={FEE_STATUS} onChange={pick("fee_status")} /></Field>
+                        {a.fee_status === "Partially received" && <Field label="Amount received" need hint="₹"><input id="as-fee" className={field} inputMode="decimal" value={a.fee_received_amount ?? ""} onChange={e => setA(x => ({ ...x, fee_received_amount: e.target.value.replace(/[^\d.]/g, "") }))} /></Field>}
                 </div>
                 <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-3.5">
                     <button type="button" disabled={busy} onClick={save} className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 font-black text-white shadow-md shadow-orange-500/20 disabled:opacity-60">

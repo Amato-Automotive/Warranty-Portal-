@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Check, FileText, ImagePlus, Loader2, X } from "l
 import { compressImage } from "@/lib/imageCompression";
 import { cn } from "@/lib/utils";
 import {
-    APPROACHES, AREA_POTENTIAL, BRANDS, COUNTER_PERSONS, GO_AHEAD, LEGAL_AGREEMENT, MAX_STORE_IMAGES, OWNERSHIP_TYPES, PREMISES,
+    APPROACHES, AREA_POTENTIAL, BRANDS, COUNTER_PERSONS, FEE_STATUS, GO_AHEAD, LEGAL_AGREEMENT, MAX_STORE_IMAGES, OWNERSHIP_TYPES, PREMISES,
     QUALIFICATIONS, REPUTATION, SHOP_CATEGORIES, YES_NO,
 } from "@/lib/franchiseEnquiries";
 
@@ -245,6 +245,8 @@ export function ApplicationForm({ initial, kept, mobile, withAssessment, initial
                         <Field label="Its distance" hint="km"><input id="fa-dealerkm" className={cn(input, "tabular-nums")} inputMode="decimal" value={a.nearest_dealer_km ?? ""} onChange={e => setA(x => ({ ...x, nearest_dealer_km: e.target.value.replace(/[^\d.]/g, "") }))} /></Field>
                         <Field label="Distributor go-ahead"><Choice label="Distributor go-ahead" value={a.distributor_go_ahead ?? ""} options={GO_AHEAD} onChange={pickAs("distributor_go_ahead")} /></Field>
                         <Field label="Agreement on legal policies"><Choice label="Agreement on legal policies" value={a.legal_agreement ?? ""} options={LEGAL_AGREEMENT} onChange={pickAs("legal_agreement")} /></Field>
+                        <Field label="Franchise / licence fee"><Choice label="Franchise / licence fee" value={a.fee_status ?? ""} options={FEE_STATUS} onChange={pickAs("fee_status")} /></Field>
+                        {a.fee_status === "Partially received" && <Field label="Amount received" need hint="₹"><input id="fa-fee" className={cn(input, "tabular-nums")} inputMode="decimal" value={a.fee_received_amount ?? ""} onChange={e => setA(x => ({ ...x, fee_received_amount: e.target.value.replace(/[^\d.]/g, "") }))} /></Field>}
                     </>
                 )}
 
