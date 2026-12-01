@@ -87,7 +87,7 @@ export function historyText(h: HistoryEntry): string {
         case "asm": return h.asm ? `Given to ${h.asm}${h.pincode ? ` by pincode ${h.pincode}` : ""}` : "ASM removed";
         case "status": return `Status: ${statusOf(h.to ?? "").label}`;
         case "note": return h.note ?? "";
-        case "form_sent": return "Application form sent on WhatsApp";
+        case "form_sent": return h.by === "Automatic" ? "Application form sent automatically on WhatsApp" : "Application form sent on WhatsApp";
         case "form_filled": return h.by === "Applicant" ? "Applicant filled the form" : "Form filled by the ASM";
         case "form_edited": return "Form changed by the ASM";
         case "assessment": return "ASM assessment saved";
@@ -112,3 +112,6 @@ export const toFields = (src: Record<string, unknown> | null | undefined, blank:
 
 /** Where an enquiry came from, in words. */
 export const sourceLabel = (s: string) => (s === "website" ? "Website" : s === "manual" ? "Added by hand" : s === "example" ? "Example" : s);
+
+/** " by Asha (ASM)", or " automatically" for a form the portal sent by itself. */
+export const sentBy = (by: string | null | undefined) => (!by ? "" : by === "Automatic" ? " automatically" : ` by ${by}`);

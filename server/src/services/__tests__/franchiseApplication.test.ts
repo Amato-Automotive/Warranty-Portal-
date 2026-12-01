@@ -105,38 +105,47 @@ describe('website lead fields', () => {
 });
 
 describe('readManualLead', () => {
-    test('a WhatsApp number is enough', () => {
-        const r = readManualLead({ mobile: '98765 43210' });
+    const need = { name: 'Rohit Yadav', pincode: '122001' };
+
+    test('name, WhatsApp number and pincode are enough', () => {
+        const r = readManualLead({ ...need, mobile: '98765 43210' });
         assert.ok('value' in r);
         assert.equal(r.value.mobile, '9876543210');
-        assert.equal(r.value.name, null);
-        assert.equal(r.value.pincode, null);
+        assert.equal(r.value.email, null);
+        assert.equal(r.value.store_area, null);
+    });
+
+    test('says the name and pincode are missing', () => {
+        const r = readManualLead({ mobile: '9876543210' });
+        assert.ok('errors' in r);
+        assert.deepEqual(r.errors, ['Enter the name', 'Enter the 6-digit pincode']);
     });
 
     test('takes +91 and a leading 0 off', () => {
-        const a = readManualLead({ mobile: '+91 98765-43210' });
-        const b = readManualLead({ mobile: '09876543210' });
+        const a = readManualLead({ ...need, mobile: '+91 98765-43210' });
+        const b = readManualLead({ ...need, mobile: '09876543210' });
         assert.ok('value' in a && 'value' in b);
         assert.equal(a.value.mobile, '9876543210');
         assert.equal(b.value.mobile, '9876543210');
     });
 
     test('refuses a bad number, pincode or email', () => {
-        const r = readManualLead({ mobile: '12345', pincode: '1234', email: 'x@' });
+        const r = readManualLead({ name: 'A', mobile: '12345', pincode: '1234', email: 'x@' });
         assert.ok('errors' in r);
         assert.equal(r.errors.length, 3);
     });
 
     test('keeps the optional fields, tidied', () => {
-        const r = readManualLead({ mobile: '9876543210', name: '  Rohit   Yadav ', pincode: '122001', location: 'Gurugram', store_name: 'Yadav Car Decor', category: '2-Wheeler' });
+        const r = readManualLead({ mobile: '9876543210', name: '  Rohit   Yadav ', pincode: '122001', store_name: 'Yadav Car Decor', store_area: '400 sq ft', category: '2-Wheeler' });
         assert.ok('value' in r);
         assert.equal(r.value.name, 'Rohit Yadav');
         assert.equal(r.value.pincode, '122001');
+        assert.equal(r.value.store_area, '400');
         assert.equal(r.value.category, '2-Wheeler');
     });
 
     test('an unknown type is dropped', () => {
-        const r = readManualLead({ mobile: '9876543210', category: 'Truck' });
+        const r = readManualLead({ ...need, mobile: '9876543210', category: 'Truck' });
         assert.ok('value' in r);
         assert.equal(r.value.category, null);
     });

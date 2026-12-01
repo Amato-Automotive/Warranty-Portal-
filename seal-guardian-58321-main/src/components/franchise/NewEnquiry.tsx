@@ -6,7 +6,7 @@ import { Choice, Field } from "@/components/franchise/ApplicationForm";
 
 /**
  * A franchise enquiry added by hand (a call, a walk-in, a referral), by the
- * ASM or head office: the WhatsApp number, and whatever else is known. Then
+ * ASM or head office, with the website's Become a Franchise questions. Then
  * the application form goes to that number on WhatsApp, or its link is copied.
  */
 
@@ -24,14 +24,15 @@ export function NewEnquiryForm({ base, asms, onOpen }: {
     onOpen: (id: string) => void;
 }) {
     const { toast } = useToast();
-    const [f, setF] = useState({ mobile: "", name: "", pincode: "", location: "", store_name: "", category: "", asm_id: "" });
+    const [f, setF] = useState({ name: "", mobile: "", email: "", pincode: "", store_name: "", store_area: "", category: "", asm_id: "" });
     const [busy, setBusy] = useState<Then | null>(null);
     const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF(x => ({ ...x, [k]: e.target.value }));
     const digits = f.mobile.replace(/\D/g, "");
     const okNumber = /^[6-9]\d{9}$/.test(digits);
 
     const go = async (then: Then) => {
-        if (!okNumber) { toast({ title: "Enter the 10-digit WhatsApp number", variant: "destructive" }); document.getElementById("ne-mobile")?.focus(); return; }
+        const miss = !f.name.trim() ? ["ne-name", "Enter the name"] : !okNumber ? ["ne-mobile", "Enter the 10-digit WhatsApp number"] : !/^[1-9]\d{5}$/.test(f.pincode) ? ["ne-pin", "Enter the 6-digit pincode"] : null;
+        if (miss) { toast({ title: miss[1], variant: "destructive" }); document.getElementById(miss[0])?.focus(); return; }
         setBusy(then);
         let id: string;
         try {
@@ -60,6 +61,7 @@ export function NewEnquiryForm({ base, asms, onOpen }: {
 
     return (
         <div className="grid gap-5">
+            <Field label="Name" need><input id="ne-name" className={input} value={f.name} onChange={set("name")} autoComplete="name" /></Field>
             <Field label="WhatsApp number" need>
                 <div className="flex items-center rounded-xl border border-slate-200 bg-white focus-within:border-orange-400 focus-within:ring-4 focus-within:ring-orange-100">
                     <span className="pl-3.5 text-base font-semibold text-slate-500">+91</span>
@@ -67,13 +69,11 @@ export function NewEnquiryForm({ base, asms, onOpen }: {
                         maxLength={14} value={f.mobile} onChange={e => setF(x => ({ ...x, mobile: e.target.value.replace(/[^\d\s]/g, "") }))} />
                 </div>
             </Field>
-            <Field label="Name"><input id="ne-name" className={input} value={f.name} onChange={set("name")} autoComplete="name" /></Field>
-            <div className="grid grid-cols-2 gap-3">
-                <Field label="Pincode"><input id="ne-pin" className={input} inputMode="numeric" maxLength={6} value={f.pincode} onChange={e => setF(x => ({ ...x, pincode: e.target.value.replace(/\D/g, "") }))} /></Field>
-                <Field label="City / area"><input id="ne-place" className={input} value={f.location} onChange={set("location")} /></Field>
-            </div>
+            <Field label="Email"><input id="ne-email" className={input} type="email" inputMode="email" value={f.email} onChange={set("email")} autoComplete="email" /></Field>
+            <Field label="Pincode" need><input id="ne-pin" className={input} inputMode="numeric" maxLength={6} value={f.pincode} onChange={e => setF(x => ({ ...x, pincode: e.target.value.replace(/\D/g, "") }))} /></Field>
             <Field label="Proposed store name"><input id="ne-store" className={input} value={f.store_name} onChange={set("store_name")} /></Field>
-            <Field label="Type"><Choice label="Type" value={f.category} options={["4-Wheeler", "2-Wheeler"]} onChange={v => setF(x => ({ ...x, category: x.category === v ? "" : v }))} /></Field>
+            <Field label="Store area" hint="sq ft"><input id="ne-area" className={input} inputMode="numeric" value={f.store_area} onChange={e => setF(x => ({ ...x, store_area: e.target.value.replace(/[^\d.]/g, "") }))} /></Field>
+            <Field label="Category"><Choice label="Category" value={f.category} options={["4-Wheeler", "2-Wheeler"]} onChange={v => setF(x => ({ ...x, category: x.category === v ? "" : v }))} /></Field>
             {asms && (
                 <Field label="ASM">
                     <select id="ne-asm" className={input} value={f.asm_id} onChange={set("asm_id")}>

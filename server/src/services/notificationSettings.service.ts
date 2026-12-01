@@ -225,7 +225,18 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
         context: 'franchise_application_form',
         // OFF until the template is approved in Interakt and switched on here.
         defaultEnabled: false,
-        description: 'Sent only when an ASM presses "Send form on WhatsApp" on a franchise enquiry. {{1}} applicant name, {{2}} ASM name; the button opens the application form (dynamic URL suffix = the form code).'
+        description: 'Sent when an ASM or head office presses "Send form on WhatsApp" on a franchise enquiry. {{1}} applicant name, {{2}} ASM name; the button opens the application form (dynamic URL suffix = the form code).'
+    },
+    {
+        key: 'franchise_application_form_auto',
+        label: 'Franchise Applicant — Form Sent Automatically',
+        group: 'Franchise Enquiries',
+        template: 'af_franchise_application_form',
+        recipient: 'Franchise applicant',
+        context: 'franchise_application_form_auto',
+        // OFF until switched on here, after the template is approved.
+        defaultEnabled: false,
+        description: 'The same application form, sent by itself as soon as a new website enquiry comes in and is given to an ASM by pincode. Only enquiries from the last 3 days, and never one without an ASM (the message names the area manager). The ASM can still send it again by hand.'
     },
 ];
 

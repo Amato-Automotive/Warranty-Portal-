@@ -11,7 +11,7 @@ import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/Ap
 import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
 import {
     APPROACHES, AREA_POTENTIAL, GO_AHEAD, LEGAL_AGREEMENT, REPUTATION, SHOP_CATEGORIES, STATUSES,
-    blankApplication, blankAssessment, historyText, sourceLabel, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
+    blankApplication, blankAssessment, historyText, sentBy, sourceLabel, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
 } from "@/lib/franchiseEnquiries";
 
 /**
@@ -247,7 +247,7 @@ function EnquiryView({ id, onBack }: { id: string; onBack: () => void }) {
             {!filled ? (
                 <section className={cn(card, "space-y-3 p-4")}>
                     <h3 className="flex items-center gap-2 font-black text-slate-900"><ClipboardList className="h-4 w-4 text-orange-500" />Application form</h3>
-                    {d.form_sent_at && <p className="-mt-1 text-xs text-slate-500">Sent {when(d.form_sent_at)}{d.form_sent_by ? ` by ${d.form_sent_by}` : ""}; not filled yet.</p>}
+                    {d.form_sent_at && <p className="-mt-1 text-xs text-slate-500">Sent {when(d.form_sent_at)}{sentBy(d.form_sent_by)}; not filled yet.</p>}
                     {confirmSend ? (
                         <div className="space-y-2.5 rounded-2xl bg-green-50 p-3.5 text-sm text-green-900">
                             <p>Send the form to <b>{name}</b> on WhatsApp <b className="tabular-nums">{d.mobile}</b>?</p>
