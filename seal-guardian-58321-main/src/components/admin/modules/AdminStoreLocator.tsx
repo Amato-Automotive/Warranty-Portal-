@@ -68,7 +68,7 @@ interface PreviewResult {
     pincode: string;
     found: boolean;
     customer: { district: string | null; state: string | null } | null;
-    rules: { radius_km: number; min_warranties: number };
+    rules: { radius_km: number; min_warranties: number; extended_to_km?: number | null };
     stores: OfferedStore[];
     fallback: { kind: "asm" | "distributor" | "support"; contacts: Contact[] } | null;
     reason?: string;
@@ -242,9 +242,11 @@ export const AdminStoreLocator = () => {
                         <ol className="space-y-2.5">
                             <ChainStep n={1} title={`Stores within ${form.radius_km} km`}
                                 detail="Alphabetical, with at least the warranties set below. The customer picks one." />
-                            <ChainStep n={2} title="Else the ASM"
+                            <ChainStep n={2} title="Else the nearest stores in the district"
+                                detail="Searching 1 km further at a time, only stores in the customer's own district. Every store in the first ring that has one is offered." />
+                            <ChainStep n={3} title="Else the ASM"
                                 detail="The ASM covering the customer's state gets the lead." />
-                            <ChainStep n={3} title="Else customer support"
+                            <ChainStep n={4} title="Else customer support"
                                 detail="The customer executive's number set below." />
                         </ol>
                     </div>
@@ -514,7 +516,9 @@ export const AdminStoreLocator = () => {
                                     <span>{[preview.customer.district, preview.customer.state].filter(Boolean).join(", ")}</span>
                                 )}
                                 <span className="ml-auto text-[11px] text-slate-400">
-                                    within {preview.rules.radius_km} km · {preview.rules.min_warranties}+ warranties
+                                    {preview.rules.extended_to_km
+                                        ? <>none within {preview.rules.radius_km} km · district, within {preview.rules.extended_to_km} km</>
+                                        : <>within {preview.rules.radius_km} km</>} · {preview.rules.min_warranties}+ warranties
                                 </span>
                             </div>
 
