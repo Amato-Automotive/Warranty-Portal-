@@ -542,7 +542,7 @@ export class WhatsAppService {
      * button 0 is a URL whose dynamic suffix is the form code.
      */
     static async sendFranchiseApplicationForm(phone: string, applicant: string, asmName: string, asmPhone: string, formCode: string, enquiryId: string, context: 'franchise_application_form' | 'franchise_application_form_auto' = 'franchise_application_form'): Promise<boolean> {
-        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName, asmPhone], context, enquiryId, [formCode]);
+        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName, asmPhone], context, enquiryId, [formCode], [this.WARRANTY_HEADER_IMAGE]);
     }
 
     /**
@@ -550,7 +550,7 @@ export class WhatsAppService {
      * Template af_asm_franchise_enquiry_asm: {{1}} ASM, {{2}} applicant, {{3}} mobile, {{4}} place, {{5}} proposed store.
      */
     static async sendAsmFranchiseEnquiry(phone: string, values: [string, string, string, string, string], enquiryId: string): Promise<boolean> {
-        return this.sendTemplateMessage(phone, 'af_asm_franchise_enquiry_asm', values, 'asm_franchise_enquiry', enquiryId);
+        return this.sendTemplateMessage(phone, 'af_asm_franchise_enquiry_asm', values, 'asm_franchise_enquiry', enquiryId, undefined, [this.WARRANTY_HEADER_IMAGE]);
     }
 
     static async sendStoreExperienceRating(phone: string, customerName: string, storeName: string, requestId: string): Promise<boolean> {
