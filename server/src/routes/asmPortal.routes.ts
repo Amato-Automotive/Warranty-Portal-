@@ -8,6 +8,8 @@ import ClaimsController from '../controllers/claims.controller.js';
 import { signalAdminAttentionOnSuccess } from '../services/adminAttention.service.js';
 import POSMController from '../controllers/posm.controller.js';
 import { POSMHistoryController } from '../controllers/posmHistory.controller.js';
+import { FranchiseEnquiriesController as FE } from '../controllers/franchiseEnquiries.controller.js';
+import { handleFranchiseFormUpload } from './franchiseEnquiries.routes.js';
 import GrievanceController from '../controllers/grievance.controller.js';
 import { GrievanceCategoryController } from '../controllers/grievanceCategory.controller.js';
 import { handleUpload as posmNoteUpload, handleItemUpload as posmItemUpload } from './posm.routes.js';
@@ -82,6 +84,14 @@ router.get('/posm/:id', ...asmOnly, POSMController.getTicketDetails);
 router.post('/posm/:id/messages', ...asmOnly, posmNoteUpload, POSMController.sendMessage);
 router.put('/posm/:id/urgent', ...asmOnly, POSMController.setUrgent);
 router.put('/posm-lines/urgent', ...asmOnly, POSMHistoryController.setLinesUrgent);
+/* Franchise enquiries given to this ASM (1 Dec). */
+router.get('/franchise-enquiries', ...asmOnly, FE.asmList);
+router.get('/franchise-enquiries/:id', ...asmOnly, FE.asmGet);
+router.put('/franchise-enquiries/:id', ...asmOnly, FE.asmUpdate);
+router.post('/franchise-enquiries/:id/link', ...asmOnly, FE.asmLink);
+router.post('/franchise-enquiries/:id/send-form', ...asmOnly, FE.asmSendForm);
+router.post('/franchise-enquiries/:id/form', ...asmOnly, handleFranchiseFormUpload, FE.asmFill);
+router.put('/franchise-enquiries/:id/assessment', ...asmOnly, FE.asmAssess);
 
 router.get('/grievance-categories', ...asmOnly, GrievanceCategoryController.listForForm);
 router.post('/stores/:id/grievances', ...asmOnly, signalAdminAttentionOnSuccess, grievanceUpload,

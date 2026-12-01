@@ -310,6 +310,20 @@ export const posmItemUpload = multer({
     },
 });
 
+/** Franchise applications: the GST certificate (photo or PDF), store photos and the blocked-view photo → uploads/franchise_forms/YYYY-MM/. */
+export const franchiseFormUpload = multer({
+    storage: multer.diskStorage({
+        destination: createDestination('franchise_forms'),
+        filename: genericFileName,
+    }),
+    limits: { fileSize: 15 * 1024 * 1024, files: 6 },
+    fileFilter: (_req, file, cb) => {
+        const ext = (file.originalname.split('.').pop() || '').toLowerCase();
+        if (['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf'].includes(ext) || /^image\//.test(file.mimetype) || file.mimetype === 'application/pdf') cb(null, true);
+        else cb(new Error(`Only photos and PDFs can be attached: ${file.originalname}`));
+    },
+});
+
 /** Warranty claims: photos only for now (the problem, the store's inspection,
  *  the fitting) → uploads/claims/YYYY-MM/. */
 export const claimUpload = multer({

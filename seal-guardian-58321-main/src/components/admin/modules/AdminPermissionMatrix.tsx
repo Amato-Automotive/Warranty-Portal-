@@ -45,6 +45,7 @@ const PERMISSION_GROUPS: { label: string; modules: PermissionModule[] }[] = [
         label: "Network & Orders",
         modules: [
             { key: "vendors", label: "Franchises", description: "Franchise profiles & verification" },
+            { key: "franchise_enquiries", label: "Franchise Enquiries", description: "Website franchise leads, their ASM and application; the website sync" },
             { key: "portal_activity", label: "Portal Activity", description: "Franchise & distributor logins and time spent" },
             { key: "manpower", label: "Manpower", description: "Store staff: approvals and removal requests" },
             { key: "audits", label: "Audit & Compliance", description: "Store audit rounds, responses & chase list" },

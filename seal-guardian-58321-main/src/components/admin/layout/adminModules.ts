@@ -12,6 +12,7 @@ import {
     Flag,
     Gift, MessageSquareHeart,
     HardHat,
+    Handshake,
     History,
     Layers,
     LayoutDashboard,
@@ -36,6 +37,7 @@ import {
 export type AdminModule =
     | 'overview'
     | 'vendors'
+    | 'franchise-enquiries'
     | 'portal-activity'
     | 'distributors'
     | 'manpower'
@@ -79,6 +81,7 @@ const moduleToPermKey: Record<string, string> = {
     'ppf-rolls': 'ppf_rolls',
     'warranty-form': 'warranty_form',
     'vendors': 'vendors',
+    'franchise-enquiries': 'franchise_enquiries',
     'portal-activity': 'portal_activity',
     'manpower': 'manpower',
     'customers': 'customers',
@@ -153,6 +156,7 @@ export const ADMIN_MENU_GROUPS: { label: string; items: AdminMenuItem[] }[] = [
         label: "Franchise Network",
         items: [
             { id: 'vendors', label: "Franchises", icon: Store, keywords: ['vendors', 'stores', 'dealers'] },
+            { id: 'franchise-enquiries', label: "Franchise Enquiries", icon: Handshake, keywords: ['franchise leads', 'become a franchise', 'website leads', 'application form', 'new stores'] },
             { id: 'portal-activity', label: "Portal Activity", icon: Activity, keywords: ['franchise activity', 'distributor activity', 'time spent', 'logins', 'usage', 'inactive'] },
             { id: 'manpower', label: "Manpower", icon: HardHat, keywords: ['staff', 'installers', 'team'] },
             { id: 'audits', label: "Store Audits", icon: ClipboardCheck, keywords: ['audit & compliance', 'compliance'] },

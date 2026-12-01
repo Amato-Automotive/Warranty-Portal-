@@ -4,6 +4,8 @@ import { PublicController } from '../controllers/public.controller.js';
 import { ProductController } from '../controllers/product.controller.js';
 import { warrantyUpload, attachPublicUrls } from '../config/localUpload.js';
 import { preparePdfs } from '../services/pdfInvoice.js';
+import { FranchiseEnquiriesController } from '../controllers/franchiseEnquiries.controller.js';
+import { handleFranchiseFormUpload } from './franchiseEnquiries.routes.js';
 
 const router = Router();
 
@@ -41,6 +43,10 @@ const handlePublicWarrantyUpload = (req: Request, res: Response, next: NextFunct
         invoicePdf(req, res, () => attachPublicUrls(req, res, next));
     });
 };
+
+// The franchise application form, opened from the link the ASM sends (1 Dec).
+router.get('/franchise-form/:token', FranchiseEnquiriesController.publicGet);
+router.post('/franchise-form/:token', handleFranchiseFormUpload, FranchiseEnquiriesController.publicSubmit);
 
 // Public warranty submission (QR flow)
 router.post('/warranty/submit', handlePublicWarrantyUpload, PublicController.submitPublicWarranty);
