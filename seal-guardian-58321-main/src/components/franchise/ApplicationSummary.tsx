@@ -56,6 +56,7 @@ export function AssessmentSummary({ a }: { a: Assessment }) {
             ["Nearest dealer", join(a.nearest_dealer, a.nearest_dealer_km != null && `${a.nearest_dealer_km} km`)],
             ["Distributor", a.distributor_go_ahead && `Go-ahead: ${a.distributor_go_ahead}`],
             ["Legal policies", a.legal_agreement],
+            ["Franchise fee", a.fee_status === "Partially received" && a.fee_received_amount != null ? `Partially received · ₹${Number(a.fee_received_amount).toLocaleString("en-IN")}` : a.fee_status],
         ]} />
     );
 }

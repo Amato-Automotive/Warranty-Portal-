@@ -23,7 +23,8 @@ export const SHOP_CATEGORIES = ["Studio", "SAM", "LTL"];
 export const AREA_POTENTIAL = ["Good", "Average", "Low"];
 export const REPUTATION = ["Good", "Average", "Poor"];
 export const GO_AHEAD = ["Yes", "No", "Not asked yet"];
-export const LEGAL_AGREEMENT = ["MoU", "Agreement", "Not yet"];
+export const LEGAL_AGREEMENT = ["MoU", "Not yet"];
+export const FEE_STATUS = ["Full fee received", "Partially received", "Not yet"];
 
 export const MAX_STORE_IMAGES = 4;
 
@@ -49,7 +50,7 @@ export interface Application {
 
 export interface Assessment {
     approach: string | null; shop_category: string | null; area_potential: string | null; market_reputation: string | null;
-    nearest_dealer: string | null; nearest_dealer_km: number | null; distributor_go_ahead: string | null; legal_agreement: string | null;
+    nearest_dealer: string | null; nearest_dealer_km: number | null; distributor_go_ahead: string | null; legal_agreement: string | null; fee_status?: string | null; fee_received_amount?: number | null;
 }
 
 export interface HistoryEntry { at: string; what: string; ok?: boolean; by?: string; from?: string; to?: string; note?: string; asm?: string | null; from_asm?: string | null; pincode?: string }
@@ -103,7 +104,7 @@ export const blankApplication = (): Record<string, string> => ({
 });
 
 export const blankAssessment = (): Record<string, string> => ({
-    approach: "", shop_category: "", area_potential: "", market_reputation: "", nearest_dealer: "", nearest_dealer_km: "", distributor_go_ahead: "", legal_agreement: "",
+    approach: "", shop_category: "", area_potential: "", market_reputation: "", nearest_dealer: "", nearest_dealer_km: "", distributor_go_ahead: "", legal_agreement: "", fee_status: "", fee_received_amount: "",
 });
 
 /** Saved answers into the form's text values. */
