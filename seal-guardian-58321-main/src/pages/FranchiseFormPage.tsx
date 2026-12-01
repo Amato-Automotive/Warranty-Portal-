@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import api from "@/lib/api";
 import { ApplicationForm } from "@/components/franchise/ApplicationForm";
 import { blankApplication } from "@/lib/franchiseEnquiries";
+import AutoformLoadingScreen from "@/components/ui/AutoformLoadingScreen";
 
 /**
  * The franchise application the applicant opens from the WhatsApp link
@@ -11,31 +12,39 @@ import { blankApplication } from "@/lib/franchiseEnquiries";
  */
 type Opened = { submitted: boolean; prefill: Record<string, string>; mobile: string | null; asm_name: string | null };
 
+/** Long enough for the AUTOFORM loader's letters to finish appearing. */
+const LOADER_MS = 1400;
+
 export default function FranchiseFormPage() {
     const { token = "" } = useParams();
     const [d, setD] = useState<Opened | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [done, setDone] = useState(false);
+    const [loaderDone, setLoaderDone] = useState(false);
 
     useEffect(() => {
         document.title = "Franchise Application · Autoform India";
+        const t = setTimeout(() => setLoaderDone(true), LOADER_MS);
         api.get(`/public/franchise-form/${token}`).then(r => setD(r.data)).catch(e => setError(e?.response?.data?.error ?? "This link is not valid"));
+        return () => clearTimeout(t);
     }, [token]);
 
     const shell = (body: React.ReactNode) => (
         <div className="min-h-[100dvh] bg-slate-50">
             <header className="border-b border-slate-200 bg-white px-4 py-3">
                 <div className="mx-auto max-w-xl">
-                    <p className="text-xs font-black uppercase tracking-[0.18em] text-orange-600">Autoform India</p>
-                    <h1 className="text-lg font-black text-slate-900">Franchise Application</h1>
+                    <img src="/autoform-logo.png" alt="Autoform" className="h-9 w-auto max-w-[150px] object-contain" />
                 </div>
             </header>
-            <main className="mx-auto max-w-xl px-4 py-4 pb-10">{body}</main>
+            <main className="mx-auto max-w-xl px-4 py-4 pb-10">
+                <h1 className="mb-3 text-center text-xl font-black text-slate-900">Franchise Application Form</h1>
+                {body}
+            </main>
         </div>
     );
 
-    if (error) return shell(<p className="rounded-2xl bg-white p-6 text-center text-sm font-semibold text-slate-600">{error}</p>);
-    if (!d) return shell(<div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-orange-500" /></div>);
+    if (!loaderDone || (!d && !error)) return <AutoformLoadingScreen />;
+    if (error || !d) return shell(<p className="rounded-2xl bg-white p-6 text-center text-sm font-semibold text-slate-600">{error}</p>);
     if (done || d.submitted) return shell(
         <div className="grid justify-items-center gap-3 rounded-2xl bg-white p-8 text-center">
             <CheckCircle2 className="h-12 w-12 text-emerald-500" />
