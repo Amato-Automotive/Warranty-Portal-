@@ -44,3 +44,10 @@ export function readManualLead(body: Record<string, unknown>): { value: ManualLe
     if (errors.length) return { errors };
     return { value: { name: name!, mobile, email, pincode: pincode!, location: clean(body.location, 255), store_name: clean(body.store_name), store_area: area ? area.slice(0, 12) : null, category } };
 }
+
+/** The ASM's number as the applicant reads it in the form message: "+91 98765 43210", or null when there is no 10-digit number. */
+export function phoneForMessage(v: unknown): string | null {
+    const d = String(v ?? '').replace(/\D/g, '');
+    const ten = d.length === 12 && d.startsWith('91') ? d.slice(2) : d.length === 11 && d.startsWith('0') ? d.slice(1) : d;
+    return /^[6-9]\d{9}$/.test(ten) ? `+91 ${ten.slice(0, 5)} ${ten.slice(5)}` : null;
+}

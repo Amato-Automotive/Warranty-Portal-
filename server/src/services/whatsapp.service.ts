@@ -541,16 +541,16 @@ export class WhatsAppService {
      * Template af_franchise_application_form: {{1}} applicant, {{2}} ASM;
      * button 0 is a URL whose dynamic suffix is the form code.
      */
-    static async sendFranchiseApplicationForm(phone: string, applicant: string, asmName: string, formCode: string, enquiryId: string, context: 'franchise_application_form' | 'franchise_application_form_auto' = 'franchise_application_form'): Promise<boolean> {
-        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName], context, enquiryId, [formCode]);
+    static async sendFranchiseApplicationForm(phone: string, applicant: string, asmName: string, asmPhone: string, formCode: string, enquiryId: string, context: 'franchise_application_form' | 'franchise_application_form_auto' = 'franchise_application_form'): Promise<boolean> {
+        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName, asmPhone], context, enquiryId, [formCode]);
     }
 
     /**
      * A new franchise enquiry for the ASM's area (1 Dec 2026).
-     * Template af_asm_franchise_enquiry: {{1}} ASM, {{2}} applicant, {{3}} mobile, {{4}} place, {{5}} proposed store.
+     * Template af_asm_franchise_enquiry_asm: {{1}} ASM, {{2}} applicant, {{3}} mobile, {{4}} place, {{5}} proposed store.
      */
     static async sendAsmFranchiseEnquiry(phone: string, values: [string, string, string, string, string], enquiryId: string): Promise<boolean> {
-        return this.sendTemplateMessage(phone, 'af_asm_franchise_enquiry', values, 'asm_franchise_enquiry', enquiryId);
+        return this.sendTemplateMessage(phone, 'af_asm_franchise_enquiry_asm', values, 'asm_franchise_enquiry', enquiryId);
     }
 
     static async sendStoreExperienceRating(phone: string, customerName: string, storeName: string, requestId: string): Promise<boolean> {

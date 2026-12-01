@@ -6,7 +6,7 @@ import { ActivityLogService } from '../services/activity-log.service.js';
 import { WhatsAppService } from '../services/whatsapp.service.js';
 import { isContextEnabled } from '../services/notificationSettings.service.js';
 import { readApplication, readAssessment, readStatus, STATUS_LABEL, type FormFiles } from '../services/franchiseApplication.js';
-import { alertAsm, createManualEnquiry, readManualLead, runFranchiseSync, setSyncEnabled, syncState } from '../services/franchiseEnquiries.service.js';
+import { alertAsm, createManualEnquiry, phoneForMessage, readManualLead, runFranchiseSync, setSyncEnabled, syncState } from '../services/franchiseEnquiries.service.js';
 
 /**
  * Franchise enquiries (1 Dec 2026): head office sees them all; the ASM sees
@@ -99,16 +99,19 @@ async function tokenFor(r: any): Promise<string> {
     return t.form_token as string;
 }
 
-/** The application link to the applicant on WhatsApp, in the name of the enquiry's ASM. */
-async function sendForm(req: AuthRequest, res: Response, r: any, asmName: string | null, by: string) {
+/** The application link to the applicant on WhatsApp, in the name of the enquiry's ASM, with the ASM's number. */
+async function sendForm(req: AuthRequest, res: Response, r: any, by: string) {
     if (!r.mobile || String(r.mobile).length !== 10) return res.status(400).json({ success: false, error: 'This enquiry has no 10-digit mobile number' });
     if (r.filled_at) return res.status(400).json({ success: false, error: 'The application is already filled' });
-    if (!asmName) return res.status(400).json({ success: false, error: 'Give the enquiry to an ASM first: the message names the area manager. Or copy the link and share it yourself.' });
+    const [[asm]]: any = r.asm_id ? await db.execute('SELECT name, phone_number FROM asms WHERE id = ?', [r.asm_id]) : [[null]];
+    if (!asm) return res.status(400).json({ success: false, error: 'Give the enquiry to an ASM first: the message names the area manager. Or copy the link and share it yourself.' });
+    const asmPhone = phoneForMessage(asm.phone_number);
+    if (!asmPhone) return res.status(400).json({ success: false, error: `${asm.name} has no 10-digit mobile number in the portal, and the message gives it to the applicant. Add it under ASMs, or copy the link and share it yourself.` });
     if (!(await isContextEnabled('franchise_application_form'))) {
         return res.status(400).json({ success: false, error: 'The WhatsApp form message is switched off. Head office turns it on in WhatsApp Settings once the template is approved; meanwhile copy the link and share it yourself.' });
     }
     const token = await tokenFor(r);
-    const ok = await WhatsAppService.sendFranchiseApplicationForm(r.mobile, String(r.name || 'there').trim(), asmName, token, String(r.id));
+    const ok = await WhatsAppService.sendFranchiseApplicationForm(r.mobile, String(r.name || 'there').trim(), asm.name, asmPhone, token, String(r.id));
     if (!ok) return res.status(502).json({ success: false, error: 'WhatsApp did not take the message. Try again, or copy the link and share it yourself.' });
     await db.execute(
         `UPDATE franchise_enquiries SET form_sent_at = NOW(), form_sent_by = ?, status = IF(status IN ('new', 'contacted'), 'form_sent', status) WHERE id = ?`, [by, r.id]);
@@ -228,7 +231,7 @@ export class FranchiseEnquiriesController {
         try {
             const r = await load(String(req.params.id));
             if (!r) return res.status(404).json({ success: false, error: 'Enquiry not found' });
-            return await sendForm(req, res, r, r.asm_name ?? null, who(req));
+            return await sendForm(req, res, r, who(req));
         } catch (e) { console.error('[Franchise enquiries] admin send form:', e); res.status(500).json({ success: false, error: 'Could not send the form' }); }
     }
 
@@ -316,7 +319,7 @@ export class FranchiseEnquiriesController {
         try {
             const got = await asmEnquiry(req, res);
             if (!got) return;
-            return await sendForm(req, res, got.r, got.asm.name, who(req, got.asm.name));
+            return await sendForm(req, res, got.r, who(req, got.asm.name));
         } catch (e) { console.error('[Franchise enquiries] send form:', e); res.status(500).json({ success: false, error: 'Could not send the form' }); }
     }
 

@@ -3,9 +3,9 @@ import db from '../config/database.js';
 import { isContextEnabled } from './notificationSettings.service.js';
 import { findAsmForPincode, placeOf } from './asmTerritoryQuery.js';
 import { WhatsAppService } from './whatsapp.service.js';
-import { siteFields, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
+import { phoneForMessage, siteFields, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
 
-export { siteFields, tenDigits, readManualLead, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
+export { siteFields, tenDigits, readManualLead, phoneForMessage, type SiteLead, type ManualLead } from './franchiseLeadFields.js';
 
 /**
  * Franchise enquiries from autoformindia.com (1 Dec 2026).
@@ -67,7 +67,7 @@ const historyEntry = (what: string, extra: Record<string, unknown> = {}) => ({ a
 const ALERT_WITHIN_MS = 3 * 24 * 3600_000;
 
 /**
- * WhatsApp to the enquiry's ASM that it is theirs (template af_asm_franchise_enquiry, OFF until
+ * WhatsApp to the enquiry's ASM that it is theirs (template af_asm_franchise_enquiry_asm, OFF until
  * switched on in WhatsApp Settings). Written in the enquiry's history either way.
  */
 export async function alertAsm(enquiryId: string): Promise<boolean> {
@@ -92,12 +92,13 @@ export async function alertAsm(enquiryId: string): Promise<boolean> {
 export async function autoSendForm(enquiryId: string): Promise<boolean> {
     if (!(await isContextEnabled('franchise_application_form_auto'))) return false;
     const [[e]]: any = await db.execute(
-        `SELECT e.id, e.name, e.mobile, e.form_token, e.form_sent_at, e.filled_at, e.history, a.name AS asm_name
+        `SELECT e.id, e.name, e.mobile, e.form_token, e.form_sent_at, e.filled_at, e.history, a.name AS asm_name, a.phone_number AS asm_phone
            FROM franchise_enquiries e JOIN asms a ON a.id = e.asm_id WHERE e.id = ?`, [enquiryId]);
-    if (!e || e.form_sent_at || e.filled_at || !/^[6-9]\d{9}$/.test(String(e.mobile ?? ''))) return false;
+    const asmPhone = phoneForMessage(e?.asm_phone);
+    if (!e || !asmPhone || e.form_sent_at || e.filled_at || !/^[6-9]\d{9}$/.test(String(e.mobile ?? ''))) return false;
     if (!e.form_token) await db.execute('UPDATE franchise_enquiries SET form_token = ? WHERE id = ? AND form_token IS NULL', [uuidv4(), e.id]);
     const [[t]]: any = await db.execute('SELECT form_token FROM franchise_enquiries WHERE id = ?', [e.id]);
-    const ok = await WhatsAppService.sendFranchiseApplicationForm(e.mobile, String(e.name || 'there').trim(), e.asm_name, t.form_token, String(e.id), 'franchise_application_form_auto');
+    const ok = await WhatsAppService.sendFranchiseApplicationForm(e.mobile, String(e.name || 'there').trim(), e.asm_name, asmPhone, t.form_token, String(e.id), 'franchise_application_form_auto');
     if (!ok) return false;
     const list = typeof e.history === 'string' ? JSON.parse(e.history) : e.history ?? [];
     list.push(historyEntry('form_sent', { by: 'Automatic' }));

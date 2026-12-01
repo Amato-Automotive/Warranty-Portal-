@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readApplication, readAssessment, readStatus } from '../franchiseApplication.js';
-import { readManualLead, siteFields, tenDigits } from '../franchiseLeadFields.js';
+import { phoneForMessage, readManualLead, siteFields, tenDigits } from '../franchiseLeadFields.js';
 
 const base = { brand: 'AFAC', client_name: 'Rohit Yadav', store_name: 'Yadav Car Decor', address: 'Shop 12, Sector 14 Market', pincode: '122001' };
 
@@ -148,5 +148,18 @@ describe('readManualLead', () => {
         const r = readManualLead({ ...need, mobile: '9876543210', category: 'Truck' });
         assert.ok('value' in r);
         assert.equal(r.value.category, null);
+    });
+});
+
+describe('phoneForMessage', () => {
+    test('a 10-digit number, spaced for reading', () => {
+        assert.equal(phoneForMessage('9876543210'), '+91 98765 43210');
+        assert.equal(phoneForMessage('+91 98765-43210'), '+91 98765 43210');
+        assert.equal(phoneForMessage('09876543210'), '+91 98765 43210');
+    });
+    test('nothing usable gives null', () => {
+        assert.equal(phoneForMessage(null), null);
+        assert.equal(phoneForMessage('12345'), null);
+        assert.equal(phoneForMessage('1234567890'), null);
     });
 });
