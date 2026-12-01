@@ -37,6 +37,7 @@ const Profile = lazy(() => import("./pages/Profile"));
 const AssignmentUpdatePanel = lazy(() => import("./pages/AssignmentUpdatePanel"));
 const PublicLayout = lazy(() => import("./components/layouts/PublicLayout"));
 const ConnectStorePage = lazy(() => import("./pages/public/ConnectStorePage"));
+const FranchiseFormPage = lazy(() => import("./pages/FranchiseFormPage"));
 const ThankYouPage = lazy(() => import("./pages/ThankYouPage"));
 const AsmLogin = lazy(() => import("./pages/asm/AsmLogin"));
 const AsmHome = lazy(() => import("./pages/asm/AsmHome"));
@@ -98,6 +99,8 @@ const App = () => (
                 {/* The franchise dashboard on a made-up store; see training/flag.ts */}
                 <Route path="/training" element={<TrainingPage />} />
                 <Route path="/assignment/update/:token" element={<AssignmentUpdatePanel />} />
+                {/* The franchise application the ASM sends on WhatsApp (1 Dec) */}
+                <Route path="/franchise-form/:token" element={<FranchiseFormPage />} />
                 {/* Public QR Registration Route */}
                 <Route element={<PublicLayout />}>
                   <Route path="/connect/:storeCode" element={<ConnectStorePage />} />

@@ -9,6 +9,7 @@ import { SidebarItem } from "@/components/fms/DashboardSidebar";
 import { ModuleLayout } from "@/components/fms/ModuleLayout";
 import { AsmExpenses } from "@/components/asm/AsmExpenses";
 import { AsmLeads } from "@/components/asm/AsmLeads";
+import { AsmFranchiseEnquiries } from "@/components/asm/AsmFranchiseEnquiries";
 import { AsmAreas } from "@/components/asm/AsmAreas";
 import { AsmStores } from "@/components/asm/AsmStores";
 import { AsmProfile, AsmAvatar, type AsmProfileData } from "@/components/asm/AsmProfile";
@@ -22,7 +23,7 @@ import { AsmWarranties } from "@/components/asm/AsmWarranties";
 import { AsmComplaints, AsmPosmHub } from "@/components/asm/AsmRequests";
 import {
     Loader2, LogOut, Home, Receipt, User, ChevronLeft, ChevronRight, BriefcaseBusiness,
-    Inbox, MapPinned, CalendarDays, ArrowUpRight, Store, GraduationCap, Gift, Package, ClipboardCheck, ShieldCheck, ShoppingCart, MessageSquareText, BadgeCheck, MessageSquareWarning
+    Inbox, Handshake, MapPinned, CalendarDays, ArrowUpRight, Store, GraduationCap, Gift, Package, ClipboardCheck, ShieldCheck, ShoppingCart, MessageSquareText, BadgeCheck, MessageSquareWarning
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -31,7 +32,7 @@ import type { LucideIcon } from "lucide-react";
  * cream canvas) with the ASM's own modules.
  */
 
-type AsmModule = "home" | "leads" | "stores" | "warranties" | "areas" | "schemes" | "posm" | "audits" | "claims" | "complaints" | "orders" | "feedback" | "expenses" | "profile";
+type AsmModule = "home" | "leads" | "franchise" | "stores" | "warranties" | "areas" | "schemes" | "posm" | "audits" | "claims" | "complaints" | "orders" | "feedback" | "expenses" | "profile";
 
 /* "training" is not a module: it opens the training store in its own tab. */
 const MENU: { label: string; items: { id: AsmModule | "training"; label: string; icon: LucideIcon; comingSoon?: boolean }[] }[] = [
@@ -40,6 +41,7 @@ const MENU: { label: string; items: { id: AsmModule | "training"; label: string;
         label: "Sales",
         items: [
             { id: "leads", label: "My Leads", icon: Inbox },
+            { id: "franchise", label: "Franchise Enquiries", icon: Handshake },
             { id: "stores", label: "My Stores", icon: Store },
             { id: "warranties", label: "Warranties", icon: BadgeCheck },
             { id: "areas", label: "My Areas", icon: MapPinned },
@@ -62,7 +64,7 @@ const MENU: { label: string; items: { id: AsmModule | "training"; label: string;
 ];
 
 const TITLES: Record<AsmModule, string> = {
-    home: "Home", leads: "My Leads", stores: "My Stores", warranties: "Warranties", areas: "My Areas", schemes: "Offers & Schemes", posm: "POSM", audits: "Store Audits", claims: "Warranty Claims", complaints: "Complaints", orders: "Orders", feedback: "Review & Feedback", expenses: "Expenses", profile: "My Profile",
+    home: "Home", leads: "My Leads", franchise: "Franchise Enquiries", stores: "My Stores", warranties: "Warranties", areas: "My Areas", schemes: "Offers & Schemes", posm: "POSM", audits: "Store Audits", claims: "Warranty Claims", complaints: "Complaints", orders: "Orders", feedback: "Review & Feedback", expenses: "Expenses", profile: "My Profile",
 };
 
 /** The numbers on Home and the sidebar badge. */
@@ -282,6 +284,7 @@ const AsmHome = () => {
                     <div className="pb-28 md:pb-0">
                         {active === "home" && <AsmHomeModule name={displayName} summary={summary} budget={budget} onOpen={go} />}
                         {active === "leads" && <AsmLeads />}
+                        {active === "franchise" && <AsmFranchiseEnquiries />}
                         {active === "stores" && <AsmStores />}
                         {active === "warranties" && <AsmWarranties />}
                         {active === "areas" && <AsmAreas />}

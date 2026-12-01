@@ -39,7 +39,7 @@ export interface NotificationType {
     /** Human label shown in the admin UI. */
     label: string;
     /** UI grouping. */
-    group: 'Warranty' | 'Manpower' | 'Orders' | 'Auth' | 'Broadcast' | 'ASM' | 'Ratings';
+    group: 'Warranty' | 'Manpower' | 'Orders' | 'Auth' | 'Broadcast' | 'ASM' | 'Ratings' | 'Franchise Enquiries';
     /** Interakt template this maps to (informational — the sender still passes its own). */
     template: string;
     /** Who receives it. */
@@ -204,6 +204,28 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
         // OFF until it is switched on here.
         defaultEnabled: false,
         description: 'Sent 24 hours after a warranty is approved. The stars are the template buttons, and a tap becomes one rating for that store. Only warranties approved 24 to 48 hours ago are asked, so switching it on never messages old customers.'
+    },
+    {
+        key: 'asm_franchise_enquiry',
+        label: 'ASM — New Franchise Enquiry',
+        group: 'Franchise Enquiries',
+        template: 'af_asm_franchise_enquiry',
+        recipient: 'ASM',
+        context: 'asm_franchise_enquiry',
+        // OFF until the template is approved in Interakt and switched on here.
+        defaultEnabled: false,
+        description: 'Sent to the ASM when a website franchise enquiry is given to them: by pincode as it comes in (only enquiries from the last 3 days, so the first import of old leads messages no one), or by head office by hand. {{1}} ASM, {{2}} applicant, {{3}} mobile, {{4}} place, {{5}} proposed store.'
+    },
+    {
+        key: 'franchise_application_form',
+        label: 'Franchise Applicant — Application Form Link',
+        group: 'Franchise Enquiries',
+        template: 'af_franchise_application_form',
+        recipient: 'Franchise applicant',
+        context: 'franchise_application_form',
+        // OFF until the template is approved in Interakt and switched on here.
+        defaultEnabled: false,
+        description: 'Sent only when an ASM presses "Send form on WhatsApp" on a franchise enquiry. {{1}} applicant name, {{2}} ASM name; the button opens the application form (dynamic URL suffix = the form code).'
     },
 ];
 

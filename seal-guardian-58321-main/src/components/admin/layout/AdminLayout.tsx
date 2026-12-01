@@ -35,6 +35,7 @@ const AdminFranchiseDistributorMap = lazy(() => import("../modules/AdminFranchis
 const AdminStoreRatings = lazy(() => import("../modules/AdminStoreRatings").then(({ AdminStoreRatings }) => ({ default: AdminStoreRatings })));
 const AdminFeedback = lazy(() => import("../modules/AdminFeedback").then(({ AdminFeedback }) => ({ default: AdminFeedback })));
 const AdminFranchiseForms = lazy(() => import("../modules/AdminFranchiseForms"));
+const AdminFranchiseEnquiries = lazy(() => import("../modules/AdminFranchiseEnquiries").then(({ AdminFranchiseEnquiries }) => ({ default: AdminFranchiseEnquiries })));
 const AdminAudits = lazy(() => import("../modules/AdminAudits").then(({ AdminAudits }) => ({ default: AdminAudits })));
 const AdminPortalActivity = lazy(() => import("../modules/AdminPortalActivity").then(({ AdminPortalActivity }) => ({ default: AdminPortalActivity })));
 const AdminOldWarranties = lazy(() => import("../modules/AdminOldWarranties").then(({ AdminOldWarranties }) => ({ default: AdminOldWarranties })));
@@ -126,6 +127,8 @@ export const AdminLayout = () => {
                 return <AdminStoreRatings />;
             case 'franchise-forms':
                 return <AdminFranchiseForms />;
+            case 'franchise-enquiries':
+                return <AdminFranchiseEnquiries />;
             case 'schemes':
                 return <AdminSchemes />;
             case 'uid-management':

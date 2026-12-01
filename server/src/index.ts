@@ -39,6 +39,8 @@ import orderRoutes from './routes/order.routes.js';
 import webhookRoutes from './routes/webhook.routes.js';
 import asmRoutes from './routes/asm.routes.js';
 import asmPortalRoutes from './routes/asmPortal.routes.js';
+import franchiseEnquiryRoutes from './routes/franchiseEnquiries.routes.js';
+import { startFranchiseSyncSchedule } from './services/franchiseEnquiries.service.js';
 import { AssignmentSchedulerService } from './services/assignment-scheduler.service.js';
 import { WarrantyReminderScheduler } from './services/warrantyReminder.service.js';
 import { startAnalyticsRepairSchedule } from './services/analyticsEvents.service.js';
@@ -783,6 +785,47 @@ async function runMigrations() {
          last_result JSON NULL,
          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    /* Franchise enquiries from the website (1 Dec 2026): kept by website id; the portal's own work beside. */
+    await pool.query(`CREATE TABLE IF NOT EXISTS franchise_enquiries (
+         id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+         enquiry_no VARCHAR(20) NULL,
+         source VARCHAR(20) NOT NULL DEFAULT 'website',
+         ext_id INT NULL,
+         name VARCHAR(160) NULL, mobile VARCHAR(20) NULL, email VARCHAR(190) NULL,
+         pincode VARCHAR(6) NULL, location VARCHAR(255) NULL,
+         store_name VARCHAR(190) NULL, store_area VARCHAR(60) NULL, category VARCHAR(20) NULL,
+         site_status VARCHAR(30) NULL, received_at DATETIME NULL, site_updated_at DATETIME NULL,
+         asm_id CHAR(36) NULL, asm_by VARCHAR(12) NULL, admin_only TINYINT(1) NOT NULL DEFAULT 0,
+         status VARCHAR(20) NOT NULL DEFAULT 'new',
+         application JSON NULL, assessment JSON NULL,
+         filled_by VARCHAR(12) NULL, filled_by_name VARCHAR(160) NULL, filled_at DATETIME NULL,
+         form_token CHAR(36) NULL, form_sent_at DATETIME NULL, form_sent_by VARCHAR(160) NULL,
+         history JSON NULL,
+         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+         UNIQUE KEY uq_fe_source (source, ext_id),
+         UNIQUE KEY uq_fe_no (enquiry_no),
+         UNIQUE KEY uq_fe_token (form_token),
+         KEY idx_fe_asm (asm_id, admin_only),
+         KEY idx_fe_received (received_at)
+       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    /* asms.id has its own collation: asm_id must match it, or the join fails ("Illegal mix of collations"). */
+    {
+        const [cols]: any = await pool.query(
+            `SELECT TABLE_NAME AS t, COLLATION_NAME AS c FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = DATABASE() AND ((TABLE_NAME = 'asms' AND COLUMN_NAME = 'id') OR (TABLE_NAME = 'franchise_enquiries' AND COLUMN_NAME = 'asm_id'))`);
+        const asmsC = cols.find((x: any) => x.t === 'asms')?.c, mine = cols.find((x: any) => x.t === 'franchise_enquiries')?.c;
+        if (asmsC && mine && asmsC !== mine && /^[a-z0-9_]+$/.test(asmsC)) {
+            await pool.query(`ALTER TABLE franchise_enquiries MODIFY asm_id CHAR(36) CHARACTER SET utf8mb4 COLLATE ${asmsC} NULL`);
+        }
+    }
+    await pool.query(`CREATE TABLE IF NOT EXISTS franchise_enquiry_sync (
+         feed VARCHAR(20) NOT NULL PRIMARY KEY,
+         enabled TINYINT(1) NOT NULL DEFAULT 0,
+         since VARCHAR(40) NULL,
+         last_run_at DATETIME NULL,
+         last_result JSON NULL
+       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     await pool.query(`CREATE TABLE IF NOT EXISTS warranty_claims (
          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
          claim_no VARCHAR(20) NULL,
@@ -878,6 +921,9 @@ if (process.env.DISABLE_SCHEDULERS === '1') {
 
   // The Instagram lead-ad sheet into Lead Management (off without LEAD_SHEET_URL).
   startLeadSheetSchedule();
+
+  // Franchise enquiries from the website's feed, every 5 minutes (only with AUTOFORM_PORTAL_KEY and once the admin switches it on).
+  startFranchiseSyncSchedule();
 
   // The plant's production sheets into Claims, every 10 minutes (the sheets the admin added).
   startClaimSheetSchedule();
@@ -1048,6 +1094,7 @@ app.use('/api/orders', generalApiLimiter, orderRoutes);
 app.use('/api/webhooks', webhookRoutes);
 app.use('/api/asm', generalApiLimiter, asmRoutes);
 app.use('/api/asm-portal', generalApiLimiter, asmPortalRoutes);
+app.use('/api/franchise-enquiries', generalApiLimiter, franchiseEnquiryRoutes);
 
 // ===========================================
 // ERROR HANDLING

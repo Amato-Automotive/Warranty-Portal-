@@ -536,6 +536,23 @@ export class WhatsAppService {
      * The request id rides in the callback data, so the button they tap comes
      * back on the webhook tied to this request.
      */
+    /**
+     * The franchise application form link (1 Dec 2026), sent when the ASM asks.
+     * Template af_franchise_application_form: {{1}} applicant, {{2}} ASM;
+     * button 0 is a URL whose dynamic suffix is the form code.
+     */
+    static async sendFranchiseApplicationForm(phone: string, applicant: string, asmName: string, formCode: string, enquiryId: string): Promise<boolean> {
+        return this.sendTemplateMessage(phone, 'af_franchise_application_form', [applicant, asmName], 'franchise_application_form', enquiryId, [formCode]);
+    }
+
+    /**
+     * A new franchise enquiry for the ASM's area (1 Dec 2026).
+     * Template af_asm_franchise_enquiry: {{1}} ASM, {{2}} applicant, {{3}} mobile, {{4}} place, {{5}} proposed store.
+     */
+    static async sendAsmFranchiseEnquiry(phone: string, values: [string, string, string, string, string], enquiryId: string): Promise<boolean> {
+        return this.sendTemplateMessage(phone, 'af_asm_franchise_enquiry', values, 'asm_franchise_enquiry', enquiryId);
+    }
+
     static async sendStoreExperienceRating(phone: string, customerName: string, storeName: string, requestId: string): Promise<boolean> {
         return this.sendTemplateMessage(phone, 'store_experience_rating', [customerName, storeName], 'store_experience_rating', requestId);
     }
