@@ -472,6 +472,14 @@ export function SheetSyncBar({ onSynced }: { onSynced?: () => void }) {
         } catch (e) { toast({ title: "Could not sync", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
         finally { setBusy(false); }
     };
+    const [preview, setPreview] = useState<any | null>(null);
+    const [previewing, setPreviewing] = useState(false);
+    const dry = async () => {
+        setPreviewing(true);
+        try { const r = await api.post("/posm/admin/history/sheet-sync", { dryRun: true }); setPreview(r.data.report); }
+        catch (e) { toast({ title: "Could not preview the sync", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
+        finally { setPreviewing(false); }
+    };
     if (!runs) return null;
     const last = runs.find(r => r.finished_at);
     const lastOk = runs.find(r => r.ok);
@@ -481,7 +489,46 @@ export function SheetSyncBar({ onSynced }: { onSynced?: () => void }) {
             {last && !last.ok
                 ? <span>Last sync failed {ago(last.finished_at)}: {String(last.error ?? "").slice(0, 160)}{lastOk ? ` · last good ${ago(lastOk.finished_at)}` : ""}</span>
                 : lastOk ? <span>Synced {ago(lastOk.finished_at)}, both ways, every 5 minutes</span> : <span>Not synced yet</span>}
-            <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-xs" disabled={busy} onClick={now}>{busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Sync now</Button>
+            <Button size="sm" variant="ghost" className="ml-auto h-7 px-2.5 text-xs" disabled={busy || previewing} onClick={dry}>{previewing && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Preview sync</Button>
+            <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={busy || previewing} onClick={now}>{busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Sync now</Button>
+            <SyncPreview report={preview} onClose={() => setPreview(null)} />
         </div>
+    );
+}
+
+/** What a sync would do, tab by tab; nothing has been written. */
+function SyncPreview({ report, onClose }: { report: any | null; onClose: () => void }) {
+    const COLS: [string, string][] = [["addedToSheet", "Rows to add to the sheet"], ["newFromSheet", "New lines from sheet rows"], ["matchedNow", "Rows linked to existing lines"], ["toPortal", "Lines to update from the sheet"], ["toSheet", "Cells to update in the sheet"], ["conflicts", "Changed on both sides"], ["missing", "Lines whose row is gone"]];
+    return (
+        <Dialog open={!!report} onOpenChange={o => { if (!o) onClose(); }}>
+            <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
+                <DialogHeader>
+                    <DialogTitle>Sync preview</DialogTitle>
+                    <DialogDescription>What the next sync would do. Nothing has been written to the portal or the sheets.</DialogDescription>
+                </DialogHeader>
+                {report && (
+                    <div className="space-y-4 text-sm">
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                                <thead><tr className="border-b text-slate-500"><th className="py-1.5 pr-3 font-medium">Tab</th>{COLS.map(([, l]) => <th key={l} className="px-2 py-1.5 text-right font-medium">{l}</th>)}</tr></thead>
+                                <tbody>{report.tabs.map((t: any) => (
+                                    <tr key={t.tab} className="border-b last:border-0">
+                                        <td className="py-1.5 pr-3 font-medium text-slate-800">{t.tab}<div className="font-normal text-slate-500">{t.rows} rows · {t.bound} linked</div></td>
+                                        {COLS.map(([k]) => <td key={k} className={cn("px-2 py-1.5 text-right tabular-nums", t[k] ? "font-semibold text-slate-900" : "text-slate-400")}>{t[k]}</td>)}
+                                    </tr>
+                                ))}</tbody>
+                            </table>
+                        </div>
+                        {report.tabs.filter((t: any) => t.samples.length || t.notes.length).map((t: any) => (
+                            <div key={t.tab}>
+                                <div className="mb-1 text-xs font-semibold text-slate-700">{t.tab}</div>
+                                <ul className="list-disc space-y-0.5 pl-5 text-xs text-slate-600">{[...t.samples, ...t.notes].map((s: string, i: number) => <li key={i}>{s}</li>)}</ul>
+                            </div>
+                        ))}
+                    </div>
+                )}
+                <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+            </DialogContent>
+        </Dialog>
     );
 }

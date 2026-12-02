@@ -492,11 +492,12 @@ export class POSMHistoryController {
         }
     }
 
-    /** Syncs with the sheets now instead of waiting for the next 5 minutes. */
+    /** Syncs with the sheets now instead of waiting for the next 5 minutes; with `dryRun`, only reports what a sync would do. */
     static async sheetSyncNow(req: AuthRequest, res: Response) {
         try {
-            const report = await runPosmSheetSync();
-            log(req, 'POSM_SHEET_SYNC_RUN', { tabs: report.tabs.map(({ notes: _n, samples: _s, ...t }) => t) });
+            const dryRun = req.query.dryRun === '1' || req.body?.dryRun === true;
+            const report = await runPosmSheetSync({ dryRun });
+            if (!dryRun) log(req, 'POSM_SHEET_SYNC_RUN', { tabs: report.tabs.map(({ notes: _n, samples: _s, ...t }) => t) });
             res.json({ success: true, report });
         } catch (error: any) {
             res.status(error?.message?.includes('already running') ? 409 : 500).json({ success: false, error: error?.message || 'Could not sync with the sheets' });

@@ -63,7 +63,7 @@ export async function matchPlantTab(rows: string[][], source: string, onlyRows?:
     const cols = columnsOf(rows[0] ?? [], PLANT_COLUMNS);
     const [lines]: any = await db.execute(
         `SELECT id, sheet_store_name, distributor, item, design, major_colour, minor_colour, qty, flags, request_date, status FROM posm_dispatch_history
-          WHERE source = ? AND deleted_at IS NULL AND import_batch IS NOT NULL AND import_batch <> 'request'`, [source]);
+          WHERE source = ? AND deleted_at IS NULL`, [source]);
     const pool = lines.filter((l: any) => !exclude?.has(String(l.id))).map((l: any) => ({ ...l, req: day(l.request_date), store: norm(l.sheet_store_name), w: words(l.design, l.major_colour, l.minor_colour), blankQty: String(l.flags ?? '').includes('qty_not_written') }));
     const used = new Set<string>();
     const matches: PlantMatch[] = [];
@@ -106,7 +106,7 @@ export async function matchNoidaTab(rows: string[][], onlyRows?: Set<number>, ex
     const itemCols = columnsOf(rows[0] ?? [], NOIDA_ITEM_COLUMNS);
     const [lines]: any = await db.execute(
         `SELECT id, store_code, sheet_store_name, dispatch_date, docket_no, item, qty FROM posm_dispatch_history
-          WHERE source = 'Noida office' AND deleted_at IS NULL AND import_batch IS NOT NULL AND import_batch <> 'request' ORDER BY sheet_row`);
+          WHERE source = 'Noida office' AND deleted_at IS NULL ORDER BY sheet_row`);
     const keyOf = (code: string, name: string, date: string | null, docket: string) => [code || name, date ?? '', docket].join('|');
     const byKey = new Map<string, any[]>();
     /* Also by store name, for rows written without a store code. */
