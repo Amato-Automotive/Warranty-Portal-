@@ -10,6 +10,7 @@ import {
     type SchemeWindow, type EntryLine, type Club, type ImportRow, type InvoiceIn,
 } from '../services/schemeRules.js';
 import { correctEntry, type EntryEdit } from '../services/schemeCorrection.js';
+import { THAILAND, BUY_MORE_ONLY, type Track } from '../services/thailandScheme.js';
 import {
     readSettings, settingsProblems, stepProblems, readSteps, periodsOf, targetResult, planTargetImport,
     stepsFor, growthTarget, windowPeriods, basisRange, averagePerMonth, pointsByProduct, roundPoints, tierOf,
@@ -715,7 +716,8 @@ function buyBalance(invoices: { status: string; sets: Sets }[], claims: { status
 
 /** A store's Option 2: its invoices, its balance, where it stands on each offer, its rewards. */
 async function buyMoreForStore(scheme: Scheme, storeId: string) {
-    const [rows]: any = await db.execute('SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id = ? ORDER BY created_at DESC', [scheme.id, storeId]);
+    /* The Thailand scheme's invoices (24 Nov) are not the store's Buy More: neither listed nor counted. */
+    const [rows]: any = await db.execute(`SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id = ? AND ${BUY_MORE_ONLY} ORDER BY created_at DESC`, [scheme.id, storeId]);
     const invoices = rows.map(readInvoice);
     const [claimRows]: any = await db.execute(
         'SELECT id, offer, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ? AND store_id = ? ORDER BY requested_at DESC', [scheme.id, storeId]);
@@ -1463,8 +1465,8 @@ export class SchemeController {
                 if (d.target === null) noTarget++;
             }
             const [[invoices]]: any = await db.execute(
-                `SELECT SUM(status = 'pending') AS waiting, MIN(CASE WHEN status = 'pending' THEN created_at END) AS oldest FROM scheme_buy_invoices WHERE scheme_id = ?`, [scheme.id]);
-            const [approved]: any = await db.execute(`SELECT sets FROM scheme_buy_invoices WHERE scheme_id = ? AND status = 'approved'`, [scheme.id]);
+                `SELECT SUM(status = 'pending') AS waiting, MIN(CASE WHEN status = 'pending' THEN created_at END) AS oldest FROM scheme_buy_invoices WHERE scheme_id = ? AND ${BUY_MORE_ONLY}`, [scheme.id]);
+            const [approved]: any = await db.execute(`SELECT sets FROM scheme_buy_invoices WHERE scheme_id = ? AND status = 'approved' AND ${BUY_MORE_ONLY}`, [scheme.id]);
             const [[free]]: any = await db.execute(
                 `SELECT SUM(status = 'requested') AS waiting, SUM(status = 'approved') AS given FROM scheme_free_sets WHERE scheme_id = ?`, [scheme.id]);
             const [[rewards]]: any = await db.execute(
@@ -1548,7 +1550,7 @@ export class SchemeController {
             );
             const opted = parts.map((p: any) => ({ ...p, terms: json<any>(p.terms, {}) })).filter((p: any) => optionOf(p.terms) === 'buy_more');
             const names = new Map<string, any>(opted.map((p: any) => [String(p.store_id), p]));
-            const [invoiceRows]: any = await db.execute('SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? ORDER BY created_at DESC', [scheme.id]);
+            const [invoiceRows]: any = await db.execute(`SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? AND ${BUY_MORE_ONLY} ORDER BY created_at DESC`, [scheme.id]);
             const invoices = invoiceRows.map(readInvoice);
             const [claimRows]: any = await db.execute("SELECT id, store_id, offer, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ? ORDER BY status = 'requested' DESC, requested_at DESC", [scheme.id]);
             const label = (id: string) => ({ store_name: String(names.get(id)?.store_name ?? 'Store').trim(), city: names.get(id)?.city ?? null });
@@ -1622,6 +1624,78 @@ export class SchemeController {
         } catch (error: any) {
             console.error('[Schemes] buy more:', error);
             res.status(500).json({ error: 'Could not load the invoices' });
+        }
+    }
+
+    /**
+     * The Thailand scheme tab: every invoice dated 24 Nov 2026, those still in
+     * the Thailand scheme and those the admin moved to Buy More Get More, with
+     * the store, who sent it, its sets, and whether the store has a Buy More
+     * reward request that leaned on it.
+     */
+    static async adminThailand(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const [rows]: any = await db.execute(
+                `SELECT b.*, vd.store_name, vd.store_code, vd.city, vd.state, COALESCE(vd.allowed_brands, 'AF') AS brand
+                   FROM scheme_buy_invoices b LEFT JOIN vendor_details vd ON vd.id = b.store_id COLLATE utf8mb4_unicode_ci
+                  WHERE b.scheme_id = ? AND (b.track = 'thailand' OR b.invoice_date = ?)
+                  ORDER BY vd.store_name, b.created_at`,
+                [scheme.id, THAILAND.invoice_date]
+            );
+            const [dists]: any = await db.execute('SELECT id, name FROM distributors');
+            const distName = new Map<string, string>(dists.map((d: any) => [String(d.id), String(d.name)]));
+            const [open]: any = await db.execute("SELECT store_id, COUNT(*) AS n FROM scheme_free_sets WHERE scheme_id = ? AND status IN ('requested', 'approved') GROUP BY store_id", [scheme.id]);
+            const requests = new Map<string, number>(open.map((r: any) => [String(r.store_id), Number(r.n)]));
+            res.json({
+                success: true,
+                scheme: { name: THAILAND.name, invoice_date: THAILAND.invoice_date },
+                invoices: rows.map((r: any) => {
+                    const i = readInvoice(r);
+                    return {
+                        ...i,
+                        files: i.files.map(({ sha256: _h, ...f }: any) => f),
+                        track: (r.track === 'thailand' ? 'thailand' : 'buy_more') as Track,
+                        track_note: r.track_note ?? null, track_by_name: r.track_by_name ?? null, track_at: r.track_at ?? null,
+                        store_name: String(r.store_name ?? 'Store').trim(), store_code: r.store_code ?? null, city: r.city ?? null, state: r.state ?? null, brand: r.brand,
+                        added_by: r.added_by_distributor_id ? (distName.get(String(r.added_by_distributor_id)) ?? 'Distributor') : null,
+                        added_by_admin_name: r.added_by_admin_name ?? null,
+                        buy_more_requests: requests.get(String(r.store_id)) ?? 0,
+                    };
+                }),
+            });
+        } catch (error: any) {
+            console.error('[Schemes] thailand:', error);
+            res.status(500).json({ error: 'Could not load the Thailand scheme invoices' });
+        }
+    }
+
+    /** Move invoices between the Thailand scheme and Buy More Get More (one, or a whole store's), with an optional note. */
+    static async adminThailandMove(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const to = String(req.body?.to ?? '');
+            if (to !== 'thailand' && to !== 'buy_more') return res.status(400).json({ error: 'Pick where the invoices go' });
+            const ids = (Array.isArray(req.body?.invoice_ids) ? req.body.invoice_ids : []).map(String).filter(Boolean).slice(0, 500);
+            if (!ids.length) return res.status(400).json({ error: 'Pick the invoices to move' });
+            const note = String(req.body?.note ?? '').trim().slice(0, 1000) || null;
+            const [found]: any = await db.query(
+                'SELECT id, store_id, invoice_no, track FROM scheme_buy_invoices WHERE scheme_id = ? AND id IN (?)', [scheme.id, ids]);
+            if (found.length !== ids.length) return res.status(404).json({ error: 'Some of those invoices were not found' });
+            const user = (req as any).user;
+            await db.query(
+                'UPDATE scheme_buy_invoices SET track = ?, track_note = ?, track_by_name = ?, track_at = NOW() WHERE scheme_id = ? AND id IN (?)',
+                [to, note, String(user?.name ?? '').slice(0, 120) || null, scheme.id, ids]
+            );
+            log(req, 'SCHEME_BUY_INVOICE_TRACK', scheme, {
+                to, note, invoices: found.map((f: any) => ({ id: f.id, store_id: f.store_id, invoice_no: f.invoice_no, was: f.track ?? 'buy_more' })),
+            });
+            res.json({ success: true, moved: found.length });
+        } catch (error: any) {
+            console.error('[Schemes] thailand move:', error);
+            res.status(500).json({ error: 'Could not move the invoices' });
         }
     }
 

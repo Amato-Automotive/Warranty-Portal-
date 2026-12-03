@@ -549,6 +549,10 @@ async function runMigrations() {
     /* Who at head office added an invoice for a store, when the admin did. */
     const [sbiAdmin]: any = await pool.query("SHOW COLUMNS FROM scheme_buy_invoices LIKE 'added_by_admin_id'");
     if (!sbiAdmin.length) await pool.query('ALTER TABLE scheme_buy_invoices ADD COLUMN added_by_admin_id CHAR(36) NULL, ADD COLUMN added_by_admin_name VARCHAR(120) NULL');
+    /* Which scheme an invoice counts in: Buy More Get More (NULL / 'buy_more'), or the Thailand
+       scheme of 24 Nov 2026 once the admin moves it there (services/thailandScheme.ts). */
+    const [sbiTrack]: any = await pool.query("SHOW COLUMNS FROM scheme_buy_invoices LIKE 'track'");
+    if (!sbiTrack.length) await pool.query('ALTER TABLE scheme_buy_invoices ADD COLUMN track VARCHAR(20) NULL, ADD COLUMN track_note TEXT NULL, ADD COLUMN track_by_name VARCHAR(120) NULL, ADD COLUMN track_at TIMESTAMP NULL');
     /* Which of a distributor's stores the admin shows it in Buy More Get More, and whether it may add invoices. */
     await pool.query(`CREATE TABLE IF NOT EXISTS scheme_distributor_stores (scheme_id CHAR(36) NOT NULL, distributor_id CHAR(36) NOT NULL, store_id VARCHAR(36) NOT NULL, PRIMARY KEY (scheme_id, distributor_id, store_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     await pool.query(`CREATE TABLE IF NOT EXISTS scheme_distributor_access (scheme_id CHAR(36) NOT NULL, distributor_id CHAR(36) NOT NULL, can_add TINYINT(1) NOT NULL DEFAULT 1, PRIMARY KEY (scheme_id, distributor_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);

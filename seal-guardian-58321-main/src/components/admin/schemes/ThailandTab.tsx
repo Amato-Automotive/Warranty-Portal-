@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, Loader2, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import api, { getErrorMessage } from "@/lib/api";
+import { useToast } from "@/hooks/use-toast";
+import { cn, downloadCSV } from "@/lib/utils";
+import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
+import { SET_LABEL, setsLine, shortDay, stampDay, type BuyMoreInvoice } from "@/lib/sellMore";
+
+/*
+ * The Thailand scheme (invoices dated 24 Nov 2026). They all count in Buy More
+ * Get More until the admin moves them here, one invoice or a whole store at a
+ * time; a moved invoice leaves the store's Buy More balance. Moves can be undone.
+ */
+
+type Track = "thailand" | "buy_more";
+interface ThailandInvoice extends BuyMoreInvoice {
+    store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string;
+    track: Track; track_note: string | null; track_by_name: string | null; track_at: string | null;
+    added_by: string | null; added_by_admin_name: string | null; buy_more_requests: number;
+}
+interface ThailandData { scheme: { name: string; invoice_date: string }; invoices: ThailandInvoice[] }
+
+const total = (s: Sets) => SET_KINDS.reduce((n, k) => n + (s[k] || 0), 0);
+const sum = (list: ThailandInvoice[]) => Object.fromEntries(SET_KINDS.map(k => [k, list.reduce((n, i) => n + (i.sets[k] || 0), 0)])) as Sets;
+const STATUS: Record<string, string> = { approved: "Approved", pending: "Waiting", rejected: "Rejected" };
+const STATUS_TONE: Record<string, string> = { approved: "bg-emerald-50 text-emerald-700", pending: "bg-amber-50 text-amber-700", rejected: "bg-rose-50 text-rose-700" };
+const sentBy = (i: ThailandInvoice) => i.added_by_admin_name ? `Head office (${i.added_by_admin_name})` : i.added_by ? `Distributor: ${i.added_by}` : "Store";
+
+export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refreshKey: number }) {
+    const { toast } = useToast();
+    const [d, setD] = useState<ThailandData | null>(null);
+    const [view, setView] = useState<Track>("buy_more");
+    const [q, setQ] = useState("");
+    const [status, setStatus] = useState<"all" | "approved" | "pending" | "rejected">("all");
+    const [move, setMove] = useState<{ ids: string[]; to: Track; title: string } | null>(null);
+    const [note, setNote] = useState("");
+    const [busy, setBusy] = useState(false);
+
+    const load = useCallback(() => {
+        api.get(`/schemes/admin/${schemeId}/thailand`).then(r => setD(r.data))
+            .catch(e => toast({ title: "Could not load the Thailand scheme", description: getErrorMessage(e, "Try again"), variant: "destructive" }));
+    }, [schemeId, toast]);
+    useEffect(load, [load, refreshKey]);
+
+    const inView = useMemo(() => (d?.invoices ?? []).filter(i => i.track === view), [d, view]);
+    const shown = useMemo(() => {
+        const n = q.trim().toLowerCase();
+        return inView.filter(i => (status === "all" || i.status === status)
+            && (!n || [i.store_name, i.store_code, i.city, i.state, i.invoice_no, i.added_by].some(v => String(v ?? "").toLowerCase().includes(n))));
+    }, [inView, q, status]);
+    const stores = useMemo(() => {
+        const m = new Map<string, ThailandInvoice[]>();
+        for (const i of shown) m.set(i.store_id, [...(m.get(i.store_id) ?? []), i]);
+        return [...m.values()];
+    }, [shown]);
+
+    if (!d) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
+
+    const thailand = d.invoices.filter(i => i.track === "thailand");
+    const inBuyMore = d.invoices.filter(i => i.track === "buy_more");
+    const storesIn = (list: ThailandInvoice[]) => new Set(list.map(i => i.store_id)).size;
+    const approvedSets = sum(thailand.filter(i => i.status === "approved"));
+
+    const doMove = async () => {
+        if (!move) return;
+        setBusy(true);
+        try {
+            await api.post(`/schemes/admin/${schemeId}/thailand/move`, { invoice_ids: move.ids, to: move.to, note: note.trim() || null });
+            toast({ title: move.to === "thailand" ? "Moved to the Thailand scheme" : "Moved back to Buy More Get More", description: `${move.ids.length} invoice${move.ids.length === 1 ? "" : "s"}` });
+            setMove(null); setNote("");
+            load();
+        } catch (e) {
+            toast({ title: "Could not move", description: getErrorMessage(e, "Try again"), variant: "destructive" });
+        } finally { setBusy(false); }
+    };
+
+    const exportRows = () => downloadCSV(shown.map(i => ({
+        Store: i.store_name, "Store code": i.store_code ?? "", City: i.city ?? "", State: i.state ?? "", Brand: i.brand,
+        "Invoice no": i.invoice_no, "Invoice date": shortDay(i.invoice_date), "Sent on": stampDay(String(i.created_at)), "Sent by": sentBy(i),
+        ...Object.fromEntries(SET_KINDS.map(k => [SET_LABEL[k], i.sets[k] || 0])), "Total sets": total(i.sets),
+        Status: STATUS[i.status] ?? i.status, Scheme: i.track === "thailand" ? d.scheme.name : "Buy More Get More",
+        "Moved by": i.track_by_name ?? "", "Moved on": i.track_at ? stampDay(i.track_at) : "", Note: i.track_note ?? "",
+        Files: i.files.map(f => f.url).join(" "),
+    })), `thailand-scheme-${view === "thailand" ? "moved-to-thailand" : "in-buy-more"}-${new Date().toISOString().slice(0, 10)}.csv`);
+
+    return (
+        <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {[
+                    { label: "24 Nov invoices", value: d.invoices.length, sub: `${storesIn(d.invoices)} stores` },
+                    { label: "Still in Buy More", value: inBuyMore.length, sub: `${storesIn(inBuyMore)} stores` },
+                    { label: "Moved to Thailand", value: thailand.length, sub: `${storesIn(thailand)} stores` },
+                    { label: "Approved sets moved", value: total(approvedSets), sub: setsLine(approvedSets, "Other") || undefined },
+                ].map(t => (
+                    <div key={t.label} className="rounded-2xl border border-slate-100 bg-white p-3.5">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{t.label}</p>
+                        <p className="mt-0.5 text-2xl font-black tabular-nums text-slate-800">{t.value}</p>
+                        {t.sub && <p className="text-[11px] text-slate-500">{t.sub}</p>}
+                    </div>
+                ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-100 bg-white p-3">
+                <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold">
+                    {([["buy_more", `Still in Buy More (${inBuyMore.length})`], ["thailand", `Moved to Thailand (${thailand.length})`]] as const).map(([k, l]) => (
+                        <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k}
+                            className={cn("rounded-md px-3 py-1.5", view === k ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-800")}>{l}</button>
+                    ))}
+                </div>
+                <div className="relative min-w-[200px] flex-1">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store, city, invoice no or distributor" className="h-9 pl-9 text-sm" />
+                </div>
+                <select value={status} onChange={e => setStatus(e.target.value as typeof status)} className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm">
+                    <option value="all">All statuses</option>
+                    <option value="approved">Approved</option>
+                    <option value="pending">Waiting</option>
+                    <option value="rejected">Rejected</option>
+                </select>
+                <Button variant="outline" size="sm" onClick={exportRows} disabled={!shown.length}><Download className="mr-1.5 h-4 w-4" />Export</Button>
+            </div>
+
+            {!stores.length ? (
+                <p className="rounded-2xl border border-slate-100 bg-white py-10 text-center text-sm text-slate-400">No invoices</p>
+            ) : stores.map(list => {
+                const s = list[0];
+                const storeSets = sum(list);
+                const to: Track = view === "buy_more" ? "thailand" : "buy_more";
+                return (
+                    <div key={s.store_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-white">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 bg-slate-50/60 px-4 py-2.5">
+                            <div className="min-w-0">
+                                <p className="font-semibold text-slate-800">{s.store_name}<span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">{s.brand}</span></p>
+                                <p className="text-xs text-slate-500">{[s.store_code, s.city, s.state].filter(Boolean).join(" · ")}</p>
+                            </div>
+                            <p className="text-xs text-slate-600">{list.length} invoice{list.length === 1 ? "" : "s"} · {total(storeSets)} sets · {setsLine(storeSets, "Other")}</p>
+                            {s.buy_more_requests > 0 && view === "buy_more" && (
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Has a Buy More redeem request</span>
+                            )}
+                            <Button size="sm" variant="outline" className="ml-auto h-8 text-xs"
+                                onClick={() => setMove({ ids: list.map(i => i.id), to, title: `${s.store_name}: ${list.length} invoice${list.length === 1 ? "" : "s"}` })}>
+                                {to === "thailand" ? "Move store to Thailand" : "Move store back to Buy More"}
+                            </Button>
+                        </div>
+                        <table className="w-full text-sm">
+                            <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-400">
+                                <th className="px-4 py-2 font-semibold">Invoice</th><th className="px-3 py-2 font-semibold">Sets</th>
+                                <th className="px-3 py-2 font-semibold">Status</th><th className="px-3 py-2 font-semibold">Sent</th><th className="px-3 py-2" />
+                            </tr></thead>
+                            <tbody>{list.map(i => (
+                                <tr key={i.id} className="border-t border-slate-100 align-top">
+                                    <td className="px-4 py-2">
+                                        <span className="font-medium text-slate-800">{i.invoice_no}</span>
+                                        <span className="block text-xs text-slate-500">{shortDay(i.invoice_date)} · {i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="mr-2 text-orange-700 underline">{f.name}</a>)}</span>
+                                    </td>
+                                    <td className="px-3 py-2"><span className="font-semibold tabular-nums">{total(i.sets)}</span><span className="block text-xs text-slate-500">{setsLine(i.sets, "Other")}</span></td>
+                                    <td className="px-3 py-2"><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", STATUS_TONE[i.status])}>{STATUS[i.status] ?? i.status}</span></td>
+                                    <td className="px-3 py-2 text-xs text-slate-600">{stampDay(String(i.created_at))}<span className="block text-slate-500">{sentBy(i)}</span>
+                                        {i.track_at && <span className="block text-slate-500">Moved {stampDay(i.track_at)}{i.track_by_name ? ` by ${i.track_by_name}` : ""}{i.track_note ? `: ${i.track_note}` : ""}</span>}
+                                    </td>
+                                    <td className="px-3 py-2 text-right">
+                                        <Button size="sm" variant="ghost" className="h-7 text-xs text-orange-700"
+                                            onClick={() => setMove({ ids: [i.id], to, title: `${s.store_name}: invoice ${i.invoice_no}` })}>
+                                            {to === "thailand" ? "Move to Thailand" : "Move back to Buy More"}
+                                        </Button>
+                                    </td>
+                                </tr>
+                            ))}</tbody>
+                        </table>
+                    </div>
+                );
+            })}
+
+            <Dialog open={!!move} onOpenChange={o => { if (!o) { setMove(null); setNote(""); } }}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{move?.to === "thailand" ? `Move to the ${d.scheme.name}?` : "Move back to Buy More Get More?"}</DialogTitle>
+                        <DialogDescription>{move?.title}</DialogDescription>
+                    </DialogHeader>
+                    <p className="text-sm text-slate-600">
+                        {move?.to === "thailand"
+                            ? "These invoices leave the store's Buy More Get More: their sets come off its balance."
+                            : "These invoices count in the store's Buy More Get More again, with their status as it is."}
+                    </p>
+                    <Textarea value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional)" rows={2} />
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => { setMove(null); setNote(""); }}>Cancel</Button>
+                        <Button onClick={doMove} disabled={busy} className="bg-orange-500 hover:bg-orange-600">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Move</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}
