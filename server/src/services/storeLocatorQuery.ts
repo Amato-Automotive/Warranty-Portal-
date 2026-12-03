@@ -4,6 +4,7 @@ import { findState } from './indianStates.js';
 import { ratingsFor } from './storeRatings.service.js';
 import {
     storesToOffer,
+    storesInFirstRing,
     isTestAccount,
     hiddenByBrand,
     parseCoordinate,
@@ -19,6 +20,8 @@ import {
  * What a customer is offered for their pincode, read from the database.
  *
  *   stores within 15 km           → a list, the customer picks one
+ *   else the nearest stores in the customer's district
+ *                                 → a list, the customer picks one
  *   else the ASM for the pincode  → one person, who gets the lead
  *   else the state's distributors → a list, the customer picks one
  *   else customer support         → one number
@@ -246,7 +249,15 @@ export interface LocatorResult {
     pincode: string;
     found: boolean;
     customer: { lat: number; lng: number; district: string | null; state: string | null } | null;
-    rules: { radius_km: number; min_warranties: number };
+    rules: {
+        radius_km: number;
+        min_warranties: number;
+        /**
+         * Set when no store was within radius_km and the stores offered are the
+         * nearest in the customer's district: the ring, in whole km, they sit in.
+         */
+        extended_to_km?: number | null;
+    };
     stores: OfferedStoreRow[];
     /** Present only when no store qualified. */
     fallback: LocatorFallback | null;
@@ -394,17 +405,20 @@ export async function findStoresForPincode(rawPincode: string): Promise<LocatorR
         return Boolean(typed) && (typed === customerDistrict || (customerCity === 'DELHI' && typed.includes('DELHI')));
     };
 
-    const offered = storesToOffer(customer, stores, {
-        radiusKm: settings.radius_km,
-        minWarranties: settings.min_warranties,
-    }, inCity);
+    const locatorRules = { radiusKm: settings.radius_km, minWarranties: settings.min_warranties };
+    const near = storesToOffer(customer, stores, locatorRules, inCity);
+    // Nothing within the radius: the nearest ring of stores in the customer's
+    // own district, before the lead goes to the ASM.
+    const ring = near.length ? null : storesInFirstRing(customer, stores, locatorRules, inCity);
+    const offered = near.length ? near : ring!.stores;
+    const extendedToKm = ring?.ringKm ?? null;
 
     const ratings = await ratingsFor(offered.map(o => String(o.store.row.id)));
     return {
         pincode,
         found: true,
         customer,
-        rules,
+        rules: { ...rules, extended_to_km: offered.length ? extendedToKm : null },
         stores: offered.map(({ store, distanceKm }) => ({
             id: String(store.row.id),
             store_code: store.row.store_code || null,
@@ -421,6 +435,6 @@ export async function findStoresForPincode(rawPincode: string): Promise<LocatorR
         })),
         fallback: offered.length ? null : await fallbackFor(pincode, customer, settings),
         reason: offered.length ? undefined
-            : `No store within ${settings.radius_km} km with ${settings.min_warranties}+ approved warranties`,
+            : `No store within ${settings.radius_km} km, or anywhere in the district, with ${settings.min_warranties}+ approved warranties`,
     };
 }

@@ -5,6 +5,7 @@ import {
     parseCoordinate,
     isInIndia,
     storesToOffer,
+    storesInFirstRing,
     distributorsToOffer,
     isTestAccount,
     hiddenByBrand,
@@ -220,6 +221,54 @@ describe('storesToOffer — bad pins', () => {
 
     test('no stores at all is empty, not an error', () => {
         assert.deepEqual(storesToOffer(ROHINI, [], RULES), []);
+    });
+});
+
+describe('storesInFirstRing — the district, when nothing is within the radius', () => {
+    const R25 = { radiusKm: 25, minWarranties: 1 };
+    const DISTRICT = new Set(['A', 'B', 'C', 'Edge', 'Low']);
+    const inDistrict = (s: LocatableStore) => DISTRICT.has(s.store_name);
+    const ringNames = (r: ReturnType<typeof storesInFirstRing>) => r.stores.map(o => o.store.store_name);
+
+    test('every district store in the first ring that has one, A to Z', () => {
+        const r = storesInFirstRing(ROHINI, [
+            store('C', northOfRohini(33)), store('B', northOfRohini(31.9)), store('A', northOfRohini(31.4)),
+        ], R25, inDistrict);
+        assert.equal(r.ringKm, 32);
+        assert.deepEqual(ringNames(r), ['A', 'B']);
+    });
+
+    test('a nearer store over the district line is not offered', () => {
+        const r = storesInFirstRing(ROHINI, [store('Other', northOfRohini(28)), store('A', northOfRohini(39.6))], R25, inDistrict);
+        assert.equal(r.ringKm, 40);
+        assert.deepEqual(ringNames(r), ['A']);
+    });
+
+    test('a store just past the radius is in the first ring', () => {
+        const r = storesInFirstRing(ROHINI, [store('Edge', northOfRohini(25.2))], R25, inDistrict);
+        assert.equal(r.ringKm, 26);
+        assert.deepEqual(ringNames(r), ['Edge']);
+    });
+
+    test('no district store at any distance: nothing, so the ASM gets the lead', () => {
+        const r = storesInFirstRing(ROHINI, [store('Other', northOfRohini(30))], R25, inDistrict);
+        assert.deepEqual(r, { ringKm: null, stores: [] });
+    });
+
+    test('a district store below the warranty minimum does not count', () => {
+        const r = storesInFirstRing(ROHINI, [store('Low', northOfRohini(27), 0), store('A', northOfRohini(34.6))], R25, inDistrict);
+        assert.equal(r.ringKm, 35);
+        assert.deepEqual(ringNames(r), ['A']);
+    });
+
+    test('a district store with a bad pin does not count', () => {
+        const r = storesInFirstRing(ROHINI, [store('A', { lat: 0, lng: 0 })], R25, inDistrict);
+        assert.deepEqual(r, { ringKm: null, stores: [] });
+    });
+
+    test('a customer with no known district gets nothing here', () => {
+        const r = storesInFirstRing(ROHINI, [store('A', northOfRohini(30))], R25, () => false);
+        assert.deepEqual(r.stores, []);
     });
 });
 

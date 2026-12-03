@@ -44,10 +44,11 @@ export interface SyncReport {
 /** Cell writes and new rows for one spreadsheet, sent together (or only counted in a dry run). */
 class Writer {
     cells: { range: string; values: unknown[][] }[] = [];
-    appends: { tab: string; rows: unknown[][] }[] = [];
+    appends: { tab: string; after: number; rows: unknown[][] }[] = [];
     constructor(private sheetId: string, private dry: boolean) {}
     set(tab: string, row: number, c: number, v: unknown) { this.cells.push({ range: `${q(tab)}!${col(c)}${row}`, values: [[v ?? '']] }); }
-    add(tab: string, row: unknown[]) { let a = this.appends.find(x => x.tab === tab); if (!a) { a = { tab, rows: [] }; this.appends.push(a); } a.rows.push(row); }
+    /** A new row, written in column A under `after` (the tab's last row with anything in it, as read). */
+    add(tab: string, after: number, row: unknown[]) { let a = this.appends.find(x => x.tab === tab); if (!a) { a = { tab, after, rows: [] }; this.appends.push(a); } a.rows.push(row); }
     async flush() {
         if (this.dry) return;
         const t = await sheetsToken();
@@ -55,11 +56,30 @@ class Writer {
         for (let i = 0; i < this.cells.length; i += 500) {
             await axios.post(`${SHEETS}/${this.sheetId}/values:batchUpdate`, { valueInputOption: 'RAW', data: this.cells.slice(i, i + 500) }, H);
         }
+        if (!this.appends.length) return;
+        /*
+         * New rows go to an explicit A<row> range, never `values:append`: append
+         * guesses the "table" itself, and one wrong guess (a row starting in the
+         * PORTAL ID column) made every later row start further right — a
+         * staircase, and rows the sync could not find again, so it re-added them.
+         */
+        const meta = await axios.get(`${SHEETS}/${this.sheetId}?fields=sheets(properties(sheetId,title,gridProperties))`, H);
         for (const a of this.appends) {
-            await axios.post(`${SHEETS}/${this.sheetId}/values/${encodeURIComponent(q(a.tab))}:append`, { values: a.rows }, { ...H, params: { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' } });
+            const p = meta.data.sheets.find((s: any) => s.properties.title === a.tab)?.properties;
+            const first = a.after + 1, last = a.after + a.rows.length;
+            if (p && p.gridProperties.rowCount < last) {
+                await axios.post(`${SHEETS}/${this.sheetId}:batchUpdate`, { requests: [{ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: last - p.gridProperties.rowCount } }] }, H);
+            }
+            const width = Math.max(...a.rows.map(r => r.length));
+            await axios.post(`${SHEETS}/${this.sheetId}/values:batchUpdate`, {
+                valueInputOption: 'RAW', data: [{ range: `${q(a.tab)}!A${first}:${col(width - 1)}${last}`, values: a.rows }],
+            }, H);
         }
     }
 }
+
+/** Every PORTAL ID-looking value anywhere in a tab, so a row is never added twice even if it sits in the wrong column. */
+const idsAnywhere = (rows: string[][]) => new Set(rows.flatMap(r => r.map(v => v.trim()).filter(v => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v))));
 
 /** Makes sure a tab has a PORTAL ID column; its position. */
 async function portalIdColumn(sheetId: string, tab: { title: string; id: number }, header: string[], width: number, w: Writer, dry: boolean): Promise<number> {
@@ -154,7 +174,10 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
     for (let r = 1; r < rows.length; r++) { const id = txt(rows[r][c.portal_id]); if (id && lines.has(id)) rowOf.set(id, r); }
     rep.bound = rowOf.size;
 
-    /* Rows without a PORTAL ID: the imported line they are, or a new line. */
+    /*
+     * Rows without a PORTAL ID: the line they are (imported, or made in the
+     * portal and its PORTAL ID cell later cleared or moved), or a new line.
+     */
     const unbound = new Set<number>();
     for (let r = 1; r < rows.length; r++) if (!txt(rows[r][c.portal_id]) && (txt(rows[r][c.store]) || txt(rows[r][c.design]))) unbound.add(r + 1);
     const firstBind = new Set<string>();
@@ -216,7 +239,10 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
             }
             const d = decide(s[f], p[f], b.s[f] ?? '', b.p[f] ?? '');
             if (d.clash) { rep.conflicts++; rep.notes.push(`${l.sheet_store_name} ${l.design ?? l.item}: ${f} changed in both; the portal's "${p[f]}" kept over the sheet's "${s[f]}"`); }
-            if (d.toSheet !== undefined) { w.set(tab.title, r + 1, c[PLANT_COL[f]], plantCell(f, p[f])); nextS[f] = p[f]; rep.toSheet++; }
+            if (d.toSheet !== undefined) {
+                w.set(tab.title, r + 1, c[PLANT_COL[f]], plantCell(f, p[f])); nextS[f] = p[f]; rep.toSheet++;
+                if (rep.samples.length < 30) rep.samples.push(`Row ${r + 1} ${l.sheet_store_name}: ${f} "${s[f]}" -> "${p[f]}" (to the sheet)`);
+            }
             else if (d.toPortal !== undefined) {
                 toPortal[f] = s[f]; nextP[f] = s[f];
                 rep.fields[f] = (rep.fields[f] ?? 0) + 1;
@@ -235,15 +261,17 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
     }
 
     /* Lines not in the sheet: made in the portal (add a row), or imported and their row is gone (flag). */
+    const seen = idsAnywhere(rows);
     for (const l of lines.values()) {
         if (rowOf.has(String(l.id))) continue;
+        if (seen.has(String(l.id))) { rep.notes.push(`${l.sheet_store_name} ${l.design ?? l.item}: its row is in the sheet but its PORTAL ID is not in the PORTAL ID column; not added again`); continue; }
         if (IMPORTED(l.import_batch) || l.import_batch === 'sheet') {
             const flags = json<string[]>(l.flags, []);
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
             continue;
         }
         const newRow = plantRow(l, c, width);
-        w.add(tab.title, newRow); rep.addedToSheet++;
+        w.add(tab.title, rows.length, newRow); rep.addedToSheet++;
         if (!dry) await db.execute('UPDATE posm_dispatch_history SET sheet_snapshot = ?, sheet_synced_at = NOW() WHERE id = ?', [JSON.stringify({ s: plantFromRow(newRow.map(v => String(v ?? '')), c), p: plantFromLine(l) }), l.id]);
     }
 }
@@ -300,7 +328,8 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
     const unbound = new Set<number>();
     for (let r = 1; r < rows.length; r++) if (!txt(rows[r][c.portal_id]) && Object.keys(itemsOfRow(rows[r], ic)).length) unbound.add(r + 1);
     if (unbound.size) {
-        const taken = new Set<string>(lineRows.filter((l: any) => l.dispatch_group).map((l: any) => String(l.id)));
+        /* Only lines whose row is found are off the table: a dispatch whose PORTAL ID was cleared must find its row again, not become a second dispatch. */
+        const taken = new Set<string>(lineRows.filter((l: any) => l.dispatch_group && rowOf.has(String(l.dispatch_group))).map((l: any) => String(l.id)));
         const m = await matchNoidaTab(rows, unbound, taken);
         for (const x of m.matches) {
             if (!unbound.has(x.row)) continue;
@@ -348,7 +377,10 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
         if (bs) for (const f of NOIDA_SHARED) {
             const d = decide(s[f], p[f], bs.s[f] ?? '', bs.p[f] ?? '');
             if (d.clash) { rep.conflicts++; rep.notes.push(`${g[0].sheet_store_name} ${s.dispatch_date}: ${f} changed in both; the portal's kept`); }
-            if (d.toSheet !== undefined) { w.set(tab.title, r + 1, c[f], noidaCell(f, p[f])); nextS[f] = p[f]; rep.toSheet++; }
+            if (d.toSheet !== undefined) {
+                w.set(tab.title, r + 1, c[f], noidaCell(f, p[f])); nextS[f] = p[f]; rep.toSheet++;
+                if (rep.samples.length < 30) rep.samples.push(`Row ${r + 1} ${g[0].sheet_store_name}: ${f} "${s[f]}" -> "${p[f]}" (to the sheet)`);
+            }
             else if (d.toPortal !== undefined) {
                 toPortal[f] = s[f]; nextP[f] = s[f];
                 rep.fields[f] = (rep.fields[f] ?? 0) + 1;
@@ -367,7 +399,10 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
             const bsq = Number(ls?.s?.qty ?? 0), bpq = Number(ls?.p?.qty ?? 0);
             const sheetEdit = sq !== bsq, portalEdit = line ? pq !== bpq : false;
             if (portalEdit) {
-                if (sq !== pq && ic[item] !== undefined) { w.set(tab.title, r + 1, ic[item], pq || ''); sheetQtyAfter[item] = pq; rep.toSheet++; }
+                if (sq !== pq && ic[item] !== undefined) {
+                    w.set(tab.title, r + 1, ic[item], pq || ''); sheetQtyAfter[item] = pq; rep.toSheet++;
+                    if (rep.samples.length < 30) rep.samples.push(`Row ${r + 1} ${g[0].sheet_store_name}: ${item} quantity ${sq} -> ${pq} (to the sheet)`);
+                }
             } else if (sheetEdit && sq !== pq) {
                 if (line?.request_id && !sq) { if (ic[item] !== undefined) { w.set(tab.title, r + 1, ic[item], pq); sheetQtyAfter[item] = pq; rep.toSheet++; } continue; } // a request line is removed on the request
                 itemChanges.push({ line, item, qty: sq });
@@ -403,8 +438,10 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
 
     /* Lines not in the sheet: portal-made dispatches get a row; imported ones whose row is gone are flagged. */
     const fresh = new Map<string, any[]>();
+    const seen = idsAnywhere(rows);
     for (const l of lineRows) {
         if (matchedIds.has(String(l.id)) || (l.dispatch_group && rowOf.has(String(l.dispatch_group)))) continue;
+        if (l.dispatch_group && seen.has(String(l.dispatch_group))) { rep.notes.push(`${l.sheet_store_name} ${l.item}: its row is in the sheet but its PORTAL ID is not in the PORTAL ID column; not added again`); continue; }
         if (IMPORTED(l.import_batch) || l.import_batch === 'sheet') {
             const flags = json<string[]>(l.flags, []);
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
@@ -415,7 +452,7 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
     }
     for (const [g, ls] of fresh) {
         const group = g.startsWith('new:') ? uuidv4() : g;
-        w.add(tab.title, noidaRow(ls, c, ic, width, group)); rep.addedToSheet++;
+        w.add(tab.title, rows.length, noidaRow(ls, c, ic, width, group)); rep.addedToSheet++;
         if (dry) continue;
         for (const l of ls) { const v = { ...noidaFromLine(l), qty: String(Number(l.qty)) }; await db.execute('UPDATE posm_dispatch_history SET dispatch_group = ?, sheet_snapshot = ?, sheet_synced_at = NOW() WHERE id = ?', [group, JSON.stringify({ s: v, p: v }), l.id]); }
     }

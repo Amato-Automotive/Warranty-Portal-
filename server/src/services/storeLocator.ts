@@ -135,14 +135,53 @@ export function storesToOffer<T extends LocatableStore>(
         .filter(s => Number(s.warranties) >= rules.minWarranties)
         .map(store => ({ store, distanceKm: haversineKm(customer, store), local: inCity(store) }))
         .filter(o => o.distanceKm <= rules.radiusKm)
-        .sort((a, b) =>
-            Number(b.local) - Number(a.local)
-            || String(a.store.store_name).trim().localeCompare(
-                String(b.store.store_name).trim(), 'en', { sensitivity: 'base' })
-            // Two stores with the same name are ordered by id, so the same
-            // query always returns the same list.
-            || String(a.store.id).localeCompare(String(b.store.id), 'en', { numeric: true }))
+        .sort((a, b) => Number(b.local) - Number(a.local) || byName(a.store, b.store))
         .map(({ store, distanceKm }) => ({ store, distanceKm }));
+}
+
+/** A to Z by name; two stores with the same name by id, so the same query always returns the same list. */
+function byName(a: LocatableStore, b: LocatableStore): number {
+    return String(a.store_name).trim().localeCompare(String(b.store_name).trim(), 'en', { sensitivity: 'base' })
+        || String(a.id).localeCompare(String(b.id), 'en', { numeric: true });
+}
+
+/**
+ * The stores in the customer's own district, when none is within the radius.
+ *
+ * The search grows a kilometre at a time past the radius — 26, 27, 28 km — and
+ * stops at the first ring that holds a store; every in-district store inside
+ * that ring is offered. Only when the district has no store that qualifies
+ * does the lead go on to the ASM (Nov 2026).
+ *
+ * The loop is worked out rather than run: it stops at the nearest store's
+ * distance rounded up to a whole kilometre, so that is the ring.
+ *
+ * Only the customer's district counts here. A nearer store over the district
+ * line is already shown on the website's own store finder, so it is not
+ * offered in its place.
+ */
+export function storesInFirstRing<T extends LocatableStore>(
+    customer: GeoPoint,
+    stores: T[],
+    rules: LocatorRules,
+    inDistrict: (store: T) => boolean,
+): { ringKm: number | null; stores: OfferedStore<T>[] } {
+    const candidates = stores
+        .filter(s => isInIndia(s.lat, s.lng))
+        .filter(s => Number(s.warranties) >= rules.minWarranties)
+        .filter(inDistrict)
+        .map(store => ({ store, distanceKm: haversineKm(customer, store) }));
+    if (!candidates.length) return { ringKm: null, stores: [] };
+
+    const nearest = Math.min(...candidates.map(c => c.distanceKm));
+    // Never inside the radius: a store there would already have been offered.
+    const ringKm = Math.max(Math.floor(rules.radiusKm) + 1, Math.ceil(nearest));
+    return {
+        ringKm,
+        stores: candidates
+            .filter(c => c.distanceKm <= ringKm)
+            .sort((a, b) => byName(a.store, b.store)),
+    };
 }
 
 /**
