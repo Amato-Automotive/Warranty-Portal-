@@ -134,11 +134,13 @@ export function forwardKinds(l: StageInput): string[] {
  * The stores this lead went to, by id and name: those alerted after the
  * customer picked them, and the one an admin sent the customer.
  */
-export function leadStores(l: StageInput & { store_id?: string | null }): { id: string; name: string }[] {
+export function leadStores(l: StageInput & { store_id?: string | null; notified_stores?: { id: string; name: string }[] }): { id: string; name: string }[] {
     const out = new Map<string, string>();
     for (const r of l.routing?.recipients ?? []) {
         if (r.kind === 'store' && r.id) out.set(String(r.id), r.name);
     }
+    // Stores the team sent it to before the one it is with now.
+    for (const s of l.notified_stores ?? []) out.set(String(s.id), s.name);
     if (l.store_id && l.store_name) out.set(String(l.store_id), l.store_name);
     return [...out].map(([id, name]) => ({ id, name }));
 }

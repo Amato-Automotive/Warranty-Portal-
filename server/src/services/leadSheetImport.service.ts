@@ -218,7 +218,30 @@ export async function importLeadSheet(opts: { dryRun?: boolean } = {}): Promise<
     if (report.inserted || opts.dryRun) {
         console.log(`[LeadSheet] ${opts.dryRun ? 'dry run' : 'import'}:`, JSON.stringify(report));
     }
+    if (!opts.dryRun) await saveSheetReport(report);
     return report;
+}
+
+const REPORT_KEY = 'lead_sheet_last_report';
+
+/* The last pass, kept so a lead download can say how the sheet's rows became leads. */
+async function saveSheetReport(report: ImportReport) {
+    try {
+        await db.execute(
+            `INSERT INTO system_settings (setting_key, setting_value, updated_by) VALUES (?, ?, NULL)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+            [REPORT_KEY, JSON.stringify({ ...report, checked_at: new Date().toISOString(), since: sheetConfig().since?.toISOString() ?? null })]
+        );
+    } catch (err: any) { console.error('[LeadSheet] could not save the report:', err?.message); }
+}
+
+/** The Instagram sheet's last import pass, or null before the first one. */
+export async function lastSheetReport(): Promise<(ImportReport & { checked_at: string; since: string | null }) | null> {
+    try {
+        const [rows]: any = await db.execute('SELECT setting_value FROM system_settings WHERE setting_key = ?', [REPORT_KEY]);
+        const v = rows[0]?.setting_value;
+        return v ? (typeof v === 'string' ? JSON.parse(v) : v) : null;
+    } catch { return null; }
 }
 
 let running = false;

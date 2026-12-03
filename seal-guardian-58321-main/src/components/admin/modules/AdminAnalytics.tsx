@@ -17,7 +17,7 @@ import { FranchiseLeaderboard } from '../analytics/FranchiseLeaderboard';
 import { FraudAnalysisSection } from '../analytics/FraudAnalysisSection';
 import { PosmAnalyticsSection } from '../analytics/PosmAnalyticsSection';
 import { FraudAnalysisModal } from '../analytics/FraudAnalysisModal';
-import { LeadCharts, type LeadChartsData } from '../analytics/LeadCharts';
+import { LeadCharts, type LeadChartsData, type ChartRange } from '../analytics/LeadCharts';
 
 const MONTHS = [
     "January", "February", "March", "April", "May", "June",
@@ -39,11 +39,21 @@ export const AdminAnalytics = ({ onNavigate }: { onNavigate: (module: AdminModul
     /* The Lead Management charts. Null until loaded; stays null for an admin
        without access to leads, and the section is simply not shown. */
     const [leadCharts, setLeadCharts] = useState<LeadChartsData | null>(null);
+    /* One range for the whole lead section, so its header, the per-day chart
+       and every panel count the same leads (the day chart used to show 30
+       days beside all-time panels). The IST calendar day, as the server reads it. */
+    const [leadRange, setLeadRange] = useState<ChartRange>("30");
     useEffect(() => {
-        api.get('/asm/leads/list', { params: { charts_only: '1' } })
+        const params: Record<string, string> = { charts_only: '1' };
+        if (leadRange !== 'all') {
+            const today = new Date(Date.now() + 5.5 * 3600_000);
+            today.setUTCDate(today.getUTCDate() - (Number(leadRange) - 1));
+            params.dateFrom = today.toISOString().slice(0, 10);
+        }
+        api.get('/asm/leads/list', { params })
             .then(res => { if (res.data?.success && res.data.charts) setLeadCharts(res.data.charts); })
             .catch(() => { /* no leads permission, or offline: the rest of the page stands */ });
-    }, []);
+    }, [leadRange]);
     const [timeSeries, setTimeSeries] = useState<any>(null);
     const [products, setProducts] = useState<any[]>([]);
     const [franchises, setFranchises] = useState<any[]>([]);
@@ -385,7 +395,7 @@ export const AdminAnalytics = ({ onNavigate }: { onNavigate: (module: AdminModul
                                 Open Lead Management
                             </Button>
                         </div>
-                        <LeadCharts data={leadCharts} collapsible={false} />
+                        <LeadCharts data={leadCharts} collapsible={false} range={leadRange} onRange={setLeadRange} />
                     </CardContent>
                 </Card>
             )}

@@ -134,14 +134,22 @@ export function LeadCharts(props: Parameters<typeof LeadChartsView>[0]) {
     return <LeadChartsView {...props} lists={opts} />;
 }
 
-function LeadChartsView({ data, onPick, active = {}, collapsible = true, lists = DEFAULT_LEAD_OPTIONS }: {
+export type ChartRange = "7" | "30" | "all";
+
+function LeadChartsView({ data, onPick, active = {}, collapsible = true, lists = DEFAULT_LEAD_OPTIONS, range: rangeProp, onRange }: {
     lists?: LeadOptions;
     data: LeadChartsData; onPick?: (pick: ChartPick) => void; active?: ChartActive; collapsible?: boolean;
+    /* With onRange the caller loads `data` for the range, so every panel covers
+       the same leads; without it only the per-day chart follows the buttons. */
+    range?: ChartRange; onRange?: (r: ChartRange) => void;
 }) {
     const CHANNELS = channelsOf(lists);
     const dayTotal = (d: LeadChartsData["by_day"][number]) => totalOf(CHANNELS, d);
     const REVIEW_LABEL: Record<string, string> = { pending: "Not reviewed", ...Object.fromEntries(lists.outcomes.map(o => [o.value, o.label])) };
-    const [range, setRange] = useState<"7" | "30" | "all">("30");
+    const [rangeState, setRangeState] = useState<ChartRange>(rangeProp ?? "30");
+    const range = rangeProp ?? rangeState;
+    const setRange = (r: ChartRange) => { setRangeState(r); onRange?.(r); };
+    const rangeWords = range === "all" ? "all time" : `the last ${range} days`;
     const [topOf, setTopOf] = useState<"asm" | "store">("asm");
     const [hidden, setHidden] = useState<boolean>(() => {
         try { return localStorage.getItem(HIDE_KEY) === "1"; } catch { return false; }
@@ -178,7 +186,7 @@ function LeadChartsView({ data, onPick, active = {}, collapsible = true, lists =
             <div>
                 <p className="text-[11px] font-black uppercase tracking-widest text-slate-800">Leads at a glance</p>
                 <p className="text-[11px] text-slate-400">
-                    {data.total} lead{data.total === 1 ? "" : "s"}{onPick ? " · follows the filters · click a bar to filter" : ""}
+                    {data.total} lead{data.total === 1 ? "" : "s"}{onRange ? ` in ${rangeWords}` : ""}{onPick ? " · follows the filters · click a bar to filter" : ""}
                 </p>
             </div>
             {collapsible && (
@@ -200,7 +208,7 @@ function LeadChartsView({ data, onPick, active = {}, collapsible = true, lists =
                 <div className="lg:col-span-2 min-w-0">
                     <Panel
                         title="Leads per day"
-                        note={`${inRange} in ${range === "all" ? "all time" : `the last ${range} days`}`}
+                        note={`${inRange} in ${rangeWords}`}
                         action={
                             <div className="flex rounded-lg border border-slate-200 p-0.5 text-[11px] font-semibold shrink-0">
                                 {(["7", "30", "all"] as const).map(r => (

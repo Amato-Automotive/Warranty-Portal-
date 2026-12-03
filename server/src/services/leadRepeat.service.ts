@@ -11,9 +11,9 @@ import { repeatInfo, firstLeadCampaign, type CampaignSend, type RepeatInfo, type
  * and the campaigns sent to every number on screen, from Interakt's
  * message_campaign_sent events.
  */
-export async function attachRepeats(rows: any[]): Promise<void> {
+export async function attachRepeats(rows: any[]): Promise<Map<string, CampaignSend[]>> {
     for (const r of rows) r.repeat = null;
-    if (!rows.length) return;
+    if (!rows.length) return new Map();
 
     const [history]: any = await db.execute(
         `SELECT l.id, l.created_at, l.source, l.product, l.car_model, l.customer_name, l.phone_key, l.raw_area,
@@ -59,5 +59,29 @@ export async function attachRepeats(rows: any[]): Promise<void> {
         // The customer's first lead: tagged only when it answered a campaign.
         const first = firstLeadCampaign({ ...r, phone_key: key, pincode: null }, campaigns.get(key));
         if (first) r.repeat = { ...first, total: leadsOf.get(key) ?? 1 };
+    }
+    return campaigns;
+}
+
+/** A customer, for counting: the 10-digit number, or the lead itself when it has none. */
+export const customerKey = (r: any): string => {
+    const k = r.phone_key || phoneKey(r.customer_phone);
+    return k && k.length === 10 ? k : `lead:${r.id}`;
+};
+
+/*
+ * `row.range_repeat` for a download: the same repeat rule, but only among the
+ * leads the filters selected (the month, channel, ASM…). A customer's first
+ * enquiry in the selection is their lead (range_repeat null) even if they also
+ * enquired before it; `returning_since` then says when they first did.
+ */
+export function attachRangeRepeats(rows: any[], campaigns: Map<string, CampaignSend[]>): void {
+    const info = repeatInfo(rows.map((r: any) => ({
+        id: r.id, created_at: r.created_at, source: r.source, product: r.product, car_model: r.car_model,
+        customer_name: r.customer_name, phone_key: customerKey(r), pincode: r.pincode ?? null,
+    })), campaigns);
+    for (const r of rows) {
+        r.range_repeat = info.get(r.id) ?? null;
+        r.returning_since = !r.range_repeat && r.repeat && r.repeat.nth > 1 ? r.repeat.first_at : null;
     }
 }
