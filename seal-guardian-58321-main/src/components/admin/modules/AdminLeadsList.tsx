@@ -11,7 +11,8 @@ import {
     Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { downloadCSV } from "@/lib/utils";
+import * as XLSX from "xlsx";
+import { buildLeadWorkbook, type SheetReport } from "./leadWorkbook";
 import { getPhoneError, getCityError, cleanPlaceName } from "@/lib/validation";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -315,6 +316,9 @@ interface Counts {
     product: Record<string, number>;
     channel: Record<string, number>;
     review_pending: number;
+    /* Different phone numbers: among the list's matches, and among what Total adds up. */
+    customers?: number;
+    customers_total?: number;
     /* Leads in the date range and search, by vehicle — for the Vehicle filter. */
     vehicle?: Record<string, number>;
     /* yes / no / each reason — for the Repeated filter. */
@@ -1023,22 +1027,23 @@ export const AdminLeadsList = () => {
             toast({ title: "Nothing to export", description: "No enquiries match the current filters." });
             return;
         }
-        /* Every match, not only the page on screen. */
-        let all: Lead[] = visible;
-        if (matched > visible.length || page > 1) {
-            setExporting(true);
-            try {
-                const res = await api.get("/asm/leads/list", { params: { ...filterParams(), limit: String(matched), offset: "0", export: "1" } });
-                all = res.data.leads || [];
-            } catch (error) {
-                toast({ title: "Export failed", description: getErrorMessage(error, "Please try again"), variant: "destructive" });
-                return;
-            } finally {
-                setExporting(false);
-            }
+        /* Every match, straight from the server: never a count taken earlier,
+           which dropped the oldest rows when new leads arrived in between. */
+        let all: Lead[];
+        let sheetReport: SheetReport | null = null;
+        setExporting(true);
+        try {
+            const res = await api.get("/asm/leads/list", { params: { ...filterParams(), limit: "20000", offset: "0", export: "1" } });
+            all = res.data.leads || [];
+            sheetReport = res.data.sheet_report ?? null;
+        } catch (error) {
+            toast({ title: "Export failed", description: getErrorMessage(error, "Please try again"), variant: "destructive" });
+            return;
+        } finally {
+            setExporting(false);
         }
 
-        const rows = all.map(lead => ({
+        const allColumns = (lead: Lead) => ({
             Date: formatWhen(lead.created_at),
             Customer: lead.customer_name || "",
             Phone: lead.customer_phone,
@@ -1064,18 +1069,27 @@ export const AdminLeadsList = () => {
             "Review reason": lead.review_reason || "",
             "Internal notes": lead.internal_notes || "",
             "Reviewed at": lead.reviewed_at ? formatWhen(lead.reviewed_at) : "",
-            Repeated: lead.repeat ? `${ordinal(lead.repeat.nth)} of ${lead.repeat.total}` : "",
-            "Repeat reason": lead.repeat ? REPEAT_REASON_LABEL[lead.repeat.reason] : "",
-            "Previous lead": lead.repeat?.prev ? `${formatWhen(lead.repeat.prev.created_at)} (${CHANNEL_LABEL[lead.repeat.prev.source ?? ""] || lead.repeat.prev.source || ""})` : "",
-            "Gap": lead.repeat ? formatGap(lead.repeat.gap_hours) : "",
-            "What changed": lead.repeat ? repeatChanges(lead.repeat, s => CHANNEL_LABEL[s ?? ""] || s || "") : "",
-            Campaign: lead.repeat?.campaign?.name ?? "",
-        }));
+        });
+
+        const { wb, customers, repeats } = buildLeadWorkbook(all, {
+            labels: {
+                channel: s => CHANNEL_LABEL[s ?? ""] || s || "",
+                outcome: s => (s ? OUTCOME_LABEL[s] ?? s : ""),
+                stage: s => STAGE_LABEL[s as Stage] ?? s,
+                forwardedTo: l => forwardedNames(l),
+                place: l => placeOf(l) || "",
+                isTwoWheeler,
+                model: c => modelOnly(c),
+                allColumns,
+            },
+            filters: activeChips.filter(c => c.key !== "date").map(c => c.label),
+            dates: dateLabel,
+            sheetReport,
+        });
 
         // The filters are in the filename, so a file found later still says
         // what it was a view of.
         const parts = ["leads"];
-        if (status !== "all") parts.push(status);
         if (product !== "all") parts.push(product.replace(/\s+/g, "-").toLowerCase());
         if (delivery !== "all") parts.push(delivery);
         if (channel !== "all") parts.push(channel);
@@ -1087,10 +1101,10 @@ export const AdminLeadsList = () => {
         if (dateFrom || dateTo) parts.push(`${dateFrom || "start"}-to-${dateTo || "today"}`);
         parts.push(new Date().toISOString().slice(0, 10));
 
-        downloadCSV(rows, `${parts.join("_")}.csv`);
+        XLSX.writeFile(wb, `${parts.join("_")}.xlsx`);
         toast({
             title: "Export started",
-            description: `${rows.length} enquir${rows.length === 1 ? "y" : "ies"} downloaded`,
+            description: `${all.length} enquiries: ${customers} customers + ${repeats} repeats`,
         });
     };
 
@@ -1273,7 +1287,7 @@ export const AdminLeadsList = () => {
             {counts && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
                     {([
-                        { label: "Total", value: Object.values(counts.channel).reduce((a, b) => a + (b || 0), 0), tone: "text-slate-800", key: "all" },
+                        { label: "Total", value: Object.values(counts.channel).reduce((a, b) => a + (b || 0), 0), tone: "text-slate-800", key: "all", sub: counts.customers_total },
                         ...Object.keys(CHANNEL_LABEL)
                             .filter(k => SHOWN_CHANNELS.includes(k) || (counts.channel[k] ?? 0) > 0)
                             .map(k => ({ label: CHANNEL_LABEL[k], value: counts.channel[k] ?? 0, tone: CHANNEL_TEXT[k] ?? "text-slate-700", key: k })),
@@ -1297,6 +1311,9 @@ export const AdminLeadsList = () => {
                                 <p className={`text-2xl font-black tabular-nums mt-0.5 ${empty ? "text-slate-300" : s.tone}`}>
                                     {s.value ?? 0}
                                 </p>
+                                {"sub" in s && s.sub !== undefined && (
+                                    <p className="text-[11px] text-slate-500 tabular-nums">{s.sub} customers</p>
+                                )}
                             </button>
                         );
                     })}
@@ -1457,6 +1474,7 @@ export const AdminLeadsList = () => {
                         {matched > visible.length
                             ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + visible.length} of ${matched} enquiries`
                             : `${matched} ${matched === 1 ? "enquiry" : "enquiries"}`}
+                        {counts?.customers !== undefined && counts.customers !== matched && ` · ${counts.customers} customers`}
                     </span>
                 </div>
 

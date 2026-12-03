@@ -44,14 +44,13 @@ export class AsmPortalController {
             if (!asmId) return res.status(403).json({ error: 'Your ASM account was not found' });
 
             const [[leads]]: any = await db.execute(
-                /* created_at is UTC, as the leads screen reads it; days and months are IST's. */
+                /* The pool's sessions run at +05:30, so created_at and CURDATE() already
+                   read in IST, as Lead Management's date filter does. Converting
+                   again moved every lead after 18:30 onto the next day. */
                 `SELECT COUNT(*) AS total,
-                        SUM(DATE(CONVERT_TZ(l.created_at, '+00:00', '+05:30'))
-                            = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'))) AS today,
-                        SUM(DATE(CONVERT_TZ(l.created_at, '+00:00', '+05:30'))
-                            >= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')) - INTERVAL 6 DAY) AS week,
-                        SUM(DATE_FORMAT(CONVERT_TZ(l.created_at, '+00:00', '+05:30'), '%Y-%m')
-                            = DATE_FORMAT(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'), '%Y-%m')) AS this_month
+                        SUM(DATE(l.created_at) = CURDATE()) AS today,
+                        SUM(DATE(l.created_at) >= CURDATE() - INTERVAL 6 DAY) AS week,
+                        SUM(DATE_FORMAT(l.created_at, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')) AS this_month
                    FROM leads l WHERE ${MINE}`,
                 [asmId]
             );
@@ -96,7 +95,7 @@ export class AsmPortalController {
                    FROM leads l
                   WHERE ${MINE}
                   ORDER BY l.created_at DESC
-                  LIMIT 1000`,
+                  LIMIT 10000`,
                 [asmId]
             );
             res.json({

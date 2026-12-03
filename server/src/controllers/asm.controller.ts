@@ -26,7 +26,8 @@ import { titleCase } from '../services/asmTerritory.js';
 import { normalizeAsmMobile, normalizeAsmEmail, syncAsmAccount, AsmAccountError } from '../services/asmAccount.service.js';
 import { invalidateSessionState } from '../middleware/auth.js';
 import { storesOfAsm } from '../services/asmStores.js';
-import { attachRepeats } from '../services/leadRepeat.service.js';
+import { attachRepeats, attachRangeRepeats, customerKey } from '../services/leadRepeat.service.js';
+import { lastSheetReport } from '../services/leadSheetImport.service.js';
 
 /**
  * The verified franchises in a state, with the ones the customer's own words
@@ -75,12 +76,16 @@ async function storesForArea(state: string | null, rawArea: string): Promise<any
  */
 async function attachRouting(rows: any[]) {
     const locator = rows.filter(r => r.flow_id === 'store-locator');
-    for (const row of rows) row.routing = null;
-    if (!locator.length) return;
+    for (const row of rows) { row.routing = null; row.notified_stores = []; }
+    /* An IVR, website or hand-added lead the team sent to one store and then
+       another: every store that was alerted keeps it, as in the store's own
+       My Leads, not only the one sent last. */
+    const others = rows.filter(r => r.flow_id !== 'store-locator' && notifiedIds(r.raw_payload).stores.length);
+    if (!locator.length && !others.length) return;
 
     const storeIds = new Set<string>();
     const distributorIds = new Set<string>();
-    for (const r of locator) {
+    for (const r of [...locator, ...others]) {
         const ids = notifiedIds(r.raw_payload);
         ids.stores.forEach(id => storeIds.add(id));
         ids.distributors.forEach(id => distributorIds.add(id));
@@ -106,6 +111,12 @@ async function attachRouting(rows: any[]) {
         );
         for (const d of found) distributors.set(String(d.id), { name: d.name, phone: d.phone_number });
     }
+
+    for (const r of others) {
+        r.notified_stores = notifiedIds(r.raw_payload).stores
+            .filter(id => stores.has(id)).map(id => ({ id, name: stores.get(id)!.name }));
+    }
+    if (!locator.length) return;
 
     // Support falls back to the store template until Meta approves its own.
     const [logs]: any = await db.execute(
@@ -432,7 +443,7 @@ export class AsmController {
                    FROM leads
                   WHERE asm_id = ?
                   ORDER BY created_at DESC
-                  LIMIT 500`,
+                  LIMIT 10000`,
                 [id]
             );
             res.json({ success: true, leads });
@@ -1575,7 +1586,7 @@ export class AsmController {
             for (const row of rows) row.stage = leadStage(row);
 
             /* The same customer (same phone) again: which time, since when, and what changed. */
-            await attachRepeats(rows);
+            const campaigns = await attachRepeats(rows);
 
             /*
              * Search across everything the row shows — pincode, district, ASM,
@@ -1650,8 +1661,12 @@ export class AsmController {
 
             const leadOpts = await loadLeadOptions();
             const leadLists = { channels: leadOpts.channels.map(c => c.value), outcomes: leadOpts.outcomes.map(o => o.value) };
+            const customersIn = (list: any[]) => new Set(list.map(customerKey)).size;
             const counts = {
                 total: stageBase.length,
+                /* Different customers (phone numbers): among the matches, and among what the Total tile adds up. */
+                customers: customersIn(matching),
+                customers_total: customersIn(sourceBase),
                 stage: Object.fromEntries(LEAD_STAGES.map(s => [s, 0])),
                 product: { 'Seat Covers': 0, Mats: 0, Accessories: 0, none: 0 } as Record<string, number>,
                 channel: Object.fromEntries(leadLists.channels.map(c => [c, 0])) as Record<string, number>,
@@ -1695,7 +1710,10 @@ export class AsmController {
             /* A page of the matches, newest first. An export asks for all of them. */
             const cap = Math.min(Math.max(Number(limit) || 200, 1), forExport === '1' ? 20000 : 1000);
             const from = Math.max(Number(offset) || 0, 0);
+            /* A download also gets each lead's repeat among the matches only, and the Instagram sheet's last import. */
+            if (forExport === '1') attachRangeRepeats(matching, campaigns);
             res.json({
+                sheet_report: forExport === '1' ? await lastSheetReport() : undefined,
                 success: true,
                 leads: chartsOnly ? [] : matching.slice(from, from + cap),
                 offset: from,
