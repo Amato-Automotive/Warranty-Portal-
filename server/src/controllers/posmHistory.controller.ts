@@ -508,6 +508,11 @@ export class POSMHistoryController {
     static async sheetSyncNow(req: AuthRequest, res: Response) {
         try {
             const dryRun = req.query.dryRun === '1' || req.body?.dryRun === true;
+            /* With the sync switched off, "Run now" is off too (4 Dec: the Ludhiana PORTAL IDs were out of line
+               with their rows, and every manual run copied updates into the wrong lines). Previews still work. */
+            if (!dryRun && process.env.POSM_SHEET_SYNC === 'off') {
+                return res.status(423).json({ success: false, error: 'The sheet sync is switched off while the plant sheet is being checked. Preview still works.' });
+            }
             const report = await runPosmSheetSync({ dryRun });
             if (!dryRun) log(req, 'POSM_SHEET_SYNC_RUN', { tabs: report.tabs.map(({ notes: _n, samples: _s, ...t }) => t) });
             res.json({ success: true, report });

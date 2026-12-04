@@ -260,12 +260,17 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
         if (Object.keys(toPortal).length && l.request_id) await syncDispatchToRequest(id, { id: null, name: 'Plant sheet' }, 'plant').catch(e => console.error('[POSM sheets] -> request:', e));
     }
 
-    /* Lines not in the sheet: made in the portal (add a row), or imported and their row is gone (flag). */
+    /*
+     * Lines not in the sheet: made in the portal and never written yet (add a
+     * row), or their row is gone (flag): imported, typed in the sheet, or
+     * written once (sheet_snapshot) and then deleted by the plant — adding
+     * those back made the deleted rows return on every sync (4 Dec).
+     */
     const seen = idsAnywhere(rows);
     for (const l of lines.values()) {
         if (rowOf.has(String(l.id))) continue;
         if (seen.has(String(l.id))) { rep.notes.push(`${l.sheet_store_name} ${l.design ?? l.item}: its row is in the sheet but its PORTAL ID is not in the PORTAL ID column; not added again`); continue; }
-        if (IMPORTED(l.import_batch) || l.import_batch === 'sheet') {
+        if (IMPORTED(l.import_batch) || l.import_batch === 'sheet' || l.sheet_snapshot) {
             const flags = json<string[]>(l.flags, []);
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
             continue;
@@ -436,13 +441,13 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
         }
     }
 
-    /* Lines not in the sheet: portal-made dispatches get a row; imported ones whose row is gone are flagged. */
+    /* Lines not in the sheet: portal-made dispatches never written get a row; those whose row is gone (imported, typed in the sheet, or written once and deleted) are flagged. */
     const fresh = new Map<string, any[]>();
     const seen = idsAnywhere(rows);
     for (const l of lineRows) {
         if (matchedIds.has(String(l.id)) || (l.dispatch_group && rowOf.has(String(l.dispatch_group)))) continue;
         if (l.dispatch_group && seen.has(String(l.dispatch_group))) { rep.notes.push(`${l.sheet_store_name} ${l.item}: its row is in the sheet but its PORTAL ID is not in the PORTAL ID column; not added again`); continue; }
-        if (IMPORTED(l.import_batch) || l.import_batch === 'sheet') {
+        if (IMPORTED(l.import_batch) || l.import_batch === 'sheet' || l.sheet_snapshot) {
             const flags = json<string[]>(l.flags, []);
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
             continue;
