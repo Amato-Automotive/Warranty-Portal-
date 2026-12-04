@@ -11,6 +11,7 @@ import {
     APPROVAL_LABEL, DEFAULT_LIMITS, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
     type Depot, type LineFlag, type StoreSettings,
 } from '../services/posmHistory.js';
+import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
 
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const isDayStr = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -80,6 +81,14 @@ async function settingsFor(storeIds: string[]) {
     return out;
 }
 
+/* The allowance to count against: the saved one plus any Limit raiser extra (posmAllowance). Never saved back. */
+async function allowanceFor(storeIds: string[]) {
+    const [saved, extras] = await Promise.all([settingsFor(storeIds), allowanceExtras(storeIds)]);
+    const out = new Map<string, StoreSettings>();
+    for (const id of storeIds) out.set(id, withExtra(saved.get(id) ?? DEFAULT_SETTINGS, extras.get(id)));
+    return { out, saved, extras };
+}
+
 export class POSMHistoryController {
     /**
      * Every store with POSM history, like the sheet's Stores tab: what it has had
@@ -103,7 +112,7 @@ export class POSMHistoryController {
             const [stores]: any = ids.length ? await db.query(
                 `SELECT vd.id, vd.store_code, vd.store_name, vd.city, vd.state, COALESCE(vd.allowed_brands, 'AF') AS brand FROM vendor_details vd WHERE vd.id IN (?)`, [ids]) : [[]];
             const storeOf = new Map<string, any>(stores.map((s: any) => [String(s.id), s]));
-            const settings = await settingsFor(ids);
+            const settings = (await allowanceFor(ids)).out;
             /* The latest value a line gave (lines are oldest first). */
             const latest = (ls: any[], f: string) => { for (let i = ls.length - 1; i >= 0; i--) if (ls[i][f]) return String(ls[i][f]); return null; };
             const rows = [...groups.entries()].map(([key, ls]) => {
@@ -169,9 +178,11 @@ export class POSMHistoryController {
             const [rows]: any = await db.execute(
                 `SELECT ${LINE_COLS} FROM posm_dispatch_history WHERE store_id = ? AND deleted_at IS NULL ORDER BY COALESCE(dispatch_date, request_date) DESC, item`, [storeId]);
             const lines = rows.map(readLine);
-            const settings = (await settingsFor([storeId])).get(storeId) ?? DEFAULT_SETTINGS;
-            const summary = summarise(lines, settings);
-            res.json({ success: true, store: { ...store, store_name: String(store.store_name ?? '').trim() }, settings, summary, approval_label: APPROVAL_LABEL[summary.approval], lines });
+            /* settings: as saved, for the form; the summary counts the Limit raiser extra too (raised). */
+            const a = await allowanceFor([storeId]);
+            const settings = a.saved.get(storeId) ?? DEFAULT_SETTINGS;
+            const summary = summarise(lines, a.out.get(storeId)!);
+            res.json({ success: true, store: { ...store, store_name: String(store.store_name ?? '').trim() }, settings, raised: a.extras.get(storeId) ?? null, summary, approval_label: APPROVAL_LABEL[summary.approval], lines });
         } catch (error) {
             console.error('[POSM history] store:', error);
             res.status(500).json({ success: false, error: 'Could not load the store' });
@@ -358,7 +369,7 @@ export class POSMHistoryController {
             if (items.some((i: any) => !Number.isFinite(i.qty) || i.qty < 1 || i.qty > 1000)) return res.status(400).json({ success: false, error: 'Each line needs a quantity of 1 or more' });
             if (items.some((i: any) => i.item === 'FRP' && !i.design)) return res.status(400).json({ success: false, error: 'Each FRP line needs its design' });
             const [existing]: any = await db.execute(`SELECT item, qty, status FROM posm_dispatch_history WHERE store_id = ? AND deleted_at IS NULL`, [store.id]);
-            const settings = (await settingsFor([store.id])).get(store.id) ?? DEFAULT_SETTINGS;
+            const settings = (await allowanceFor([String(store.id)])).out.get(String(store.id))!;
             const approvalNeeded = orderNeedsApproval(existing.map((e: any) => ({ ...e, qty: Number(e.qty) })), settings, items);
             const approval = txt(req.body?.approval_note, 300);
             if (approvalNeeded && !approval) return res.status(409).json({ success: false, needs_approval: true, error: `${approvalNeeded} Write who approved it.` });
@@ -578,7 +589,7 @@ export class POSMHistoryController {
             const lines = rows.map((r: any) => ({ ...readLine(r), ticket_id: r.req_ticket ?? null }))
                 .map(({ id, source, item, design, major_colour, minor_colour, qty, status, request_date, dispatch_date, delivery_date, courier, docket_no, dispatch_group, ticket_id }: any) =>
                     ({ id, from: /^Plant/i.test(source) ? 'Plant' : 'Head office', item, design, major_colour, minor_colour, qty, status, request_date, dispatch_date, delivery_date, courier, docket_no, dispatch_group: dispatch_group ?? null, ticket_id }));
-            const settings = (await settingsFor([storeId])).get(storeId) ?? DEFAULT_SETTINGS;
+            const settings = (await allowanceFor([storeId])).out.get(storeId)!;
             const summary = summarise(lines, settings);
             res.json({ success: true, summary, store_type: settings.store_type, lines });
         } catch (error) {

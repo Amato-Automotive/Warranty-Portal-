@@ -5,6 +5,7 @@ import { storesOfAsm } from '../services/asmStores.js';
 import { SchemeController } from './scheme.controller.js';
 import { SELL_MORE_ID, setsTotal, type Sets } from '../services/sellMoreEarnMore.js';
 import { DEFAULT_SETTINGS, type StoreSettings } from '../services/posmHistory.js';
+import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
 import { asmAlerts, posmByStore, type PLine } from '../services/asmInsights.js';
 import { inAudience, monthOf, readFeedback, type FeedbackAnswer } from '../services/feedbackForm.js';
 import { PERIOD_IDS, customPeriod, last12, periodOf, storeStat, totals, type PeriodId, type StoreCount } from '../services/asmWarrantyStats.js';
@@ -78,6 +79,8 @@ async function posmFor(ids: string[], today: string) {
     const settings = new Map<string, StoreSettings>(set.map((s: any) => [String(s.store_id), {
         ...DEFAULT_SETTINGS, store_type: s.store_type === 'new' ? 'new' : 'old', type_assumed: Boolean(s.type_assumed), frp_limit: Number(s.frp_limit), jacket_limit: Number(s.jacket_limit),
     }]));
+    /* Limit raiser extras on FRP / jackets (posmAllowance): a store without saved settings gets the defaults plus its extra. */
+    for (const [id, e] of await allowanceExtras(ids)) settings.set(id, withExtra(settings.get(id) ?? DEFAULT_SETTINGS, e));
     const [w]: any = await db.query(
         `SELECT vendor_details_id AS id, COUNT(*) AS n FROM warranty_registrations
           WHERE vendor_details_id IN (?) AND created_at >= NOW() - INTERVAL 182 DAY AND status <> 'rejected' GROUP BY vendor_details_id`, [ids]);

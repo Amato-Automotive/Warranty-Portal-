@@ -107,7 +107,7 @@ function LineRow({ l, onChanged }: { l: HistoryLine; onChanged: () => void }) {
 /** One store: its type and limits, what it has had of each item, and every line. */
 export function StoreDetail({ storeId, onClose, onChanged }: { storeId: string; onClose: () => void; onChanged: () => void }) {
     const { toast } = useToast();
-    const [d, setD] = useState<{ store: any; settings: StoreSettings; summary: StoreSummary; approval_label: string; lines: HistoryLine[] } | null>(null);
+    const [d, setD] = useState<{ store: any; settings: StoreSettings; raised?: { frp_limit: number; jacket_limit: number } | null; summary: StoreSummary; approval_label: string; lines: HistoryLine[] } | null>(null);
     const [form, setForm] = useState<StoreSettings | null>(null);
     const [saving, setSaving] = useState(false);
     const load = useCallback(() => api.get(`/posm/admin/history/stores/${storeId}`).then(r => { setD(r.data); setForm(r.data.settings); })
@@ -151,6 +151,12 @@ export function StoreDetail({ storeId, onClose, onChanged }: { storeId: string; 
                             <Button className="h-9 bg-orange-500 font-bold hover:bg-orange-600" disabled={saving || (!dirty && !d.settings.type_assumed)} onClick={saveSettings}>{saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{d.settings.type_assumed && !dirty ? "Confirm" : "Save"}</Button>
                         </div>
 
+                        {/* A Limit raiser raise adds to the allowance counted below, not to the limits saved above. */}
+                        {d.raised && (d.raised.frp_limit > 0 || d.raised.jacket_limit > 0) && (
+                            <p className="text-xs text-slate-600">
+                                Limit raiser: {[d.raised.frp_limit > 0 && `+${d.raised.frp_limit} FRP`, d.raised.jacket_limit > 0 && `+${d.raised.jacket_limit} Sample Jackets`].filter(Boolean).join(" · ")} on top of the limits above, while the raise is in force.
+                            </p>
+                        )}
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                             <div className="rounded-xl bg-slate-50 px-3 py-2"><p className="text-xs text-slate-500">FRP sent</p><Limit v={d.summary.frp} label="FRP" /></div>
                             <div className="rounded-xl bg-slate-50 px-3 py-2"><p className="text-xs text-slate-500">Sample Jackets sent</p><Limit v={d.summary.jacket} label="Sample Jackets" /></div>
