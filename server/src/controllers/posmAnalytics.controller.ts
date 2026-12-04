@@ -3,6 +3,7 @@ import db from '../config/database.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { posmDrill, posmOverview, type ALine, type Drill, type StoreFacts } from '../services/posmAnalytics.js';
 import { DEFAULT_SETTINGS, type StoreSettings } from '../services/posmHistory.js';
+import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
 
 /** POSM on the Analytics page: the overview, and the stores or lines behind a click. */
 
@@ -25,6 +26,8 @@ async function load() {
     const settings = new Map<string, StoreSettings>(set.map((s: any) => [String(s.store_id), {
         ...DEFAULT_SETTINGS, store_type: s.store_type === 'new' ? 'new' : 'old', type_assumed: Boolean(s.type_assumed), frp_limit: Number(s.frp_limit), jacket_limit: Number(s.jacket_limit),
     }]));
+    /* Limit raiser extras on FRP / jackets (posmAllowance): a store without saved settings gets the defaults plus its extra. */
+    for (const [id, e] of await allowanceExtras()) settings.set(id, withExtra(settings.get(id) ?? DEFAULT_SETTINGS, e));
     const ids = [...new Set(lines.map(l => l.store_id).filter(Boolean))] as string[];
     const stores = new Map<string, StoreFacts>();
     if (ids.length) {
