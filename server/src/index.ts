@@ -706,6 +706,24 @@ async function runMigrations() {
          updated_by CHAR(36) NULL,
          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    /* Limit raiser (Dec 2026): one store's higher limit on one POSM item, with a reason (services/posmLimitRaise.ts). */
+    await pool.query(`CREATE TABLE IF NOT EXISTS posm_limit_raises (
+         store_id VARCHAR(36) NOT NULL,
+         item_id VARCHAR(64) NOT NULL,
+         max_request INT NULL,
+         max_month INT NULL,
+         max_year INT NULL,
+         ends_on DATE NULL,
+         reason TEXT NOT NULL,
+         created_by CHAR(36) NULL,
+         created_by_name VARCHAR(255) NULL,
+         updated_by CHAR(36) NULL,
+         updated_by_name VARCHAR(255) NULL,
+         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+         PRIMARY KEY (store_id, item_id),
+         KEY idx_plr_item (item_id)
+       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
     /* A dispatch line made from a POSM request item, and where the store asked it sent (FRP / Sample jacket). */
     await addColumn('posm_dispatch_history', 'request_id', 'request_id INT NULL');

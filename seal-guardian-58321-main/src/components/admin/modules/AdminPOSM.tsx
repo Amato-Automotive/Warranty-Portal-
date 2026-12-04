@@ -20,6 +20,7 @@ import { POSMShop, requestForm } from "@/components/posm/POSMShop";
 import { POSMItemBuilder } from "./POSMItemBuilder";
 import { POSMItemDesk } from "./POSMItemDesk";
 import { POSMHistory } from "./POSMHistory";
+import { POSMLimitRaiser } from "./POSMLimitRaiser";
 import { useAuth } from "@/contexts/AuthContext";
 
 interface POSMRequest {
@@ -91,12 +92,38 @@ const stageOf = (s: string) => STAGES.find(x => x.statuses.includes(s))?.key ?? 
 export const AdminPOSM = () => {
     const { user, hasPermission } = useAuth();
     const full = Boolean((user as any)?.isSuperAdmin) || hasPermission('posm', 'read');
-    return full ? <AdminPOSMFull /> : <div className="space-y-6"><POSMHistory /></div>;
+    if (full) return <AdminPOSMFull />;
+    /* Limit raiser has its own switch: a login with only that sees only that tab. */
+    const dispatch = hasPermission('posm_noida', 'read') || hasPermission('posm_plant', 'read');
+    if (!dispatch && hasPermission('posm_limits', 'read')) return <POSMLimitRaiser />;
+    return <POSMLimitedViews limits={hasPermission('posm_limits', 'read')} />;
+};
+
+/** POSM dispatch for the plant or Noida office, and Limit raiser beside it when that switch is on too. */
+const POSMLimitedViews = ({ limits }: { limits: boolean }) => {
+    const [page, setPage] = useState<'history' | 'limits'>('history');
+    if (!limits) return <div className="space-y-6"><POSMHistory /></div>;
+    return (
+        <div className="space-y-6">
+            <div className="inline-flex rounded-2xl border border-orange-100 bg-white p-1 shadow-sm">
+                {([['history', 'POSM Dispatch'], ['limits', 'Limit raiser']] as const).map(([v, label]) => (
+                    <button key={v} type="button" onClick={() => setPage(v)}
+                        className={cn("px-4 py-2 rounded-xl text-sm font-bold transition-colors", page === v ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-800")}>
+                        {label}
+                    </button>
+                ))}
+            </div>
+            {page === 'history' ? <POSMHistory /> : <POSMLimitRaiser />}
+        </div>
+    );
 };
 
 const AdminPOSMFull = () => {
     const { toast } = useToast();
-    const [page, setPage] = useState<'requests' | 'history' | 'builder'>(() => { try { return sessionStorage.getItem('posm:open-view') ? 'history' : 'requests'; } catch { return 'requests'; } });
+    const { user: me, hasPermission: can } = useAuth();
+    /* Limit raiser is its own permission: POSM access alone does not show it. */
+    const canLimits = Boolean((me as any)?.isSuperAdmin) || can('posm_limits', 'read');
+    const [page, setPage] = useState<'requests' | 'history' | 'builder' | 'limits'>(() => { try { return sessionStorage.getItem('posm:open-view') ? 'history' : 'requests'; } catch { return 'requests'; } });
     const [requests, setRequests] = useState<POSMRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [catalogItems, setCatalogItems] = useState<PosmItem[]>([]);
@@ -453,7 +480,7 @@ const AdminPOSMFull = () => {
     /* ---------- page ---------- */
     const pageSwitch = (
         <div className="inline-flex rounded-2xl border border-orange-100 bg-white p-1 shadow-sm">
-            {([['requests', 'Requests'], ['history', 'POSM Dispatch'], ['builder', 'Item builder']] as const).map(([v, label]) => (
+            {([['requests', 'Requests'], ['history', 'POSM Dispatch'], ['builder', 'Item builder'], ...(canLimits ? [['limits', 'Limit raiser']] as const : [])] as const).map(([v, label]) => (
                 <button key={v} type="button" onClick={() => setPage(v)}
                     className={cn("px-4 py-2 rounded-xl text-sm font-bold transition-colors", page === v ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-800")}>
                     {label}
@@ -462,6 +489,7 @@ const AdminPOSMFull = () => {
         </div>
     );
     if (page === 'builder') return <div className="space-y-6">{pageSwitch}<POSMItemBuilder /></div>;
+    if (page === 'limits' && canLimits) return <div className="space-y-6">{pageSwitch}<POSMLimitRaiser /></div>;
     if (page === 'history') return <div className="space-y-6">{pageSwitch}<POSMHistory /></div>;
 
     return (
