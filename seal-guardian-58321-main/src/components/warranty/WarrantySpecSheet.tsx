@@ -15,6 +15,7 @@ import { invoiceImageUrl } from "@/lib/invoiceFile";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import api, { getErrorMessage } from "@/lib/api";
+import { usePendingImages, PendingImageLayer } from "@/components/warranty/pendingImages";
 import { useToast } from "@/hooks/use-toast";
 import { displaySerial } from "@/lib/ppfRolls";
 import { WarrantyRemarks } from "@/components/admin/WarrantyRemarks";
@@ -83,6 +84,9 @@ export const WarrantySpecSheet = ({ isOpen, onClose, warranty, isAdmin, hideDocu
     const [viewingPhoto, setViewingPhoto] = useState<string | null>(null);
     /** Which image slot is mid-upload, so only that thumbnail shows a spinner. */
     const [uploadingField, setUploadingField] = useState<string | null>(null);
+    /* Replaced images wait here until Save; Cancel, closing or another warranty drops them. */
+    const images = usePendingImages();
+    useEffect(() => { if (!isEditing) images.clear(); }, [isEditing, images.clear]);
     const [actionLoading, setActionLoading] = useState<'approve' | 'reject' | 'pending' | null>(null);
 
     useEffect(() => {
@@ -119,9 +123,11 @@ export const WarrantySpecSheet = ({ isOpen, onClose, warranty, isAdmin, hideDocu
     const handleSave = async () => {
         setSaving(true);
         try {
+            // The images first, under the current UID: the details may change it.
+            const savedImages = await images.uploadAll(warranty.uid);
             const res = await api.put(`/admin/warranties/${warranty.uid}/details`, editData);
             if (res.data.success) {
-                toast({ title: "Success", description: "Warranty details updated" });
+                toast({ title: "Saved", description: savedImages ? `Warranty details and ${savedImages} image${savedImages > 1 ? "s" : ""} saved` : "Warranty details updated" });
                 setIsEditing(false);
                 if (onRefresh) onRefresh();
             }
@@ -136,32 +142,11 @@ export const WarrantySpecSheet = ({ isOpen, onClose, warranty, isAdmin, hideDocu
      * Swap one image. Same endpoint the Quick Review panel uses, so a photo
      * replaced from either screen behaves identically.
      *
-     * Sent immediately rather than bundled into Save: replacing a blurred photo
-     * usually changes nothing else, and the point is to see the new one.
+     * Held until Save (pendingImages): picking a file only shows it, marked
+     * not saved; Cancel keeps the old image.
      */
-    const handleReplaceImage = async (field: string, file: File) => {
-        if (!file || !warranty) return;
-        setUploadingField(field);
-        try {
-            const form = new FormData();
-            form.append('field', field);
-            form.append('image', file);
-            const res = await api.put(`/admin/warranties/${warranty.uid}/photo`, form, {
-                headers: { 'Content-Type': 'multipart/form-data' }
-            });
-            if (res.data.success) {
-                toast({ title: "Image replaced", description: "The new image has been saved." });
-                onRefresh?.();
-            }
-        } catch (err: any) {
-            toast({
-                title: "Upload failed",
-                description: getErrorMessage(err, "Could not replace the image"),
-                variant: "destructive"
-            });
-        } finally {
-            setUploadingField(null);
-        }
+    const handleReplaceImage = (field: string, file: File) => {
+        if (file) images.stage(field, file);
     };
 
     /* One overlay for all four thumbnail blocks (seat-cover and PPF, invoice and
@@ -170,6 +155,7 @@ export const WarrantySpecSheet = ({ isOpen, onClose, warranty, isAdmin, hideDocu
         if (!isEditing || !isAdmin) return null;
         const busy = uploadingField === field;
         return (
+            <>
             <label
                 title="Replace this image"
                 onClick={e => e.stopPropagation()}
@@ -195,6 +181,8 @@ export const WarrantySpecSheet = ({ isOpen, onClose, warranty, isAdmin, hideDocu
                     }}
                 />
             </label>
+            <PendingImageLayer image={images.pending[field]} onDiscard={() => images.drop(field)} />
+            </>
         );
     };
 
