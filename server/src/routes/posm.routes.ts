@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import POSMController from '../controllers/posm.controller.js';
 import { POSMHistoryController } from '../controllers/posmHistory.controller.js';
 import { POSMAnalyticsController } from '../controllers/posmAnalytics.controller.js';
+import { POSMLimitsController } from '../controllers/posmLimits.controller.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireRole } from '../middleware/auth.js';
 import { posmUpload, posmItemUpload, attachPublicUrls } from '../config/localUpload.js';
 import { signalAdminAttentionOnSuccess as signalAttention } from '../services/adminAttention.service.js';
@@ -68,6 +69,14 @@ router.get('/distributor/stores', authenticateToken, requireRole('vendor'), POSM
 router.get('/distributor/requests', authenticateToken, requireRole('vendor'), POSMController.getDistributorRequests);
 router.get('/distributor/stores/:id/catalog', authenticateToken, requireRole('vendor'), POSMController.getCatalogForDistributor);
 router.post('/distributor/stores/:id/items', authenticateToken, requireRole('vendor'), signalAttention, handleItemUpload, POSMController.submitItemsByDistributor);
+/* Limit raiser: one store's higher limit on one item. Its own permission; POSM access alone does not open it. */
+const limitsRead = [authenticateToken, requireRole('admin'), requirePermission('posm_limits', 'read')];
+const limitsWrite = [authenticateToken, requireRole('admin'), requirePermission('posm_limits', 'write')];
+router.get('/admin/limits', ...limitsRead, POSMLimitsController.list);
+router.get('/admin/limits/stores', ...limitsRead, POSMLimitsController.stores);
+router.get('/admin/limits/stores/:storeId', ...limitsRead, POSMLimitsController.store);
+router.put('/admin/limits/stores/:storeId/items/:itemId', ...limitsWrite, POSMLimitsController.save);
+router.delete('/admin/limits/stores/:storeId/items/:itemId', ...limitsWrite, POSMLimitsController.remove);
 router.put('/admin/catalog', authenticateToken, requireRole('admin'), requirePermission('posm', 'write'), POSMController.saveCatalog);
 router.post('/admin/catalog/image', authenticateToken, requireRole('admin'), requirePermission('posm', 'write'), handleItemUpload, POSMController.uploadItemImage);
 

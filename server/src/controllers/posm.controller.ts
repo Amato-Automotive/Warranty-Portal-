@@ -13,6 +13,7 @@ import {
 } from '../services/posmCatalog.js';
 import { nextStatus, actionsFor, undoTarget, ACTION_TEXT, type HistoryEntry, type PosmAction } from '../services/posmFlow.js';
 import { asmStore } from '../services/asmStores.js';
+import { applyRaises, todayIst, type PosmRaise } from '../services/posmLimitRaise.js';
 
 /** Who the signed-in user is on a ticket: the store, head office or the store's ASM. */
 const roleOf = (req: AuthRequest): 'admin' | 'asm' | 'franchise' =>
@@ -61,7 +62,7 @@ export const urgentBy = (req: AuthRequest, role: 'admin' | 'asm' | 'franchise', 
     (role === 'asm' ? `${asmName || (req.user as any)?.name || 'ASM'} (ASM)` : `Head office${(req.user as any)?.name ? ` · ${(req.user as any).name}` : ''}`).slice(0, 120);
 
 /** The item lists, as the admin last saved them (defaults until then). */
-async function loadCatalog(): Promise<PosmCatalog> {
+export async function loadCatalog(): Promise<PosmCatalog> {
     const [rows]: any = await db.execute('SELECT catalog FROM posm_settings WHERE id = 1');
     const raw = rows[0]?.catalog;
     return withDispatchTo(readCatalog(typeof raw === 'string' ? JSON.parse(raw) : raw));
@@ -96,7 +97,20 @@ async function depotForStore(franchiseId: string): Promise<DepotPick | null> {
     return pickDepot({ last, ludhiana: 0, jaipur: 0 }, dist[0] ? { name: dist[0].name, ludhiana: Number(dist[0].lud) || 0, jaipur: Number(dist[0].jai) || 0 } : null);
 }
 
-async function storeUsage(franchiseId: string, exceptRequestId?: number): Promise<Usage> {
+/** A store's raised limits (Limit raiser), as saved; those past their end date included. */
+export async function storeRaises(storeId: string): Promise<PosmRaise[]> {
+    const [rows]: any = await db.execute(
+        `SELECT item_id, max_request, max_month, max_year, DATE_FORMAT(ends_on, '%Y-%m-%d') AS ends_on FROM posm_limit_raises WHERE store_id = ?`, [storeId]);
+    const num = (v: unknown) => v == null ? null : Number(v);
+    return rows.map((r: any) => ({ item_id: r.item_id, max_request: num(r.max_request), max_month: num(r.max_month), max_year: num(r.max_year), ends_on: r.ends_on ?? null }));
+}
+
+/** The item lists as one store is held to them: the Item builder's limits with its raises in force. */
+export async function storeRules(storeId: string, catalog?: PosmCatalog): Promise<PosmCatalog> {
+    return applyRaises(catalog ?? await loadCatalog(), await storeRaises(storeId), todayIst());
+}
+
+export async function storeUsage(franchiseId: string, exceptRequestId?: number): Promise<Usage> {
     const [rows]: any = await db.execute(
         `SELECT id, status, created_at, items FROM posm_requests
           WHERE franchise_id = ? AND items IS NOT NULL AND created_at >= NOW() - INTERVAL 400 DAY`,
@@ -360,7 +374,7 @@ class POSMController {
                 const [[st]]: any = await db.execute('SELECT id, allowed_brands FROM vendor_details WHERE id = ? OR user_id = ? LIMIT 1', [forStore, forStore]);
                 if (!st) return res.status(404).json({ success: false, error: 'Franchise not found' });
                 return res.json({ success: true, data: {
-                    catalog: storeCatalog(catalog, storeBrands(st.allowed_brands)),
+                    catalog: storeCatalog(await storeRules(st.id, catalog), storeBrands(st.allowed_brands)),
                     brands: storeBrands(st.allowed_brands),
                     usage: await storeUsage(st.id),
                 } });
@@ -369,7 +383,7 @@ class POSMController {
             if (!vendor) return res.status(403).json({ success: false, error: 'Access denied.' });
             const [[row]]: any = await db.execute('SELECT allowed_brands FROM vendor_details WHERE id = ?', [vendor.id]);
             return res.json({ success: true, data: {
-                catalog: storeCatalog(catalog, storeBrands(row?.allowed_brands)),
+                catalog: storeCatalog(await storeRules(vendor.id, catalog), storeBrands(row?.allowed_brands)),
                 brands: storeBrands(row?.allowed_brands),
                 usage: await storeUsage(vendor.id),
             } });
@@ -445,9 +459,10 @@ class POSMController {
             if (m) fileCounts[`${m[1]}.${m[2]}`] = (fileCounts[`${m[1]}.${m[2]}`] ?? 0) + 1;
         }
         const catalog = await loadCatalog();
+        /* The store's own raised limits count, whoever raises the request. */
         const rules = opts.ignoreLimits
             ? { items: catalog.items.map(it => ({ ...it, limits: {} })) }
-            : catalog;
+            : await storeRules(opts.franchiseId, catalog);
         const checked = validateLines(raw, rules, storeBrands(store.allowed_brands), await storeUsage(opts.franchiseId), fileCounts);
         if ('error' in checked) return res.status(400).json({ success: false, error: checked.error });
         const lines: PosmLine[] = checked.lines.map(l => ({ ...l, line_status: 'pending', approved_qty: null }));
@@ -588,7 +603,7 @@ class POSMController {
             const catalog = await loadCatalog();
             const [[row]]: any = await db.execute('SELECT allowed_brands FROM vendor_details WHERE id = ?', [store.id]);
             return res.json({ success: true, data: {
-                catalog: storeCatalog(catalog, storeBrands(row?.allowed_brands)),
+                catalog: storeCatalog(await storeRules(String(store.id), catalog), storeBrands(row?.allowed_brands)),
                 brands: storeBrands(row?.allowed_brands),
                 usage: await storeUsage(store.id),
             } });
@@ -687,7 +702,7 @@ class POSMController {
             if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
             const catalog = await loadCatalog();
             return res.json({ success: true, data: {
-                catalog: storeCatalog(catalog, storeBrands(store.allowed_brands)), brands: storeBrands(store.allowed_brands), usage: await storeUsage(store.id),
+                catalog: storeCatalog(await storeRules(String(store.id), catalog), storeBrands(store.allowed_brands)), brands: storeBrands(store.allowed_brands), usage: await storeUsage(store.id),
             } });
         } catch (error: any) {
             console.error('POSM catalog for distributor error:', error);
@@ -822,7 +837,7 @@ class POSMController {
                month and year, against each item's limits. */
             let limits: Record<string, unknown> | undefined;
             if (req.user?.role === 'admin' && Array.isArray(access.request.items)) {
-                const [catalog, usage] = await Promise.all([loadCatalog(), storeUsage(access.request.franchise_id, access.requestId)]);
+                const [catalog, usage] = await Promise.all([storeRules(access.request.franchise_id), storeUsage(access.request.franchise_id, access.requestId)]);
                 limits = Object.fromEntries((access.request.items as PosmLine[]).map(l => {
                     const it = catalog.items.find(x => x.id === l.item_id);
                     return [l.item_id, { ...(it?.limits ?? {}), used_month: usage[l.item_id]?.month ?? 0, used_year: usage[l.item_id]?.year ?? 0 }];
