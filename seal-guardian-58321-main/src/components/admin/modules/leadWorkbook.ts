@@ -1,12 +1,16 @@
 import * as XLSX from "xlsx";
 
 /*
- * The Lead Management download, as one Excel file with four tabs:
+ * The Lead Management download, as one Excel file with four tabs (six when
+ * it has Instagram leads):
  *
  *   Summary         what the file covers and every count, adding up
  *   Customers       one row per customer (phone number): their first enquiry
  *   Repeats         every further enquiry from the same number, and why
  *   All enquiries   every row, as the screen lists them
+ *   In Insta sheet / Not in Insta sheet
+ *                   the Instagram leads in the Insta sheet, and those from the
+ *                   ad straight to WhatsApp that it never had
  *
  * Customer or repeat is decided among the leads the filters selected (the
  * server's `range_repeat`): in a December file a customer's first December
@@ -212,6 +216,7 @@ export function buildLeadWorkbook(all: Lead[], o: {
         aoa.push(["   In the sheet: wrote on WhatsApp first, the sheet row joined to the same lead (counted once)", insta.filter(l => kind(l) === 1).length]);
         aoa.push(["   Not in the sheet: came from the Instagram/Facebook ad straight to WhatsApp, in no sheet row", out]);
         aoa.push(["Compare \"In the sheet\" with the sheet's own count. \"Not in the sheet\" are real customers too (each its own phone number) — they are why the portal shows more Instagram leads than the sheet."]);
+        aoa.push(["Each group is listed in its own tab: \"In Insta sheet\" and \"Not in Insta sheet\"."]);
         aoa.push(["The sheet's dates are in US time (−05:00); the portal's in IST. A few rows near midnight on the 1st fall in the next month here."]);
         blank();
     }
@@ -242,5 +247,14 @@ export function buildLeadWorkbook(all: Lead[], o: {
     XLSX.utils.book_append_sheet(wb, sheetOf(customerRows), "Customers");
     XLSX.utils.book_append_sheet(wb, sheetOf(repeatRows.length ? repeatRows : [{ Date: "No repeats in this selection" }]), "Repeats");
     XLSX.utils.book_append_sheet(wb, sheetOf(allRows, allHeader), "All enquiries");
+    /* The Instagram leads in two tabs of their own: the Insta sheet's, and the ones from the ad straight to WhatsApp. */
+    const instaTab = (keep: (l: Lead) => boolean, title: string, none: string) => {
+        const rows = allRows.filter((_, i) => leads[i].source === "instagram" && keep(leads[i]));
+        XLSX.utils.book_append_sheet(wb, rows.length ? sheetOf(rows, allHeader) : sheetOf([{ Date: none }]), title);
+    };
+    if (leads.some(l => l.source === "instagram")) {
+        instaTab(l => l.insta_route !== "whatsapp_only", "In Insta sheet", "No Instagram lead in the sheet in this selection");
+        instaTab(l => l.insta_route === "whatsapp_only", "Not in Insta sheet", "Every Instagram lead in this selection is in the sheet");
+    }
     return { wb, customers, repeats };
 }
