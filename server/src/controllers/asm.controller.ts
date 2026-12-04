@@ -28,6 +28,7 @@ import { invalidateSessionState } from '../middleware/auth.js';
 import { storesOfAsm } from '../services/asmStores.js';
 import { attachRepeats, attachRangeRepeats, customerKey } from '../services/leadRepeat.service.js';
 import { lastSheetReport } from '../services/leadSheetImport.service.js';
+import { instaRoute, inSheet } from '../services/leadInstaRoute.js';
 
 /**
  * The verified franchises in a state, with the ones the customer's own words
@@ -1402,7 +1403,7 @@ export class AsmController {
         try {
             const {
                 status, stage, source, asm_id, product, delivery, review, dateFrom, dateTo, q, limit,
-                forwarded_to, store, ivr_call, state, vehicle, offset, export: forExport, repeat,
+                forwarded_to, store, ivr_call, state, vehicle, offset, export: forExport, repeat, insta,
             } = req.query as Record<string, string>;
             /*
              * The date range and the plain column filters narrow in SQL.
@@ -1584,6 +1585,8 @@ export class AsmController {
             }
 
             for (const row of rows) row.stage = leadStage(row);
+            /* Instagram leads: in the Insta sheet, or from the ad straight to WhatsApp (see leadInstaRoute). */
+            for (const row of rows) row.insta_route = instaRoute(row);
 
             /* The same customer (same phone) again: which time, since when, and what changed. */
             const campaigns = await attachRepeats(rows);
@@ -1647,7 +1650,9 @@ export class AsmController {
                Mats does not turn the other product tiles to zero. */
             const byStage = (r: any) => !stage || r.stage === stage;
             const byProduct = (r: any) => !product || (product === 'none' ? !r.product : r.product === product);
-            const bySource = (r: any) => !source || r.source === source;
+            /* The Instagram tile's two lines: in the Insta sheet ('in') or not ('out'). */
+            const byInsta = (r: any) => !insta || (r.source === 'instagram' && (insta === 'in') === inSheet(r.insta_route));
+            const bySource = (r: any) => (!source || r.source === source) && byInsta(r);
             const tally = (list: any[], key: (r: any) => string) =>
                 list.reduce((acc: Record<string, number>, r: any) => {
                     const k = key(r);
@@ -1691,6 +1696,13 @@ export class AsmController {
             Object.assign(counts.stage, tally(stageBase, r => r.stage));
             Object.assign(counts.product, tally(productBase, r => r.product || 'none'));
             Object.assign(counts.channel, tally(sourceBase, r => r.source));
+            /* The Instagram count split as the sheet sees it: the sheet's leads, and the ones it never had. */
+            const instaBase = found.filter((r: any) => byStage(r) && byProduct(r) && r.source === 'instagram');
+            (counts as any).insta = {
+                sheet: instaBase.filter((r: any) => r.insta_route === 'sheet').length,
+                sheet_whatsapp: instaBase.filter((r: any) => r.insta_route === 'sheet_whatsapp').length,
+                whatsapp_only: instaBase.filter((r: any) => r.insta_route === 'whatsapp_only').length,
+            };
 
             // The Analytics page wants the numbers, not the leads.
             const chartsOnly = String(req.query.charts_only ?? '') === '1';
