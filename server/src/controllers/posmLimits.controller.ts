@@ -147,8 +147,9 @@ export class POSMLimitsController {
                 after: pickLimits(now), ends_on: raise.ends_on, reason,
             });
             if (store.user_id) {
+                /* A change to a raise the store already has is "changed", not "raised": it may be lower than before. */
                 await NotificationService.notify(store.user_id, {
-                    title: `${item.name}: your POSM limit is raised`,
+                    title: before ? `${item.name}: your POSM limit is changed` : `${item.name}: your POSM limit is raised`,
                     message: `You can now order ${item.name} up to ${limitText(now)}${raise.ends_on ? `, until ${raise.ends_on}` : ''}.`,
                     type: 'posm',
                 }).catch(e => console.error('POSM limit raise notification failed:', e));
@@ -176,6 +177,15 @@ export class POSMLimitsController {
             await logIt(req, 'POSM_LIMIT_RAISE_REMOVED', store, {
                 item_id: itemId, item: item?.name ?? itemId, removed: pickLimits(before as any), ends_on: before.ends_on, reason: checked.reason,
             });
+            /* The store is told it is back on the normal limit, as it was told of the raise. */
+            if (store.user_id && item) {
+                const normal = limitText(item.limits);
+                await NotificationService.notify(store.user_id, {
+                    title: `${item.name}: your POSM limit is back to normal`,
+                    message: normal ? `You can order ${item.name} up to ${normal}.` : `${item.name} is back on the normal limit.`,
+                    type: 'posm',
+                }).catch(e => console.error('POSM limit removal notification failed:', e));
+            }
             return res.json({ success: true, message: `Raise removed. ${store.store_name} is back on the normal ${item?.name ?? 'item'} limit`, data: await POSMLimitsController.storeView(store) });
         } catch (error) {
             console.error('POSM limit raise remove error:', error);
