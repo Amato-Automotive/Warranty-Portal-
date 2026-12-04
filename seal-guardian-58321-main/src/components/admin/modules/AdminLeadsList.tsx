@@ -33,9 +33,18 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
  * in front of an admin. Matched ones are just history.
  */
 
+/* How an Instagram lead came: from the Insta sheet, WhatsApp first then the sheet, or the ad straight to WhatsApp (in no sheet row). */
+type InstaRoute = "sheet" | "sheet_whatsapp" | "whatsapp_only";
+const INSTA_ROUTE_LABEL: Record<InstaRoute, string> = {
+    sheet: "In the Insta sheet",
+    sheet_whatsapp: "In the Insta sheet (WhatsApp first)",
+    whatsapp_only: "Not in the Insta sheet (ad → WhatsApp)",
+};
+
 interface Lead {
     id: string;
     source: string;
+    insta_route?: InstaRoute | null;
     product: string | null;
     car_model: string | null;
     customer_name: string | null;
@@ -323,6 +332,8 @@ interface Counts {
     vehicle?: Record<string, number>;
     /* yes / no / each reason — for the Repeated filter. */
     repeat?: Record<string, number>;
+    /* Instagram leads by how they came — the sheet's leads and the ones it never had. */
+    insta?: Record<InstaRoute, number>;
 }
 
 /*
@@ -551,6 +562,8 @@ export const AdminLeadsList = () => {
     const [delivery, setDelivery] = useState("all");
     const [asmId, setAsmId] = useState("all");
     const [channel, setChannel] = useState("all");
+    /* Instagram only: "in" the Insta sheet, or "out" (the ad straight to WhatsApp). */
+    const [insta, setInsta] = useState<"all" | "in" | "out">("all");
     const [review, setReview] = useState("all");
     const [dateFrom, setDateFrom] = useState("");
     const [dateTo, setDateTo] = useState("");
@@ -633,11 +646,12 @@ export const AdminLeadsList = () => {
             if (delivery !== "all") params.delivery = delivery;
             if (asmId !== "all") params.asm_id = asmId;
             if (channel !== "all") params.source = channel;
+            if (insta !== "all") params.insta = insta;
             if (review !== "all") params.review = review;
             if (dateFrom) params.dateFrom = dateFrom;
             if (dateTo) params.dateTo = dateTo;
             return params;
-    }, [stage, searchQuery, forwardedTo, storeId, ivrCall, stateFilter, vehicleFilter, repeatFilter, product, delivery, asmId, channel, review, dateFrom, dateTo]);
+    }, [stage, searchQuery, forwardedTo, storeId, ivrCall, stateFilter, vehicleFilter, repeatFilter, product, delivery, asmId, channel, insta, review, dateFrom, dateTo]);
 
     /* A new filter starts again from the first page. */
     useEffect(() => { setPage(1); }, [filterParams, pageSize]);
@@ -700,6 +714,7 @@ export const AdminLeadsList = () => {
     const pickChannel = (next: string) => {
         const allowed = next === "all" ? CHANNEL_FILTERS.all : filtersFor(next);
         setChannel(next);
+        setInsta("all");
         if (!allowed.stages.includes(stage as Stage)) setStage("all");
         if (!allowed.forwardedTo) { setForwardedTo("all"); setStoreId("all"); }
         if (!allowed.ivrCall) setIvrCall("all");
@@ -1048,6 +1063,7 @@ export const AdminLeadsList = () => {
             Customer: lead.customer_name || "",
             Phone: lead.customer_phone,
             Channel: CHANNEL_LABEL[lead.source] || lead.source,
+            "Insta sheet": lead.insta_route ? INSTA_ROUTE_LABEL[lead.insta_route] : "",
             "IVR call": lead.ivr ? IVR_STATUS[lead.ivr.status].label : "",
             "IVR calls / rings": lead.ivr ? `${lead.ivr.calls} / ${lead.ivr.rings}` : "",
             "IVR talk time": lead.ivr ? formatSeconds(lead.ivr.talkSeconds) : "",
@@ -1093,6 +1109,7 @@ export const AdminLeadsList = () => {
         if (product !== "all") parts.push(product.replace(/\s+/g, "-").toLowerCase());
         if (delivery !== "all") parts.push(delivery);
         if (channel !== "all") parts.push(channel);
+        if (insta !== "all") parts.push(insta === "in" ? "in-insta-sheet" : "not-in-insta-sheet");
         if (review !== "all") parts.push(`review-${review}`);
         if (asmId !== "all") {
             const asm = asmOptions.find(a => a.id === asmId);
@@ -1112,7 +1129,7 @@ export const AdminLeadsList = () => {
     const anyFilter = Boolean(
         search.trim() || stage !== "all" || product !== "all" ||
         forwardedTo !== "all" || storeId !== "all" || ivrCall !== "all" || stateFilter !== "all" || vehicleFilter !== "all" ||
-        repeatFilter !== "all" || delivery !== "all" || asmId !== "all" || channel !== "all" ||
+        repeatFilter !== "all" || delivery !== "all" || asmId !== "all" || channel !== "all" || insta !== "all" ||
         review !== "all" || dateFrom || dateTo
     );
 
@@ -1128,6 +1145,7 @@ export const AdminLeadsList = () => {
                 ?? `${dateFrom || "…"} – ${dateTo || "…"}`,
             () => { setDateFrom(""); setDateTo(""); }),
         channel !== "all" && chip("ch", CHANNEL_LABEL[channel] || channel, () => pickChannel("all")),
+        insta !== "all" && chip("insta", insta === "in" ? "In the Insta sheet" : "Not in the Insta sheet", () => setInsta("all")),
         stage !== "all" && chip("st", STAGE_LABEL[stage as Stage] ?? stage, () => setStage("all")),
         product !== "all" && chip("pr", product === "none" ? "Product not given" : product, () => setProduct("all")),
         ivrCall !== "all" && chip("ivr", IVR_CALL_LABEL[ivrCall] ?? ivrCall, () => setIvrCall("all")),
@@ -1314,6 +1332,25 @@ export const AdminLeadsList = () => {
                                 {"sub" in s && s.sub !== undefined && (
                                     <p className="text-[11px] text-slate-500 tabular-nums">{s.sub} customers</p>
                                 )}
+                                {s.key === "instagram" && counts.insta && (() => {
+                                    const inSheet = counts.insta.sheet + counts.insta.sheet_whatsapp;
+                                    const line = (k: "in" | "out", n: number, text: string, tone: string) => (
+                                        <span
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={e => { e.stopPropagation(); if (channel !== "instagram") pickChannel("instagram"); setInsta(insta === k ? "all" : k); }}
+                                            className={`block text-[11px] tabular-nums rounded px-1 -mx-1 hover:bg-slate-50 ${insta === k ? "bg-orange-50 font-bold" : ""} ${tone}`}
+                                        >
+                                            {n} {text}
+                                        </span>
+                                    );
+                                    return (
+                                        <div className="mt-1 space-y-0.5">
+                                            {line("in", inSheet, "in Insta sheet", "text-slate-600")}
+                                            {line("out", counts.insta.whatsapp_only, "not in sheet (ad → WhatsApp)", "text-amber-700")}
+                                        </div>
+                                    );
+                                })()}
                             </button>
                         );
                     })}

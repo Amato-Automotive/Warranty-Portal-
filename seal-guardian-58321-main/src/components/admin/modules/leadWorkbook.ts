@@ -194,6 +194,27 @@ export function buildLeadWorkbook(all: Lead[], o: {
 
     table("By month", l => fileWhen(l.created_at).slice(0, 7), (a, b) => a[0].localeCompare(b[0]));
     table("By channel", l => L.channel(l.source));
+
+    /* Instagram against the Insta sheet: the sheet's own leads, and the ones from the ad straight to WhatsApp that it never had. */
+    const insta = leads.filter(l => l.source === "instagram");
+    if (insta.length) {
+        const kind = (l: Lead) => l.insta_route === "whatsapp_only" ? 2 : l.insta_route === "sheet_whatsapp" ? 1 : 0;
+        aoa.push(["Instagram leads vs the Insta sheet", "In the sheet", "Not in the sheet", "Instagram total"]);
+        const months = [...new Set(insta.map(l => fileWhen(l.created_at).slice(0, 7)))].sort();
+        for (const m of months) {
+            const g = insta.filter(l => fileWhen(l.created_at).startsWith(m));
+            const out = g.filter(l => kind(l) === 2).length;
+            aoa.push([m, g.length - out, out, g.length]);
+        }
+        const out = insta.filter(l => kind(l) === 2).length;
+        aoa.push(["Total", insta.length - out, out, insta.length]);
+        aoa.push(["   In the sheet: filed from a sheet row", insta.filter(l => kind(l) === 0).length]);
+        aoa.push(["   In the sheet: wrote on WhatsApp first, the sheet row joined to the same lead (counted once)", insta.filter(l => kind(l) === 1).length]);
+        aoa.push(["   Not in the sheet: came from the Instagram/Facebook ad straight to WhatsApp, in no sheet row", out]);
+        aoa.push(["Compare \"In the sheet\" with the sheet's own count. \"Not in the sheet\" are real customers too (each its own phone number) — they are why the portal shows more Instagram leads than the sheet."]);
+        aoa.push(["The sheet's dates are in US time (−05:00); the portal's in IST. A few rows near midnight on the 1st fall in the next month here."]);
+        blank();
+    }
     table("By product", l => l.product ?? "");
     table("By vehicle type", l => (L.isTwoWheeler(l.car_model) ? "2-Wheeler" : "4-Wheeler"));
     table("By state", l => l.state ?? "");

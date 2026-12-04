@@ -215,11 +215,65 @@ export async function importLeadSheet(opts: { dryRun?: boolean } = {}): Promise<
         }
     }
 
+    if (!opts.dryRun) await markSheetMatches(decisions);
+
     if (report.inserted || opts.dryRun) {
         console.log(`[LeadSheet] ${opts.dryRun ? 'dry run' : 'import'}:`, JSON.stringify(report));
     }
     if (!opts.dryRun) await saveSheetReport(report);
     return report;
+}
+
+/*
+ * A sheet row that was not filed because the customer's WhatsApp chat already
+ * made the lead: the row is noted on that lead as `sheet_match`, so the lead
+ * screen counts it with the sheet's leads (leadInstaRoute). An Instagram lead
+ * left without one came from the ad straight to WhatsApp and is in no row.
+ *
+ * Every pass looks at every such row, but writes only to leads not yet
+ * marked: one read, then nothing once they are all done.
+ */
+async function markSheetMatches(decisions: ImportDecision[]) {
+    const rows = decisions.filter(d => d.action === 'same-enquiry' && d.at);
+    if (!rows.length) return;
+    const windowMs = SAME_ENQUIRY_DAYS * 86_400_000;
+    try {
+        const from = new Date(Math.min(...rows.map(d => d.at!.getTime())) - windowMs);
+        const [open]: any = await db.execute(
+            `SELECT id, phone_key, created_at FROM leads
+              WHERE source = 'instagram' AND phone_key IS NOT NULL AND created_at >= ?
+                AND JSON_EXTRACT(raw_payload, '$.sheet') IS NULL
+                AND JSON_EXTRACT(raw_payload, '$.sheet_match') IS NULL`,
+            [from]
+        );
+        if (!open.length) return;
+        const byPhone = new Map<string, any[]>();
+        for (const l of open) byPhone.set(l.phone_key, [...(byPhone.get(l.phone_key) ?? []), l]);
+        const done = new Set<string>();
+        let marked = 0;
+        for (const d of rows) {
+            const at = d.at!.getTime();
+            // The nearest lead of this number within the same-enquiry window.
+            const lead = (byPhone.get(phoneKey(d.lead.phone)) ?? [])
+                .filter(l => !done.has(l.id) && Math.abs(new Date(l.created_at).getTime() - at) <= windowMs)
+                .sort((a, b) => Math.abs(new Date(a.created_at).getTime() - at) - Math.abs(new Date(b.created_at).getTime() - at))[0];
+            if (!lead) continue;
+            await db.execute(
+                `UPDATE leads SET raw_payload = JSON_SET(COALESCE(raw_payload, JSON_OBJECT()), '$.sheet_match', CAST(? AS JSON))
+                  WHERE id = ? AND JSON_EXTRACT(raw_payload, '$.sheet_match') IS NULL`,
+                [JSON.stringify({
+                    lead_id: String(d.lead.leadId ?? '').replace(/^l:/i, '').trim() || null,
+                    row: d.lead.rowNumber,
+                    created_time: d.lead.createdAt,
+                }), lead.id]
+            );
+            done.add(lead.id);
+            marked++;
+        }
+        if (marked) console.log(`[LeadSheet] ${marked} WhatsApp lead(s) marked as also in the sheet`);
+    } catch (err: any) {
+        console.error('[LeadSheet] could not mark sheet matches:', err?.message);
+    }
 }
 
 const REPORT_KEY = 'lead_sheet_last_report';
