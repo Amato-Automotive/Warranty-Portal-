@@ -96,6 +96,9 @@ function UrgentLines({ ids, urgent, by, onDone, className }: { ids: string[]; ur
         </div>
     );
 }
+/** The plant list's dates, short: 19 Nov 26 (asked by the admin, 4 Dec). */
+const plantDay = (d: string | null) =>
+    d ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" }) : "";
 const isUrgentOpen = (l: PlantLine) => Boolean(l.urgent) && !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(l.status);
 
 /** The plant's part of a line: status, dates, docket, courier, reason, remarks. */
@@ -269,7 +272,9 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
         return (lines ?? []).filter(l =>
             (depot === "all" || l.source === depot)
             && (status === "all" ? true : status === "open" ? !["Dispatched", "In Transit", "Delivered", "Return"].includes(l.status) : status === "reason" ? l.needs_reason : status === "urgent" ? isUrgentOpen(l) : l.status === status)
-            && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no].some(v => String(v ?? "").toLowerCase().includes(term))));
+            && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no].some(v => String(v ?? "").toLowerCase().includes(term))))
+            /* Urgent open lines first, then by the date shown (newest first); lines with no date last. */
+            .sort((a, b) => Number(isUrgentOpen(b)) - Number(isUrgentOpen(a)) || String(b.request_date ?? "").localeCompare(String(a.request_date ?? "")) || String(b.dispatch_date ?? "").localeCompare(String(a.dispatch_date ?? "")));
     }, [lines, depot, status, q]);
     useEffect(() => { setPage(0); }, [depot, status, q]);
     if (!lines) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
@@ -295,7 +300,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                     <tbody className="divide-y divide-slate-100">
                         {rows.map(l => (
                             <tr key={l.id} onClick={() => canEdit && setEditing(l)} className={cn(canEdit && "cursor-pointer hover:bg-orange-50/40", isUrgentOpen(l) && "bg-red-50/50")}>
-                                <td className={cn(td, "whitespace-nowrap")}>{shortDate(l.request_date)}</td>
+                                <td className={cn(td, "whitespace-nowrap")}>{plantDay(l.request_date)}</td>
                                 <td className={td}>{DEPOT_LABEL[l.source] ?? l.source}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.distributor}</td>
                                 <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{isUrgentOpen(l) && <span className="mb-0.5 block w-fit rounded bg-red-600 px-1 text-[10px] font-black uppercase text-white" title={l.urgent_by ? `Marked by ${l.urgent_by}` : undefined}>Urgent</span>}{l.portal_store_name || l.sheet_store_name}<StoreTypeTag b={l.store_brands} />{!l.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{l.ticket_id && <span className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {l.ticket_id}</span>}</td>
@@ -306,12 +311,12 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                                 <td className={td}>{l.brand}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.dispatch_to ? l.dispatch_to.replace(/^Direct dispatch to /, "") : ""}</td>
                                 <td className={td}><span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 font-semibold", STATUS_TONE(l.status))}>{l.status}</span></td>
-                                <td className={cn(td, "whitespace-nowrap", l.expected_dispatch && l.expected_dispatch < istToday() && !["Dispatched", "In Transit", "Delivered"].includes(l.status) && "font-semibold text-rose-600")}>{shortDate(l.expected_dispatch)}</td>
-                                <td className={cn(td, "whitespace-nowrap")}>{shortDate(l.dispatch_date)}</td>
+                                <td className={cn(td, "whitespace-nowrap", l.expected_dispatch && l.expected_dispatch < istToday() && !["Dispatched", "In Transit", "Delivered"].includes(l.status) && "font-semibold text-rose-600")}>{plantDay(l.expected_dispatch)}</td>
+                                <td className={cn(td, "whitespace-nowrap")}>{plantDay(l.dispatch_date)}</td>
                                 <td className={cn(td, "font-mono")}>{l.docket_no}</td><td className={td}>{l.courier}</td>
                                 <td className={cn(td, "min-w-[160px]", l.needs_reason && "bg-rose-100 font-semibold text-rose-700")}>{l.reason || (l.needs_reason ? "Reason needed" : "")}</td>
                                 <td className={cn(td, "min-w-[180px]")}>{l.remarks}</td>
-                                <td className={cn(td, "whitespace-nowrap text-slate-500")}>{l.updated_by_name ? `${l.updated_by_name}${l.status_changed_on ? `, ${shortDate(l.status_changed_on)}` : ""}` : ""}</td>
+                                <td className={cn(td, "whitespace-nowrap text-slate-500")}>{l.updated_by_name ? `${l.updated_by_name}${l.status_changed_on ? `, ${plantDay(l.status_changed_on)}` : ""}` : ""}</td>
                             </tr>
                         ))}
                         {!rows.length && <tr><td colSpan={20} className="px-4 py-10 text-center text-sm text-slate-500">No line matches.</td></tr>}

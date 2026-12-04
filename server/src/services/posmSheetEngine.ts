@@ -33,6 +33,8 @@ const json = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v
 const day = (v: unknown) => (v instanceof Date ? new Date(v.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
 const txt = (v: unknown) => String(v ?? '').trim();
 const norm = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** The same store, allowing a spelling fix: equal, or one name starting the other (first 8 letters). */
+const sameStore = (a: unknown, b: unknown) => { const x = norm(a), y = norm(b); return !x || !y || x === y || x.startsWith(y.slice(0, 8)) || y.startsWith(x.slice(0, 8)); };
 const col = (i: number) => { let s = ''; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 const q = (title: string) => `'${title.replace(/'/g, "''")}'`;
 
@@ -215,6 +217,16 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
      */
     for (const [id, r] of rowOf) {
         const l = lines.get(id);
+        /*
+         * A row whose store is not its line's: the PORTAL ID cell no longer sits
+         * on its own row (the tab was sorted or rows moved without that column,
+         * 4 Dec). Nothing is copied either way; the admin sees it in the notes.
+         */
+        if (!sameStore(rows[r][c.store], l.sheet_store_name)) {
+            rep.conflicts++;
+            rep.notes.push(`Row ${r + 1} "${txt(rows[r][c.store])}" carries the PORTAL ID of ${l.sheet_store_name} ${l.design ?? l.item}; skipped — check the PORTAL ID column`);
+            continue;
+        }
         const s = plantFromRow(rows[r], c);
         const p = plantFromLine(l);
         const b = firstBind.has(id) ? null : json<{ s: PlantVals; p: PlantVals } | null>(l.sheet_snapshot, null);
