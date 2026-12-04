@@ -27,6 +27,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import api, { getErrorMessage } from "@/lib/api";
+import { usePendingImages, PendingImageLayer } from "@/components/warranty/pendingImages";
 import { useToast } from "@/hooks/use-toast";
 import { Pencil, Save, X, Upload } from "lucide-react";
 import { WarrantyRemarks } from "@/components/admin/WarrantyRemarks";
@@ -69,6 +70,9 @@ export const QuickReviewPanel = ({
     const [editData, setEditData] = useState<any>({});
     /** Which image slot is mid-upload, so only that card shows a spinner. */
     const [uploadingField, setUploadingField] = useState<string | null>(null);
+    /* Replaced images wait here until Save; Cancel, closing or another warranty drops them. */
+    const images = usePendingImages();
+    useEffect(() => { if (!isEditing) images.clear(); }, [isEditing, images.clear]);
     const [rotations, setRotations] = useState<Record<string, number>>({});
     const [actionLoading, setActionLoading] = useState<'approve' | 'reject' | null>(null);
     const [zoomState, setZoomState] = useState<{
@@ -244,9 +248,11 @@ export const QuickReviewPanel = ({
     const handleSave = async () => {
         setSaving(true);
         try {
+            // The images first, under the current UID: the details may change it.
+            const savedImages = await images.uploadAll(warranty.uid);
             const res = await api.put(`/admin/warranties/${warranty.uid}/details`, editData);
             if (res.data.success) {
-                toast({ title: "Success", description: "Warranty details updated" });
+                toast({ title: "Saved", description: savedImages ? `Warranty details and ${savedImages} image${savedImages > 1 ? "s" : ""} saved` : "Warranty details updated" });
                 setIsEditing(false);
                 onRefresh?.();
             }
@@ -258,33 +264,11 @@ export const QuickReviewPanel = ({
     };
 
     /**
-     * Swap one image. Sent on its own rather than bundled into Save, because an
-     * admin replacing a blurred photo usually changes nothing else, and waiting
-     * for a form submit to see whether the new picture is any better is worse.
+     * Swap one image: held until Save (pendingImages), shown over the old one
+     * marked not saved; Cancel keeps the old image.
      */
-    const handleReplaceImage = async (field: string, file: File) => {
-        if (!file) return;
-        setUploadingField(field);
-        try {
-            const form = new FormData();
-            form.append('field', field);
-            form.append('image', file);
-            const res = await api.put(`/admin/warranties/${warranty.uid}/photo`, form, {
-                headers: { 'Content-Type': 'multipart/form-data' }
-            });
-            if (res.data.success) {
-                toast({ title: "Image replaced", description: "The new image has been saved." });
-                onRefresh?.();
-            }
-        } catch (err: any) {
-            toast({
-                title: "Upload failed",
-                description: getErrorMessage(err, "Could not replace the image"),
-                variant: "destructive"
-            });
-        } finally {
-            setUploadingField(null);
-        }
+    const handleReplaceImage = (field: string, file: File) => {
+        if (file) images.stage(field, file);
     };
 
     const handleAction = async (type: 'approve' | 'reject') => {
@@ -338,6 +322,7 @@ export const QuickReviewPanel = ({
         if (!isEditing) return null;
         const busy = uploadingField === field;
         return (
+            <>
             <label
                 title="Replace this image"
                 className={cn(
@@ -363,6 +348,8 @@ export const QuickReviewPanel = ({
                     }}
                 />
             </label>
+            <PendingImageLayer image={images.pending[field]} onDiscard={() => images.drop(field)} />
+            </>
         );
     };
 
@@ -961,6 +948,7 @@ export const QuickReviewPanel = ({
                                 <div className="flex-1 flex flex-col items-center justify-center text-slate-300 rounded-xl border border-dashed border-slate-200 relative">
                                     <FileText className="h-10 w-10 mb-1" />
                                     <span className="text-xs font-medium">No invoice uploaded</span>
+                                    <PendingImageLayer image={images.pending.invoiceFileName} onDiscard={() => images.drop('invoiceFileName')} />
                                     {isEditing && (
                                         <label className="mt-2 cursor-pointer text-[10px] font-bold uppercase text-orange-600 hover:text-orange-700 inline-flex items-center gap-1">
                                             {uploadingField === 'invoiceFileName'
