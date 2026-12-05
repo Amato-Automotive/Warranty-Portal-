@@ -539,8 +539,10 @@ export class POSMHistoryController {
      * own stores' lines only) — { line_ids: string[], urgent: boolean }. Stores never see the mark.
      */
     static async setLinesUrgent(req: AuthRequest, res: Response) {
+        /* Dispatch line ids are UUIDs (CHAR(36)). Until 5 Dec this checked for digits, so every line was dropped as "No lines picked". */
+        const LINE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         try {
-            const ids = [...new Set((Array.isArray(req.body?.line_ids) ? req.body.line_ids : []).map((x: unknown) => String(x)).filter((x: string) => /^\d+$/.test(x)))].slice(0, 200);
+            const ids = [...new Set((Array.isArray(req.body?.line_ids) ? req.body.line_ids : []).map((x: unknown) => String(x)).filter((x: string) => LINE_ID.test(x)))].slice(0, 200);
             if (!ids.length) return res.status(400).json({ success: false, error: 'No lines picked' });
             const urgent = req.body?.urgent === true;
             const isAsm = req.user?.role === 'asm';
