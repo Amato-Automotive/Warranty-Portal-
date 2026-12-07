@@ -77,7 +77,8 @@ function problem(item: PosmItem, qty: number, values: Record<string, any>, files
 const initialValues = (item: PosmItem, brands: Brand[]) => {
     const v: Record<string, any> = {};
     for (const f of item.fields) {
-        if (f.type === "brand") v[f.id] = f.multiple ? [...brands] : brands[0];
+        // One brand: filled in. An AFAC store picks the brand of a one-brand field itself.
+        if (f.type === "brand") v[f.id] = f.multiple ? [...brands] : brands.length === 1 ? brands[0] : undefined;
         if (f.type === "sizes") v[f.id] = {};
         if (f.type === "select" && f.required && f.options?.length) v[f.id] = f.options[0];
     }

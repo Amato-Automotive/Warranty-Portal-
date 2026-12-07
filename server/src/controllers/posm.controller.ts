@@ -8,7 +8,7 @@ import { posmRepository } from '../repositories/posm.repository.js';
 import { NotificationService } from '../services/notification.service.js';
 import { ActivityLogService } from '../services/activity-log.service.js';
 import {
-    readCatalog, catalogProblem, storeBrands, storeCatalog, validateLines, requestSummary, applyDecisions, usageFrom,
+    readCatalog, withBrand, catalogProblem, storeBrands, storeCatalog, validateLines, requestSummary, applyDecisions, usageFrom,
     type PosmLine, type PosmCatalog, type Usage,
 } from '../services/posmCatalog.js';
 import { nextStatus, actionsFor, undoTarget, ACTION_TEXT, type HistoryEntry, type PosmAction } from '../services/posmFlow.js';
@@ -65,8 +65,9 @@ export const urgentBy = (req: AuthRequest, role: 'admin' | 'asm' | 'franchise', 
 export async function loadCatalog(): Promise<PosmCatalog> {
     const [rows]: any = await db.execute('SELECT catalog FROM posm_settings WHERE id = 1');
     const raw = rows[0]?.catalog;
-    return withDispatchTo(readCatalog(typeof raw === 'string' ? JSON.parse(raw) : raw));
+    return withBrand(withDispatchTo(readCatalog(typeof raw === 'string' ? JSON.parse(raw) : raw)));
 }
+
 
 /** FRP and Sample jacket always ask where to send them: to the distributor or to the franchise. */
 function withDispatchTo(catalog: PosmCatalog): PosmCatalog {
