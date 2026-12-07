@@ -97,6 +97,17 @@ const day = (v: unknown) => {
     return String(v).slice(0, 10);
 };
 
+/** Who raised a POSM request, as the plant reads it. */
+const RAISED_BY: Record<string, string> = { franchise: 'Store', vendor: 'Store', admin: 'Head office', asm: 'ASM', distributor: 'Distributor' };
+/** A plant line's request note: the item's "Remarks for the team" on the request it came from. */
+function requestNote(r: { request_id?: unknown; request_line?: unknown; req_items?: unknown; req_role?: string | null }) {
+    if (!r.request_id) return { request_note: null, request_note_by: null };
+    let items: any[] = [];
+    try { items = typeof r.req_items === 'string' ? JSON.parse(r.req_items) : (r.req_items as any[]) ?? []; } catch { items = []; }
+    const note = String(items[Number(r.request_line)]?.values?.remarks ?? '').trim();
+    return { request_note: note || null, request_note_by: note ? RAISED_BY[String(r.req_role)] ?? null : null };
+}
+
 const LINE_COLS = `id, source, store_id, store_code, sheet_store_name, city, state, distributor, asm, item, design, major_colour, minor_colour, brand, store_kind,
     qty, status, request_date, dispatch_date, delivery_date, expected_dispatch, status_changed_on, courier, docket_no, dispatched_by, reason, remarks, address, match_note, flags, updated_at, request_id, request_line, dispatch_to, dispatch_group, urgent, urgent_by`;
 
@@ -355,7 +366,8 @@ export class POSMHistoryController {
     static async plantLines(req: AuthRequest, res: Response) {
         try {
             const [rows]: any = await db.query(
-                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands, p.name AS updated_by_name, pr.ticket_id, pr.urgent AS req_urgent, pr.urgent_by AS req_urgent_by
+                `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands, p.name AS updated_by_name, pr.ticket_id, pr.urgent AS req_urgent, pr.urgent_by AS req_urgent_by,
+                        pr.items AS req_items, pr.created_by_role AS req_role
                    FROM posm_dispatch_history h
                    LEFT JOIN vendor_details vd ON vd.id = h.store_id
                    LEFT JOIN profiles p ON p.id = h.updated_by
@@ -370,7 +382,9 @@ export class POSMHistoryController {
                     return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null, updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today),
                         /* Urgent on the line, else through its request; urgent_on says which, as only the line's own mark can be changed here. */
                         urgent: l.urgent || Boolean(r.req_urgent), urgent_by: l.urgent ? l.urgent_by : r.req_urgent_by ?? null,
-                        urgent_on: l.urgent ? 'line' : r.req_urgent ? 'request' : null };
+                        urgent_on: l.urgent ? 'line' : r.req_urgent ? 'request' : null,
+                        /* The "Remarks for the team" typed on the request this line came from, and who raised it (7 Dec). */
+                        ...requestNote(r) };
                 }),
             });
         } catch (error) {
