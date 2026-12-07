@@ -8,10 +8,61 @@ import { ActivityLogService } from '../services/activity-log.service.js';
 import { urgentBy } from './posm.controller.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
-    APPROVAL_LABEL, DEFAULT_LIMITS, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
+    APPROVAL_LABEL, DEFAULT_LIMITS, approvedOrder, lineLabel, orderParts, storeApprovalView, type OrderItem, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
     type Depot, type LineFlag, type StoreSettings,
 } from '../services/posmHistory.js';
 import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
+import { approvalOn, approversOf, registerApplier, registerScopes, requestApproval, type ApprovalRow } from '../services/approvalEngine.js';
+import type { ApprovalPart } from '../services/approvalFlow.js';
+
+interface PlantOrderPayload { depot: Depot; store_id: string; brand: string; address: string | null; remarks: string | null; request_date: string; items: OrderItem[] }
+
+/** Places a plant order: one dispatch line per design, waiting at the depot. */
+async function placePlantOrder(o: PlantOrderPayload, approvalNote: string | null, byId: string | null) {
+    const store = await storeInfo(o.store_id);
+    if (!store) throw new Error('The store is no longer on the portal');
+    const settings = (await allowanceFor([String(store.id)])).out.get(String(store.id))!;
+    const remarks = [approvalNote ? `Approved: ${approvalNote}` : null, o.remarks].filter(Boolean).join(' · ') || null;
+    const items = o.items.filter(i => i.qty > 0);
+    if (!items.length) throw new Error('Nothing is left to send: every line is 0');
+    for (const i of items) {
+        await db.execute(
+            `INSERT INTO posm_dispatch_history (id, source, store_id, store_code, sheet_store_name, city, state, distributor, asm, item, design, major_colour, minor_colour, brand, store_kind, qty, status, request_date, address, remarks, flags, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Not updated', ?, ?, ?, '[]', ?)`,
+            [uuidv4(), DEPOTS[o.depot], store.id, store.store_code, store.store_name, store.city, store.state, store.distributor, store.asm, i.item, i.design, i.major_colour, i.minor_colour,
+                o.brand, settings.store_type === 'new' ? 'New' : 'Old', i.qty, o.request_date, o.address, remarks, byId]);
+    }
+    return { store, items };
+}
+
+/**
+ * Over-limit plant orders for the store (Approvals, 7 Dec 2026): open ones
+ * show as waiting for head office, and decisions of the last 30 days with
+ * what was approved and the approver's note. No depot, urgent or admin names.
+ */
+export async function storeApprovals(storeId: string) {
+    const [rows]: any = await db.execute(
+        `SELECT id, ref, status, payload, parts, decision, created_at, updated_at FROM approval_requests
+          WHERE type = 'plant_order' AND store_id = ?
+            AND (status IN ('waiting','on_hold','asked') OR (status IN ('approved','part','rejected') AND updated_at >= NOW() - INTERVAL 30 DAY))
+          ORDER BY created_at DESC LIMIT 20`, [storeId]);
+    const parse = (v: any) => (typeof v === 'string' ? JSON.parse(v) : v ?? null);
+    return rows.map((r: any) => storeApprovalView({ ...r, payload: parse(r.payload), decision: parse(r.decision) }));
+}
+
+const depotName = (d: Depot) => (d === 'ludhiana' ? 'Ludhiana depot' : 'Jaipur depot');
+
+/* FRP and Sample Jacket orders can each have their own approvers (Approvals › Settings › By item). */
+registerScopes('plant_order', async () => [{ key: 'FRP', label: 'FRP' }, { key: 'Sample Jacket', label: 'Sample Jacket' }]);
+
+/* An approved over-limit order (all of it, or the approver's quantities) goes to the depot (Approvals, 7 Dec 2026). */
+registerApplier('plant_order', async (r: ApprovalRow, values, decider) => {
+    const o = r.payload as PlantOrderPayload;
+    const items = approvedOrder(o.items, values);
+    const placed = await placePlantOrder({ ...o, items }, `${r.ref} by ${decider.name ?? 'the approver'}`, decider.id);
+    const total = placed.items.reduce((n, i) => n + i.qty, 0);
+    return `Sent to the ${depotName(o.depot)}: ${placed.items.map(i => `${lineLabel(i)} × ${i.qty}`).join(', ')} (${total})`;
+});
 
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const isDayStr = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -371,19 +422,49 @@ export class POSMHistoryController {
             const [existing]: any = await db.execute(`SELECT item, qty, status FROM posm_dispatch_history WHERE store_id = ? AND deleted_at IS NULL`, [store.id]);
             const settings = (await allowanceFor([String(store.id)])).out.get(String(store.id))!;
             const approvalNeeded = orderNeedsApproval(existing.map((e: any) => ({ ...e, qty: Number(e.qty) })), settings, items);
-            const approval = txt(req.body?.approval_note, 300);
-            if (approvalNeeded && !approval) return res.status(409).json({ success: false, needs_approval: true, error: `${approvalNeeded} Write who approved it.` });
             const brand = txt(req.body?.brand, 30) ?? (store.brand === 'AC' ? 'AUTOCRUZE' : 'AUTOFORM');
-            const remarks = [approval ? `Approved: ${approval}` : null, txt(req.body?.remarks, 800)].filter(Boolean).join(' · ') || null;
-            const requestDate = isDayStr(req.body?.request_date) ? String(req.body.request_date) : istToday();
-            for (const i of items) {
-                await db.execute(
-                    `INSERT INTO posm_dispatch_history (id, source, store_id, store_code, sheet_store_name, city, state, distributor, asm, item, design, major_colour, minor_colour, brand, store_kind, qty, status, request_date, address, remarks, flags, updated_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Not updated', ?, ?, ?, '[]', ?)`,
-                    [uuidv4(), DEPOTS[depot], store.id, store.store_code, store.store_name, store.city, store.state, store.distributor, store.asm, i.item, i.design, i.major_colour, i.minor_colour,
-                        brand, settings.store_type === 'new' ? 'New' : 'Old', i.qty, requestDate, txt(req.body?.address, 1000), remarks, req.user?.id ?? null]);
+            const order: PlantOrderPayload = {
+                depot, store_id: String(store.id), brand, address: txt(req.body?.address, 1000), remarks: txt(req.body?.remarks, 800),
+                request_date: isDayStr(req.body?.request_date) ? String(req.body.request_date) : istToday(), items,
+            };
+            /*
+             * Past the store's limit the order needs approval (7 Dec 2026): with
+             * a reason it becomes an approval request and goes to the depot only
+             * once approved; without one the office is asked for it.
+             */
+            /* A super admin can switch this approval off (Approvals › Settings): the order then goes straight to the depot. */
+            if (approvalNeeded && await approvalOn('plant_order')) {
+                const reason = txt(req.body?.approval_reason, 1000);
+                if (!reason || reason.length < 3) return res.status(409).json({ success: false, needs_approval: true, error: approvalNeeded });
+                const me = { id: req.user?.id ?? null, name: (req.user as any)?.name ?? (req.user as any)?.email ?? null };
+                const scope = [...new Set(items.map((i: OrderItem) => i.item))] as string[];
+                if (!(await approversOf('plant_order', scope)).some(a => a.id !== me.id)) {
+                    return res.status(400).json({ success: false, error: 'Nobody else can approve plant orders yet. A super admin ticks an approver in Admin Access' });
+                }
+                const lines = existing.map((e: any) => ({ ...e, qty: Number(e.qty) }));
+                const sum = summarise(lines, settings);
+                const rows = (['FRP', 'Sample Jacket'] as const).map(item => {
+                    const add = items.filter((i: OrderItem) => i.item === item).reduce((n: number, i: OrderItem) => n + i.qty, 0);
+                    const v = item === 'FRP' ? sum.frp : sum.jacket;
+                    const limit = item === 'FRP' ? settings.frp_limit : settings.jacket_limit;
+                    const after = v.sent + v.pending + add;
+                    return { item, limit, sent: v.sent, pending: v.pending, ask: add, after, over: limit === null ? 0 : Math.max(0, after - limit) };
+                }).filter(x => x.ask > 0);
+                const parts: ApprovalPart[] = orderParts(items);
+                const request = await requestApproval({
+                    type: 'plant_order', storeId: String(store.id),
+                    title: `${store.store_name} · ${items.map((i: OrderItem) => `${lineLabel(i)} × ${i.qty}`).join(', ')}`,
+                    summary: {
+                        kind: 'order', store: { id: store.id, name: store.store_name, code: store.store_code, city: store.city, brand: store.brand, store_type: settings.store_type === 'new' ? 'New store' : 'Old store' },
+                        depot: depotName(depot), rows, lines: items,
+                    },
+                    payload: order, parts, reason, by: me, scope,
+                });
+                log(req, 'POSM_PLANT_ORDER_APPROVAL_ASKED', { store_id: store.id, store: store.store_name, depot, lines: items, ref: request.ref });
+                return res.json({ success: true, approval: { ref: request.ref, status: request.status }, added: 0 });
             }
-            log(req, 'POSM_PLANT_ORDER', { store_id: store.id, store: store.store_name, depot, lines: items, approval });
+            await placePlantOrder(order, null, req.user?.id ?? null);
+            log(req, 'POSM_PLANT_ORDER', { store_id: store.id, store: store.store_name, depot, lines: items });
             res.json({ success: true, added: items.length });
         } catch (error) {
             console.error('[POSM plant] order:', error);
@@ -593,7 +674,7 @@ export class POSMHistoryController {
                     ({ id, from: /^Plant/i.test(source) ? 'Plant' : 'Head office', item, design, major_colour, minor_colour, qty, status, request_date, dispatch_date, delivery_date, courier, docket_no, dispatch_group: dispatch_group ?? null, ticket_id }));
             const settings = (await allowanceFor([storeId])).out.get(storeId)!;
             const summary = summarise(lines, settings);
-            res.json({ success: true, summary, store_type: settings.store_type, lines });
+            res.json({ success: true, summary, store_type: settings.store_type, lines, approvals: await storeApprovals(storeId) });
         } catch (error) {
             console.error('[POSM history] mine:', error);
             res.status(500).json({ success: false, error: 'Could not load what you have received' });

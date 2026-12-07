@@ -160,7 +160,7 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
 
     /* POSM › Received: the allowance, what is coming, the shipments. Never the expected date, urgent mark or reasons. */
     on("GET", "/posm/history", () => ({
-        success: true, summary: summarise(S.posmHistory, DEFAULT_SETTINGS), store_type: DEFAULT_SETTINGS.store_type, lines: S.posmHistory,
+        success: true, summary: summarise(S.posmHistory, DEFAULT_SETTINGS), store_type: DEFAULT_SETTINGS.store_type, lines: S.posmHistory, approvals: [],
     }));
 
     /* A distributor's POSM for its stores. */

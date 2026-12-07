@@ -42,6 +42,7 @@ const AdminOldWarranties = lazy(() => import("../modules/AdminOldWarranties").th
 const AdminWarrantyProducts = lazy(() => import("../modules/AdminWarrantyProducts").then(({ AdminWarrantyProducts }) => ({ default: AdminWarrantyProducts })));
 const AdminPOSM = lazy(() => import("../modules/AdminPOSM").then(({ AdminPOSM }) => ({ default: AdminPOSM })));
 const AdminClaims = lazy(() => import("../modules/AdminClaims").then(({ AdminClaims }) => ({ default: AdminClaims })));
+const AdminApprovals = lazy(() => import("../modules/AdminApprovals").then(({ AdminApprovals }) => ({ default: AdminApprovals })));
 const AdminSchemes = lazy(() => import("../modules/AdminSchemes").then(({ AdminSchemes }) => ({ default: AdminSchemes })));
 const AdminECatalogue = lazy(() => import("../modules/AdminECatalogue").then(({ AdminECatalogue }) => ({ default: AdminECatalogue })));
 const AdminUIDManagement = lazy(() => import("../modules/AdminUIDManagement"));
@@ -58,7 +59,11 @@ const ModuleLoadingFallback = () => (
 
 export const AdminLayout = () => {
     const { user, loading } = useAuth();
-    const [activeModule, setActiveModuleRaw] = useState<AdminModule>('overview');
+    /* A notice can open a page directly (?module=approvals). */
+    const [activeModule, setActiveModuleRaw] = useState<AdminModule>(() => {
+        const m = new URLSearchParams(window.location.search).get('module');
+        return m === 'approvals' ? 'approvals' : 'overview';
+    });
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -121,6 +126,8 @@ export const AdminLayout = () => {
                 return <AdminPOSM />;
             case 'claims':
                 return <AdminClaims />;
+            case 'approvals':
+                return <AdminApprovals />;
             case 'feedback':
                 return <AdminFeedback />;
             case 'store-ratings':
