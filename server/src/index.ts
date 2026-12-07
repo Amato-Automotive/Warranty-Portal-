@@ -31,6 +31,8 @@ import oldWarrantiesRoutes from './routes/old-warranties.routes.js';
 import settingsRoutes from './routes/settings.routes.js';
 import posmRoutes from './routes/posm.routes.js';
 import claimRoutes from './routes/claims.routes.js';
+import approvalRoutes from './routes/approvals.routes.js';
+import { ensureApprovalTables } from './services/approvalEngine.js';
 import feedbackRoutes from './routes/feedback.routes.js';
 import franchiseFormsRoutes from './routes/franchiseForms.routes.js';
 import schemeRoutes from './routes/scheme.routes.js';
@@ -894,6 +896,8 @@ async function runMigrations() {
     await addColumn('warranty_claims', 'request_type', "request_type VARCHAR(16) NOT NULL DEFAULT 'warranty'");
     for (const col of ['bill', 'charge_agreed']) await addColumn('warranty_claims', col, `${col} JSON NULL`);
 
+    // Approvals (7 Dec 2026): admin actions that need sign-off wait here until approved.
+    await ensureApprovalTables(pool);
     await ensureCustomerMobileLimitTable();
     console.log('Migration: customer_mobile_limits is ready.');
   } catch (error: any) {
@@ -1110,6 +1114,7 @@ app.use('/api/admin/old-warranties', generalApiLimiter, oldWarrantiesRoutes);
 app.use('/api/settings', generalApiLimiter, settingsRoutes);
 app.use('/api/posm', generalApiLimiter, posmRoutes);
 app.use('/api/claims', generalApiLimiter, claimRoutes);
+app.use('/api/approvals', generalApiLimiter, approvalRoutes);
 app.use('/api/feedback', generalApiLimiter, feedbackRoutes);
 app.use('/api/franchise-forms', generalApiLimiter, franchiseFormsRoutes);
 app.use('/api/schemes', generalApiLimiter, schemeRoutes);

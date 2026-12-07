@@ -25,7 +25,9 @@ const STORE_BRAND: Record<string, string> = { AF: "Autoform", AC: "Autocruze", A
 interface StoreRow { id: string; store_name: string; store_code: string | null; city: string | null; brand: string; raises: number }
 interface Raise extends Limits { ends_on: string | null; reason: string; by: string | null; at: string | null }
 interface ItemRow { id: string; name: string; brands: Brand[]; raisable: boolean; normal: Limits; limits: Limits; raise: Raise | null; used: { month: number; year: number } }
-interface StoreView { store: Omit<StoreRow, "raises">; items: ItemRow[] }
+/** A raise sent for approval (since 7 Dec 2026): the store keeps its normal limit until it is approved. */
+interface WaitingRaise { ref: string; status: string; item_id: string; item_name: string; title: string; asked_by: string | null; at: string }
+interface StoreView { store: Omit<StoreRow, "raises">; items: ItemRow[]; waiting?: WaitingRaise[]; needs_approval?: boolean }
 interface RaiseRow {
     store_id: string; store_name: string; store_code: string | null; item_id: string; item_name: string; item_missing: boolean;
     normal: Limits; raised: Limits; ends_on: string | null; reason: string; by: string | null; at: string;
@@ -127,7 +129,7 @@ export function POSMLimitRaiser() {
             const body = { ...Object.fromEntries(KEYS.map(([k]) => [k, values[k] === "" ? null : Number(values[k])])), reason: reason.trim(), ends_on: endsOn || null };
             const r = await api.put(`/posm/admin/limits/stores/${encodeURIComponent(view.store.id)}/items/${encodeURIComponent(editing.id)}`, body);
             setEditing(null);
-            afterChange(r.data.data, `${r.data.message}. The store has been told.`);
+            afterChange(r.data.data, r.data.message);
         } catch (e) {
             toast({ variant: "destructive", title: "Could not save the raise", description: getErrorMessage(e, "Try again.") });
         } finally { setSaving(false); }
@@ -205,12 +207,14 @@ export function POSMLimitRaiser() {
                                 );
                                 const l = left(it.limits, it.used);
                                 const full = l.now === 0;
+                                const waiting = view.waiting?.find(w => w.item_id === it.id);
                                 return (
                                     <div key={it.id} className={cn("rounded-xl border p-3 grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 items-start", it.raise ? "border-blue-200" : "border-slate-100")}>
                                         <div className="min-w-0 space-y-1">
                                             <p className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-800">
                                                 {it.name}
                                                 {it.raise && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">Raised</span>}
+                                                {waiting && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">Waiting for approval · {waiting.ref}</span>}
                                                 {full && <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">Limit reached</span>}
                                                 {it.brands.length === 1 && <span className="rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-500">{BRAND_LABEL[it.brands[0]]} only</span>}
                                             </p>
@@ -227,7 +231,7 @@ export function POSMLimitRaiser() {
                                                 The store sees: {full ? `"${it.name}: none left${l.month === 0 ? " this month" : l.year === 0 ? " this year" : ""}"` : `"you can ask for ${l.now ?? "any"} more"`}
                                             </p>
                                         </div>
-                                        {canEdit && (
+                                        {canEdit && !waiting && (
                                             <div className="flex flex-wrap gap-2 sm:justify-end">
                                                 {it.raise ? <>
                                                     <Button variant="outline" size="sm" className="rounded-xl" onClick={() => openRaise(it)}>Edit</Button>
@@ -306,13 +310,13 @@ export function POSMLimitRaiser() {
                             </div>
                             {check && ("error" in check
                                 ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{check.error}</p>
-                                : (() => { const l = left(check.merged, editing.used); return <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-slate-700">After this, {view?.store.store_name} can order {l.month != null ? `${l.month} more this month` : "any amount this month"}{l.year != null ? ` and ${l.year} more this year` : ""}.</p>; })())}
+                                : (() => { const l = left(check.merged, editing.used); return <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-slate-700">{view?.needs_approval === false ? "After this" : "Once approved"}, {view?.store.store_name} can order {l.month != null ? `${l.month} more this month` : "any amount this month"}{l.year != null ? ` and ${l.year} more this year` : ""}.</p>; })())}
                         </div>
                     )}
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
                         <Button className="bg-orange-600 hover:bg-orange-700" disabled={saving || !check || "error" in check} onClick={saveRaise}>
-                            {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}{editing?.raise ? "Save changes" : "Raise limit"}
+                            {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}{view?.needs_approval === false ? (editing?.raise ? "Save changes" : "Raise limit") : "Send for approval"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

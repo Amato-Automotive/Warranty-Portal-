@@ -184,3 +184,35 @@ export function orderNeedsApproval(lines: HistoryLine[], settings: StoreSettings
 /** The Noida office's sheet has one row per dispatch: lines sharing a store, date, docket, courier, sender, status and delivery date are that row. */
 export const noidaGroupKey = (l: { store_id: string | null; store_code: string | null; sheet_store_name: string | null; dispatch_date: string | null; docket_no: string | null; courier: string | null; dispatched_by: string | null; status: string; delivery_date: string | null }) =>
     [l.store_id ?? l.store_code ?? l.sheet_store_name ?? '', l.dispatch_date ?? '', l.docket_no ?? '', l.courier ?? '', l.dispatched_by ?? '', l.status, l.delivery_date ?? ''].join('|');
+
+/* ─── Approvals (7 Dec 2026): a plant order past a store's limit ─────────── */
+
+export interface OrderItem { item: 'FRP' | 'Sample Jacket'; design: string | null; major_colour: string | null; minor_colour: string | null; qty: number }
+export const lineLabel = (i: Pick<OrderItem, 'item' | 'design'>) => [i.item, i.design].filter(Boolean).join(' · ');
+
+/** Each order line can be approved in part, from none of it to all of it. */
+export const orderParts = (items: OrderItem[]) => items.map((i, n) => ({ key: String(n), label: lineLabel(i), asked: i.qty, min: 0 }));
+
+/** The order as approved: each line's approved quantity; lines approved at 0 are dropped. */
+export const approvedOrder = (items: OrderItem[], values: Record<string, number>) =>
+    items.map((i, n) => ({ ...i, qty: values[String(n)] ?? i.qty })).filter(i => i.qty > 0);
+
+export type StoreApprovalState = 'waiting' | 'approved' | 'part' | 'rejected';
+
+/**
+ * One over-limit order as the store sees it: waiting while open, then what was
+ * approved per line and the approver's note. Never the depot, the reason
+ * head office gave, the urgent mark or admin names.
+ */
+export function storeApprovalView(r: { ref: string; status: string; payload: any; decision: any; created_at: any; updated_at: any }) {
+    const open = ['waiting', 'on_hold', 'asked'].includes(r.status);
+    const items: OrderItem[] = r.payload?.items ?? [];
+    return {
+        ref: r.ref, state: (open ? 'waiting' : r.status) as StoreApprovalState, at: open ? r.created_at : r.updated_at,
+        lines: items.map((i, n) => ({
+            item: i.item, design: i.design, major_colour: i.major_colour, minor_colour: i.minor_colour, asked: i.qty,
+            approved: open ? null : Number(r.decision?.values?.[String(n)] ?? (r.status === 'approved' ? i.qty : 0)),
+        })),
+        note: open ? null : r.decision?.note ?? null,
+    };
+}

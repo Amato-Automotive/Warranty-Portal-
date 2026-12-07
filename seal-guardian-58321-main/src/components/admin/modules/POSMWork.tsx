@@ -163,7 +163,13 @@ function PlantOrder({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     const [lines, setLines] = useState<OrderLine[]>([blankLine()]);
     const [approval, setApproval] = useState<string | null>(null);
     const [needs, setNeeds] = useState<string | null>(null);
+    const [approvers, setApprovers] = useState<string[] | null>(null);
     const [saving, setSaving] = useState(false);
+    /* Past the limit the order goes for approval: show who it goes to. */
+    useEffect(() => {
+        if (!needs) return;
+        api.get("/approvals/approvers", { params: { type: "plant_order", scope: [...new Set(lines.map(l => l.item))].join(",") } }).then(r => setApprovers(r.data.approvers ?? [])).catch(() => setApprovers(null));
+    }, [needs, lines]);
     const setLine = (i: number, k: keyof OrderLine, v: string) => setLines(ls => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
     /* FRP designs as the store picks them: the catalog's design table for the brand, which brings its colours. */
     const [frpField, setFrpField] = useState<PosmField | null>(null);
@@ -186,12 +192,13 @@ function PlantOrder({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     useEffect(() => {
         setLines(ls => ls.map(l => (l.item === "FRP" && !l.typed && l.design && !designs.some(d => d.cells[0] === l.design) ? { ...l, design: "", major_colour: "", minor_colour: "" } : l)));
     }, [designs]);
-    const ready = depot && store && lines.length && lines.every(l => Number(l.qty) >= 1 && (l.item !== "FRP" || l.design.trim())) && (!needs || approval?.trim());
+    const ready = depot && store && lines.length && lines.every(l => Number(l.qty) >= 1 && (l.item !== "FRP" || l.design.trim())) && (!needs || (approval?.trim().length ?? 0) >= 3);
     const save = async () => {
         setSaving(true);
         try {
-            const r = await api.post("/posm/admin/history/plant/orders", { depot, store_id: store!.id, brand, address, remarks, approval_note: approval ?? undefined, lines: lines.map(({ typed: _typed, ...l }) => ({ ...l, qty: Number(l.qty) })) });
-            toast({ title: `${r.data.added} line${r.data.added === 1 ? "" : "s"} sent to the ${depot === "ludhiana" ? "Ludhiana" : "Jaipur"} depot` });
+            const r = await api.post("/posm/admin/history/plant/orders", { depot, store_id: store!.id, brand, address, remarks, approval_reason: approval ?? undefined, lines: lines.map(({ typed: _typed, ...l }) => ({ ...l, qty: Number(l.qty) })) });
+            if (r.data.approval) toast({ title: `Sent for approval as ${r.data.approval.ref}`, description: "It goes to the depot once approved. Follow it in Approvals › My requests." });
+            else toast({ title: `${r.data.added} line${r.data.added === 1 ? "" : "s"} sent to the ${depot === "ludhiana" ? "Ludhiana" : "Jaipur"} depot` });
             onSaved(); onClose();
         } catch (e: any) {
             if (e?.response?.status === 409 && e.response.data?.needs_approval) { setNeeds(e.response.data.error); setApproval(""); }
@@ -242,13 +249,14 @@ function PlantOrder({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
                     {needs && (
                         <div className="space-y-2 rounded-lg bg-amber-50 p-3">
                             <p className="text-sm font-semibold text-amber-800">{needs}</p>
-                            <Input value={approval ?? ""} onChange={e => setApproval(e.target.value)} placeholder="Approved by (name and date)" className="h-9 bg-white" aria-label="Approved by" />
+                            <textarea value={approval ?? ""} onChange={e => setApproval(e.target.value)} rows={2} placeholder="Reason for going over the limit" className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" aria-label="Reason" />
+                            {approvers && <p className="text-xs text-amber-800">Goes to: {approvers.length ? approvers.join(", ") : "nobody yet. A super admin ticks an approver in Admin Access"}</p>}
                         </div>
                     )}
                 </div>
                 <DialogFooter className="gap-2">
                     <Button variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-                    <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={saving || !ready} onClick={save}>{saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Send to the depot</Button>
+                    <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={saving || !ready} onClick={save}>{saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{needs ? "Get approval" : "Send to the depot"}</Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
