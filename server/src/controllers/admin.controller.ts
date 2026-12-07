@@ -1,5 +1,5 @@
 ﻿import { withEmailBrand } from '../services/emailBrand.js';
-import { brandOfEmail, brandOfStore, brandOfUser, brandOfWarranty } from '../services/storeBrand.js';
+import { brandOfEmail, brandOfStore, brandOfUser, brandOfWarranty } from '../services/storeBrand.js';
 import { getRatingDisplay, saveRatingDisplay } from '../services/storeRatings.service.js';
 import { Request, Response } from 'express';
 import db, { getISTTimestamp } from '../config/database.js';
@@ -1814,6 +1814,15 @@ export class AdminController {
                 );
                 if (existingPhone.length > 0) {
                     return res.status(400).json({ error: 'Phone number already in use by another account' });
+                }
+
+                /* A store's address, city, state and pincode can't be blank (NOT NULL in
+                   vendor_details): clearing one used to fail as "Failed to update vendor profile" (5 Dec). */
+                const [[storeRow]]: any = await connection.execute('SELECT id FROM vendor_details WHERE user_id = ? LIMIT 1', [id]);
+                const blank = storeRow ? ([['address', address], ['city', city], ['state', state], ['pincode', pincode]] as const).filter(([, v]) => !v).map(([k]) => k) : [];
+                if (blank.length) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: `A store needs its ${blank.length > 1 ? `${blank.slice(0, -1).join(', ')} and ${blank[blank.length - 1]}` : blank[0]}. Fill ${blank.length > 1 ? 'them' : 'it'} in to save.` });
                 }
 
                 await connection.execute(
