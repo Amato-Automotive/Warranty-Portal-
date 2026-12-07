@@ -320,7 +320,9 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
     for (const l of lines.values()) {
         if (rowOf.has(String(l.id))) continue;
         if (seen.has(String(l.id))) { rep.notes.push(`${l.sheet_store_name} ${l.design ?? l.item}: its row is in the sheet but its PORTAL ID is not in the PORTAL ID column; not added again`); continue; }
-        if (IMPORTED(l.import_batch) || l.import_batch === 'sheet' || l.sheet_snapshot) {
+        // A line head office asked to put back (7 Dec 2026) is written again, once, below.
+        const putBack = json<string[]>(l.flags, []).includes('put_back');
+        if (!putBack && (IMPORTED(l.import_batch) || l.import_batch === 'sheet' || l.sheet_snapshot)) {
             const flags = json<string[]>(l.flags, []);
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
             continue;
@@ -328,7 +330,8 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
         const newRow = plantRow(l, c, width, noteFor([l], noteSrc));
         if (newRow[c.portal_note]) rep.portalNotes = (rep.portalNotes ?? 0) + 1;
         w.add(tab.title, rows.length, newRow); rep.addedToSheet++;
-        if (!dry) await db.execute('UPDATE posm_dispatch_history SET sheet_snapshot = ?, sheet_synced_at = NOW() WHERE id = ?', [JSON.stringify({ s: plantFromRow(newRow.map(v => String(v ?? '')), c), p: plantFromLine(l) }), l.id]);
+        if (!dry) await db.execute('UPDATE posm_dispatch_history SET sheet_snapshot = ?, sheet_synced_at = NOW(), flags = ? WHERE id = ?',
+            [JSON.stringify({ s: plantFromRow(newRow.map(v => String(v ?? '')), c), p: plantFromLine(l) }), JSON.stringify(json<string[]>(l.flags, []).filter(f => f !== 'put_back' && f !== 'row_missing')), l.id]);
     }
 }
 
