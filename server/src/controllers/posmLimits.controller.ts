@@ -10,8 +10,59 @@ import { AuthRequest } from '../middleware/auth.js';
 import { ActivityLogService } from '../services/activity-log.service.js';
 import { NotificationService } from '../services/notification.service.js';
 import { storeBrands, storeCatalog, type PosmItem, type PosmLimits } from '../services/posmCatalog.js';
-import { RAISABLE, raisable, raiseActive, raisedLimits, readRaise, readRemoveReason, todayIst } from '../services/posmLimitRaise.js';
+import { RAISABLE, approvedRaise, raisable, raiseActive, raiseParts, raisedLimits, readRaise, readRemoveReason, todayIst } from '../services/posmLimitRaise.js';
 import { loadCatalog, storeRaises, storeUsage } from './posm.controller.js';
+import { approvalOn, openRequestsFor, registerApplier, registerScopes, requestApproval, approversOf, type ApprovalRow } from '../services/approvalEngine.js';
+import type { ApprovalPart } from '../services/approvalFlow.js';
+
+const LIMIT_WORD: Record<string, string> = { max_request: 'a request', max_month: 'a month', max_year: 'a year' };
+const LIMIT_LABEL: Record<string, string> = { max_request: 'Per request', max_month: 'Per month', max_year: 'Per year' };
+
+/**
+ * Puts a raise into effect: saves it, logs it and tells the store. Since
+ * 7 Dec 2026 this runs only once the raise is approved (Approvals).
+ */
+async function applyRaise(store: any, item: PosmItem, raise: any, reason: string, requester: { id: string | null; name: string | null }, approver: { id: string | null; name: string | null }) {
+    const before = (await storeRaises(store.id)).find(r => r.item_id === item.id) ?? null;
+    await db.execute(
+        `INSERT INTO posm_limit_raises (store_id, item_id, max_request, max_month, max_year, ends_on, reason, created_by, created_by_name, updated_by, updated_by_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE max_request = VALUES(max_request), max_month = VALUES(max_month), max_year = VALUES(max_year),
+            ends_on = VALUES(ends_on), reason = VALUES(reason), updated_by = VALUES(updated_by), updated_by_name = VALUES(updated_by_name)`,
+        [store.id, item.id, raise.max_request, raise.max_month, raise.max_year, raise.ends_on, reason,
+            requester.id, requester.name, approver.id, approver.name]);
+    const now = raisedLimits(item.limits, raise);
+    await ActivityLogService.log({
+        adminId: approver.id as any, adminName: approver.name as any, actionType: before ? 'POSM_LIMIT_RAISE_CHANGED' : 'POSM_LIMIT_RAISED',
+        targetType: 'POSM_LIMIT', targetId: String(store.id), targetName: store.store_name,
+        details: { item_id: item.id, item: item.name, normal: pickLimits(item.limits), before: before ? pickLimits(raisedLimits(item.limits, before)) : null, after: pickLimits(now), ends_on: raise.ends_on, reason, asked_by: requester.name, approved_by: approver.name },
+    } as any).catch(() => undefined);
+    if (store.user_id) {
+        /* A change to a raise the store already has is "changed", not "raised": it may be lower than before. */
+        await NotificationService.notify(store.user_id, {
+            title: before ? `${item.name}: your POSM limit is changed` : `${item.name}: your POSM limit is raised`,
+            message: `You can now order ${item.name} up to ${limitText(now)}${raise.ends_on ? `, until ${raise.ends_on}` : ''}.`,
+            type: 'posm',
+        }).catch(e => console.error('POSM limit raise notification failed:', e));
+    }
+    return now;
+}
+
+/* Each Item builder item with a limit can have its own raise approvers (Approvals › Settings › By item). */
+registerScopes('limit_raise', async () => (await loadCatalog()).items.filter(raisable)
+    .map(i => ({ key: i.id, label: `${i.name}${i.brands?.length === 1 ? ` (${i.brands[0]} only)` : ''}` })));
+
+/* An approved raise (all of it, or the approver's lower numbers) goes into effect. */
+registerApplier('limit_raise', async (r: ApprovalRow, values, decider) => {
+    const p = r.payload ?? {};
+    const store = await franchiseStore(String(p.store_id ?? ''));
+    if (!store) throw new Error('The store is no longer a franchise store on the portal');
+    const item = storeCatalog(await loadCatalog(), storeBrands(store.brand)).items.find(i => i.id === p.item_id);
+    if (!item) throw new Error('The item is no longer in the Item builder for this store');
+    const raise = approvedRaise(p.raise ?? {}, values, item.limits);
+    const now = await applyRaise(store, item, raise, String(p.reason ?? r.reason ?? ''), { id: r.requested_by, name: r.requested_by_name }, decider);
+    return `Raise in force: ${item.name} ${limitText(now)}${raise.ends_on ? ` until ${raise.ends_on}` : ''}`;
+});
 
 /** A franchise store (not a distributor) that is approved on the portal. */
 async function franchiseStore(id: string) {
@@ -102,7 +153,12 @@ export class POSMLimitsController {
                 used: { month: usage[it.id]?.month ?? 0, year: usage[it.id]?.year ?? 0 },
             };
         });
-        return { store: { id: store.id, store_name: store.store_name, store_code: store.store_code, city: store.city, brand: store.brand }, items };
+        /* Raises asked for and waiting for approval: the store keeps its normal limit meanwhile. */
+        const waiting = (await openRequestsFor('limit_raise', String(store.id))).map(o => ({
+            ref: o.ref, status: o.status, item_id: o.payload?.item_id, item_name: o.summary?.item ?? o.payload?.item_id, title: o.title,
+            asked_by: o.requested_by_name, at: o.created_at,
+        }));
+        return { store: { id: store.id, store_name: store.store_name, store_code: store.store_code, city: store.city, brand: store.brand }, items, waiting, needs_approval: await approvalOn('limit_raise') };
     }
 
     /** GET /api/posm/admin/limits/stores/:storeId */
@@ -131,30 +187,37 @@ export class POSMLimitsController {
             if ('error' in checked) return res.status(400).json({ success: false, error: checked.error });
             const { raise, reason } = checked;
 
-            const before = (await storeRaises(store.id)).find(r => r.item_id === item.id) ?? null;
             const admin: any = req.user;
-            await db.execute(
-                `INSERT INTO posm_limit_raises (store_id, item_id, max_request, max_month, max_year, ends_on, reason, created_by, created_by_name, updated_by, updated_by_name)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE max_request = VALUES(max_request), max_month = VALUES(max_month), max_year = VALUES(max_year),
-                    ends_on = VALUES(ends_on), reason = VALUES(reason), updated_by = VALUES(updated_by), updated_by_name = VALUES(updated_by_name)`,
-                [store.id, item.id, raise.max_request, raise.max_month, raise.max_year, raise.ends_on, reason,
-                    admin.id, admin.name ?? admin.email ?? null, admin.id, admin.name ?? admin.email ?? null]);
-
-            const now = raisedLimits(item.limits, raise);
-            await logIt(req, before ? 'POSM_LIMIT_RAISE_CHANGED' : 'POSM_LIMIT_RAISED', store, {
-                item_id: item.id, item: item.name, normal: pickLimits(item.limits), before: before ? pickLimits(raisedLimits(item.limits, before)) : null,
-                after: pickLimits(now), ends_on: raise.ends_on, reason,
-            });
-            if (store.user_id) {
-                /* A change to a raise the store already has is "changed", not "raised": it may be lower than before. */
-                await NotificationService.notify(store.user_id, {
-                    title: before ? `${item.name}: your POSM limit is changed` : `${item.name}: your POSM limit is raised`,
-                    message: `You can now order ${item.name} up to ${limitText(now)}${raise.ends_on ? `, until ${raise.ends_on}` : ''}.`,
-                    type: 'posm',
-                }).catch(e => console.error('POSM limit raise notification failed:', e));
+            const me = { id: admin.id ?? null, name: admin.name ?? admin.email ?? null };
+            /* A super admin can switch approval off for raises (Approvals › Settings): then it takes effect at once, as before 7 Dec. */
+            if (!(await approvalOn('limit_raise'))) {
+                await applyRaise(store, item, raise, reason, me, me);
+                return res.json({ success: true, message: `${item.name} limit raised for ${store.store_name}. The store has been told`, data: await POSMLimitsController.storeView(store) });
             }
-            return res.json({ success: true, message: `${item.name} limit raised for ${store.store_name}`, data: await POSMLimitsController.storeView(store) });
+            /* Since 7 Dec 2026 a raise needs approval: it becomes a request, and only an approval puts it into effect. */
+            if ((await openRequestsFor('limit_raise', String(store.id))).some(o => o.payload?.item_id === item.id)) {
+                return res.status(409).json({ success: false, error: `A raise on ${item.name} for this store is already waiting for approval` });
+            }
+            if (!(await approversOf('limit_raise', [item.id])).some(a => a.id !== me.id)) {
+                return res.status(400).json({ success: false, error: 'Nobody else can approve limit raises yet. A super admin ticks an approver in Admin Access' });
+            }
+            const parts: ApprovalPart[] = raiseParts(item.limits, raise as any);
+            const asked = raisedLimits(item.limits, raise);
+            const rows = RAISABLE.filter(k => (item.limits as any)[k] != null).map(k => ({
+                label: LIMIT_LABEL[k], normal: (item.limits as any)[k], asked: (asked as any)[k], word: LIMIT_WORD[k],
+            }));
+            const request = await requestApproval({
+                type: 'limit_raise', storeId: String(store.id),
+                title: `${store.store_name} · ${item.name}: ${limitText(item.limits)} → ${limitText(asked)}`,
+                summary: { kind: 'raise', store: { id: store.id, name: store.store_name, code: store.store_code, city: store.city, brand: store.brand }, item: item.name, rows, ends_on: raise.ends_on },
+                payload: { store_id: store.id, item_id: item.id, raise, reason },
+                parts, reason, by: me, scope: [item.id],
+            });
+            return res.json({
+                success: true, approval: { ref: request.ref, status: request.status },
+                message: `Sent for approval as ${request.ref}. ${store.store_name} keeps its current ${item.name} limit until it is approved`,
+                data: await POSMLimitsController.storeView(store),
+            });
         } catch (error) {
             console.error('POSM limit raise save error:', error);
             return res.status(500).json({ success: false, error: 'Could not save the raised limit' });

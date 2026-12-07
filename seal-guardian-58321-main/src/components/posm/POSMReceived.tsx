@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Factory, Loader2, PackageCheck, Truck } from "lucide-react";
+import { Factory, Hourglass, Loader2, PackageCheck, Truck } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { designLine, shortDate, type StoreSummary } from "@/lib/posmHistory";
@@ -16,7 +16,45 @@ interface Line {
     request_date: string | null; dispatch_date: string | null; delivery_date: string | null; courier: string | null; docket_no: string | null;
     dispatch_group: string | null; ticket_id: string | null;
 }
-type History = { summary: StoreSummary; store_type: "old" | "new"; lines: Line[] };
+/** An over-limit order head office asked approval for: waiting, or decided in the last 30 days. */
+interface StoreApproval {
+    ref: string; state: "waiting" | "approved" | "part" | "rejected"; at: string; note: string | null;
+    lines: { item: string; design: string | null; major_colour: string | null; minor_colour: string | null; asked: number; approved: number | null }[];
+}
+type History = { summary: StoreSummary; store_type: "old" | "new"; lines: Line[]; approvals?: StoreApproval[] };
+
+const APPROVAL_WORDS: Record<StoreApproval["state"], [string, string]> = {
+    waiting: ["Waiting for head office approval", "bg-amber-50 text-amber-800"],
+    approved: ["Approved · being made", "bg-emerald-50 text-emerald-700"],
+    part: ["Part approved", "bg-sky-50 text-sky-700"],
+    rejected: ["Not approved", "bg-rose-50 text-rose-700"],
+};
+
+function Approvals({ list }: { list: StoreApproval[] }) {
+    return (
+        <section className="space-y-2">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-gray-800"><Hourglass className="h-4 w-4 text-brand-orange" />Over your limit ({list.length})</h3>
+            <ul className="divide-y divide-gray-50 overflow-hidden rounded-2xl border border-gray-100 bg-white">
+                {list.map(a => (
+                    <li key={a.ref} className="space-y-1 px-4 py-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                                {a.lines.map((l, i) => (
+                                    <p key={i} className="text-sm font-semibold text-gray-900">
+                                        {l.item} <span className="font-normal text-gray-500">× {a.state === "part" && l.approved !== null ? `${l.approved} of ${l.asked}` : l.asked}</span>{designLine(l) && <span className="font-normal text-gray-600"> · {designLine(l)}</span>}
+                                    </p>
+                                ))}
+                                <p className="text-xs text-gray-500">{shortDate(a.at.slice(0, 10))}</p>
+                            </div>
+                            <span className={cn("whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold", APPROVAL_WORDS[a.state][1])}>{APPROVAL_WORDS[a.state][0]}</span>
+                        </div>
+                        {a.note && <p className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700">{a.note}</p>}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
 
 const COMING = new Set(["Not updated", "WIP", "Ready to dispatch", "On hold", "Out of stock"]);
 /** The plant's words, as a store reads them. */
@@ -79,7 +117,8 @@ export function POSMReceived() {
 
     if (error) return <div className="rounded-2xl border border-gray-100 bg-white p-10 text-center text-sm text-gray-500">{error}</div>;
     if (!d) return <div className="flex justify-center rounded-2xl border border-gray-100 bg-white p-10"><Loader2 className="h-6 w-6 animate-spin text-brand-orange" /></div>;
-    if (!d.lines.length) return <div className="rounded-2xl border border-gray-100 bg-white p-10 text-center text-sm text-gray-500">No POSM has been sent to your store yet.</div>;
+    const approvals = d.approvals ?? [];
+    if (!d.lines.length && !approvals.length) return <div className="rounded-2xl border border-gray-100 bg-white p-10 text-center text-sm text-gray-500">No POSM has been sent to your store yet.</div>;
 
     const s = d.summary;
     const others = Object.entries(s.sent).filter(([k]) => k !== "FRP" && k !== "Sample Jacket").sort((a, b) => a[0].localeCompare(b[0]));
@@ -95,6 +134,8 @@ export function POSMReceived() {
                     {others.map(([k, n]) => <span key={k} className="rounded-full border border-gray-100 bg-white px-3 py-1 text-xs text-gray-700">{k} <b className="tabular-nums">{n}</b></span>)}
                 </div>
             )}
+
+            {approvals.length > 0 && <Approvals list={approvals} />}
 
             {coming.length > 0 && (
                 <section className="space-y-2">

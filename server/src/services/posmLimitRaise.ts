@@ -101,3 +101,27 @@ export function readRemoveReason(body: any): { reason: string } | { error: strin
     if (reason.length > 500) return { error: 'Keep the reason under 500 characters' };
     return { reason };
 }
+
+/* ─── Approvals (7 Dec 2026): a raise is approved before it takes effect ─── */
+
+const LIMIT_LABEL: Record<string, string> = { max_request: 'Per request', max_month: 'Per month', max_year: 'Per year' };
+
+/**
+ * What an approver can approve in part: each raised ceiling, from the Item
+ * builder's normal limit (none of the raise) up to what was asked.
+ */
+export function raiseParts(limits: PosmLimits, raise: Partial<Record<string, number | null>>) {
+    return RAISABLE
+        .filter(k => raise[k] != null && limits[k] != null && Number(raise[k]) > Number(limits[k]))
+        .map(k => ({ key: k, label: LIMIT_LABEL[k], asked: Number(raise[k]), min: Number(limits[k]) }));
+}
+
+/** The raise as approved: each ceiling the approver chose; one left at the normal limit is no raise. */
+export function approvedRaise<T extends Record<string, any>>(raise: T, values: Record<string, number>, limits: PosmLimits): T {
+    const out: Record<string, any> = { ...raise };
+    for (const [k, v] of Object.entries(values)) {
+        if (!(RAISABLE as readonly string[]).includes(k)) continue;
+        out[k] = v > Number((limits as any)[k] ?? 0) ? v : null;
+    }
+    return out as T;
+}

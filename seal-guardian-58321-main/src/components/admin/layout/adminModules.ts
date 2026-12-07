@@ -8,6 +8,7 @@ import {
     BriefcaseBusiness,
     ChartColumn,
     ClipboardCheck,
+    ClipboardList,
     FileText,
     Flag,
     Gift, MessageSquareHeart,
@@ -56,6 +57,7 @@ export type AdminModule =
     | 'notification-settings'
     | 'posm'
     | 'claims'
+    | 'approvals'
     | 'feedback'
     | 'store-ratings'
     | 'franchise-forms'
@@ -133,6 +135,7 @@ export const ADMIN_MENU_GROUPS: { label: string; items: AdminMenuItem[] }[] = [
         items: [
             { id: 'overview', label: "Overview", icon: LayoutDashboard, keywords: ['dashboard', 'home'] },
             { id: 'analytics', label: "Analytics", icon: ChartColumn, keywords: ['deep analytics', 'reports', 'charts', 'leaderboard'] },
+            { id: 'approvals', label: "Approvals", icon: ClipboardList, keywords: ['approval requests', 'approve', 'limit raise', 'over limit', 'sign off'] },
         ]
     },
     {
@@ -215,6 +218,8 @@ export const canSeeAdminModule = (
     if (user?.isSuperAdmin) return true;          // super admin sees all
     /* POSM also opens for the plant and the Noida office, each to its own part of POSM dispatch, and for Limit raiser. */
     if (moduleId === 'posm') return ['posm', 'posm_noida', 'posm_plant', 'posm_limits'].some(k => hasPermission(k, 'read'));
+    /* Approvals opens for every admin: approvers are ticked in Approvals › Settings, and anyone may have requests of their own. */
+    if (moduleId === 'approvals') return true;
     const permKey = moduleToPermKey[moduleId];
     if (!permKey) return true;
     return hasPermission(permKey, 'read');
