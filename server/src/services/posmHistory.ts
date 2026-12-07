@@ -216,3 +216,24 @@ export function storeApprovalView(r: { ref: string; status: string; payload: any
         note: open ? null : r.decision?.note ?? null,
     };
 }
+
+/**
+ * A plant line's brand in one spelling (7 Dec 2026). The plant types it in its
+ * sheet: AUTOCRUZE, AUTOCURZE and AUTO CRUZE are one brand, "AUTOFORM, SIGNATURE"
+ * is Autoform. Blank, or a note that is not a brand ("DOBLE", a car), takes the
+ * store's brand when the store sells one; an AF + AC store's stays unknown.
+ * Only what the portal shows: the sheet's own text is left as typed.
+ */
+export type PlantBrand = 'AUTOFORM' | 'AUTOCRUZE' | 'AF/AC';
+export function plantBrand(typed: string | null | undefined, storeBrands: string | null | undefined): { brand: PlantBrand | null; from: 'sheet' | 'store' | null } {
+    const t = String(typed ?? '').toUpperCase();
+    const af = /AUTO\s*FORM|\bAF\b/.test(t);
+    const ac = /AUTO\s*C[RU]{1,2}[UR]?Z|\bAC\b/.test(t);
+    if (af && ac) return { brand: 'AF/AC', from: 'sheet' };
+    if (ac) return { brand: 'AUTOCRUZE', from: 'sheet' };
+    if (af) return { brand: 'AUTOFORM', from: 'sheet' };
+    const s = String(storeBrands ?? '').toUpperCase();
+    if (s === 'AF') return { brand: 'AUTOFORM', from: 'store' };
+    if (s === 'AC') return { brand: 'AUTOCRUZE', from: 'store' };
+    return { brand: null, from: null };
+}

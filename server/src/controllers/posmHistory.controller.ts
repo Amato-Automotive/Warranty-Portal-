@@ -9,8 +9,7 @@ import { urgentBy } from './posm.controller.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
     APPROVAL_LABEL, DEFAULT_LIMITS, approvedOrder, lineLabel, orderParts, storeApprovalView, type OrderItem, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
-    type Depot, type LineFlag, type StoreSettings,
-} from '../services/posmHistory.js';
+    type Depot, type LineFlag, type StoreSettings, plantBrand } from '../services/posmHistory.js';
 import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
 import { approvalOn, approversOf, registerApplier, registerScopes, requestApproval, type ApprovalRow } from '../services/approvalEngine.js';
 import type { ApprovalPart } from '../services/approvalFlow.js';
@@ -379,7 +378,7 @@ export class POSMHistoryController {
                 success: true, today,
                 lines: rows.map((r: any) => {
                     const l = readLine(r);
-                    return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null, updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today),
+                    return { ...l, address: r.address ?? null, portal_store_name: r.portal_store_name ? String(r.portal_store_name).trim() : null, store_brands: r.store_brands ?? null, ...(() => { const b = plantBrand(l.brand, r.store_brands); return { brand_label: b.brand, brand_from: b.from }; })(), updated_by_name: r.updated_by_name ?? null, needs_reason: needsReason(l, today),
                         /* Urgent on the line, else through its request; urgent_on says which, as only the line's own mark can be changed here. */
                         urgent: l.urgent || Boolean(r.req_urgent), urgent_by: l.urgent ? l.urgent_by : r.req_urgent_by ?? null,
                         urgent_on: l.urgent ? 'line' : r.req_urgent ? 'request' : null,

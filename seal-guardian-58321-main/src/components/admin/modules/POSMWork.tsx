@@ -70,7 +70,7 @@ const Field = ({ label, children, className }: { label: string; children: React.
 /* ---------------- Plant ---------------- */
 
 /** urgent: its request was marked urgent by the ASM or head office (the list puts these first). */
-type PlantLine = HistoryLine & { request_note?: string | null; request_note_by?: string | null; portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
+type PlantLine = HistoryLine & { brand_label?: string | null; brand_from?: "sheet" | "store" | null; request_note?: string | null; request_note_by?: string | null; portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
 const OPEN = (status: string) => !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(status);
 
 /**
@@ -272,7 +272,7 @@ function PlantOrder({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
 const BLANK = "__blank__";
 const PICKS: { key: string; label: string; get: (l: PlantLine) => string }[] = [
     { key: "item", label: "Item", get: l => l.item ?? "" },
-    { key: "brand", label: "Branding", get: l => l.brand ?? "" },
+    { key: "brand", label: "Branding", get: l => l.brand_label ?? "" },
     { key: "kind", label: "Old/New", get: l => l.store_kind ?? "" },
     { key: "distributor", label: "Distributor", get: l => l.distributor ?? "" },
     { key: "store", label: "Store", get: l => (l.portal_store_name || l.sheet_store_name || "").trim() },
@@ -361,8 +361,8 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                             <select value={v} onChange={e => setPicks(x => ({ ...x, [p.key]: e.target.value }))} aria-label={p.label}
                                 className={cn(sel, "max-w-[170px]", v && "border-orange-400 bg-orange-50 font-semibold text-orange-800")}>
                                 <option value="">All</option>
-                                {v && !opts.some(([o]) => o === v) && <option value={v}>{v === BLANK ? "(blank)" : v} (0)</option>}
-                                {opts.map(([o, n]) => <option key={o} value={o}>{o === BLANK ? "(blank)" : o} ({n})</option>)}
+                                {v && !opts.some(([o]) => o === v) && <option value={v}>{v === BLANK ? (p.key === "brand" ? "(not known)" : "(blank)") : v} (0)</option>}
+                                {opts.map(([o, n]) => <option key={o} value={o}>{o === BLANK ? (p.key === "brand" ? "(not known)" : "(blank)") : o} ({n})</option>)}
                             </select>
                         </label>
                     );
@@ -395,7 +395,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                                 <td className={cn(td, "min-w-[110px]")}>{l.design}</td><td className={td}>{l.minor_colour}</td><td className={td}>{l.major_colour}</td>
                                 <td className={cn(td, "min-w-[180px] max-w-[260px] whitespace-normal")}>{l.request_note && <>{l.request_note}{l.request_note_by && <span className="block text-[10px] text-slate-400">by {l.request_note_by}</span>}</>}</td>
                                 <td className={cn(td, "text-right font-bold tabular-nums")}>{l.qty}</td>
-                                <td className={td}>{l.brand}</td>
+                                <td className={td} title={l.brand && l.brand !== l.brand_label ? `Sheet says: ${l.brand}` : l.brand_from === "store" ? "Blank in the sheet: the store's brand" : undefined}>{l.brand_label ?? (l.brand ? <span className="text-slate-400">{l.brand}</span> : null)}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.dispatch_to ? l.dispatch_to.replace(/^Direct dispatch to /, "") : ""}</td>
                                 <td className={td}><span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 font-semibold", STATUS_TONE(l.status))}>{l.status}</span></td>
                                 <td className={cn(td, "whitespace-nowrap", l.expected_dispatch && l.expected_dispatch < istToday() && !["Dispatched", "In Transit", "Delivered"].includes(l.status) && "font-semibold text-rose-600")}>{plantDay(l.expected_dispatch)}</td>
@@ -602,8 +602,8 @@ export function NoidaTab({ canEdit }: { canEdit: boolean }) {
                             <select value={v} onChange={e => setPicks(x => ({ ...x, [p.key]: e.target.value }))} aria-label={p.label}
                                 className={cn(sel, "max-w-[170px]", v && "border-orange-400 bg-orange-50 font-semibold text-orange-800")}>
                                 <option value="">All</option>
-                                {v && !opts.some(([o]) => o === v) && <option value={v}>{v === BLANK ? "(blank)" : v} (0)</option>}
-                                {opts.map(([o, n]) => <option key={o} value={o}>{o === BLANK ? "(blank)" : o} ({n})</option>)}
+                                {v && !opts.some(([o]) => o === v) && <option value={v}>{v === BLANK ? (p.key === "brand" ? "(store not linked)" : "(blank)") : v} (0)</option>}
+                                {opts.map(([o, n]) => <option key={o} value={o}>{o === BLANK ? (p.key === "brand" ? "(store not linked)" : "(blank)") : o} ({n})</option>)}
                             </select>
                         </label>
                     );
