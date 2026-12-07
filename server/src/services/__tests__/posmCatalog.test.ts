@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    DEFAULT_CATALOG, readCatalog, catalogProblem, storeBrands, validateLines, requestSummary,
+    DEFAULT_CATALOG, readCatalog, withBrand, catalogProblem, storeBrands, validateLines, requestSummary,
     applyDecisions, usageFrom, type PosmLine, type PosmCatalog,
 } from '../posmCatalog.js';
 
@@ -193,4 +193,29 @@ test('a choice for one brand: offered only for that brand', () => {
     ok(validateLines([{ item_id: 'tee', values: { brand: 'AC', sizes: { XL: 2 } } }], cat, ['AF', 'AC']));
     ok(validateLines([{ item_id: 'tee', values: { brand: 'AF', sizes: { M: 1 } } }], cat, ['AF']));
     assert.match(err(validateLines([{ item_id: 'tee', values: { brand: 'AF', sizes: { XL: 1 } } }], cat, ['AF'])), /not offered/);
+});
+
+/* 7 Dec 2026: every item carries a brand — AF / AC stores their own, AFAC stores pick. */
+test('withBrand: an item without a Brand field gets one, an item with one keeps it', () => {
+    const cat = withBrand(readCatalog({ items: [
+        { id: 'tshirt', name: 'T-shirt', fields: [{ id: 'size', label: 'Size', type: 'text' }] },
+        { id: 'cat', name: 'Catalogue', fields: [{ id: 'b', label: 'Brand', type: 'brand', multiple: true }] },
+    ] }));
+    const t = cat.items[0].fields;
+    assert.equal(t[0].type, 'brand'); assert.equal(t[0].id, 'brand'); assert.equal(t[0].required, true); assert.equal(t[0].multiple, false);
+    assert.equal(t.length, 2);
+    assert.equal(cat.items[1].fields.filter(f => f.type === 'brand').length, 1);
+    assert.deepEqual(withBrand(cat), cat, 'adding twice changes nothing');
+});
+
+test('withBrand: one-brand stores get their own brand, AFAC must pick, AF store cannot send AC', () => {
+    const cat = withBrand(readCatalog({ items: [{ id: 'tshirt', name: 'T-shirt', fields: [] }] }));
+    const af = ok(validateLines([{ item_id: 'tshirt', qty: 1, values: {} }], cat, ['AF']));
+    assert.equal(af[0].values.brand, 'AF');
+    const ac = ok(validateLines([{ item_id: 'tshirt', qty: 1, values: {} }], cat, ['AC']));
+    assert.equal(ac[0].values.brand, 'AC');
+    assert.match(err(validateLines([{ item_id: 'tshirt', qty: 1, values: {} }], cat, ['AF', 'AC'])), /Brand — this is required/);
+    const both = ok(validateLines([{ item_id: 'tshirt', qty: 1, values: { brand: 'AC' } }], cat, ['AF', 'AC']));
+    assert.equal(both[0].values.brand, 'AC');
+    assert.match(err(validateLines([{ item_id: 'tshirt', qty: 1, values: { brand: 'AC' } }], cat, ['AF'])), /choose a brand/);
 });

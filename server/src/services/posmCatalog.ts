@@ -195,6 +195,21 @@ export function readCatalog(stored: unknown): PosmCatalog {
     };
 }
 
+/**
+ * Every item says which brand it is for (7 Dec 2026): an item built without a
+ * Brand field gets one. An AF or AC store's is filled in with its own brand;
+ * an AFAC store picks.
+ */
+export function withBrand(catalog: PosmCatalog): PosmCatalog {
+    return {
+        ...catalog,
+        items: catalog.items.map(it => (it.fields ?? []).some((f: PosmField) => f.type === 'brand' || f.id === 'brand') ? it : {
+            ...it,
+            fields: [{ id: 'brand', label: 'Brand', type: 'brand', required: true, multiple: false } as PosmField, ...(it.fields ?? [])],
+        }),
+    };
+}
+
 /** The brands of a store an item is available for: those it shares with the item (every one, for an item listing none). */
 export function itemBrands(item: PosmItem, storeBrandList: Brand[]): Brand[] {
     return item.brands?.length ? storeBrandList.filter(b => item.brands!.includes(b)) : storeBrandList;
@@ -300,7 +315,9 @@ export function validateLines(
         const offered = (f: PosmField, o: string) => !f.option_brands?.[o] || forBrands.includes(f.option_brands[o]);
 
         for (const f of item.fields) {
-            const v = inValues[f.id];
+            // A one-brand store's brand is its own, sent or not.
+            const v = f.type === 'brand' && lineBrands.length === 1 && (inValues[f.id] == null || inValues[f.id] === '' || (Array.isArray(inValues[f.id]) && !(inValues[f.id] as unknown[]).length))
+                ? (f.multiple ? [...lineBrands] : lineBrands[0]) : inValues[f.id];
             const what = `${item.name}: ${f.label}`;
             const empty = v == null || v === '' || (Array.isArray(v) && !v.length);
             if (f.type === 'files') {
