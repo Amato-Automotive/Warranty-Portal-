@@ -1,18 +1,20 @@
 import { vehicleNumberOf } from "@/lib/vehicleNumber";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, Eye, Loader2, Phone, Plus, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, FileQuestion, HelpCircle, IndianRupee, Loader2, Phone, Plus, Search, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import api, { getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { decisionText, day, guessMaterial, NEEDS_DESCRIPTION, PROBLEMS, useClaimMaterials, useClaimComponents, type Claim, type ClaimStatus, type ClaimWarranty } from "@/lib/claims";
+import { useAuth } from "@/contexts/AuthContext";
+import { productsForBrand } from "@/lib/brand";
+import { decisionText, day, guessMaterial, NEEDS_DESCRIPTION, PROBLEMS, REQUEST_TYPES, useClaimMaterials, useClaimComponents, type Claim, type ClaimStatus, type ClaimWarranty, type RequestType } from "@/lib/claims";
 import {
     ChipRow, ClaimStatusPill, ClaimTimeline, ConsentBox, FormStep, VehiclePhoto, EMPTY_VEHICLE, FilePicker, MediaGrid,
     MaterialPicker, MobileActionBar, ProblemPicker, STEP_ID, StepJump, VehicleFields, WarrantySections, claimForm, missingForRequest, vehicleValueOf, type VehicleValue,
 } from "@/components/claims/ClaimParts";
-import { CompareTable, StageDates, StatusHero } from "@/components/claims/ClaimView";
+import { CompareTable, RequestTag, StageDates, StatusHero } from "@/components/claims/ClaimView";
 import { ChangeRequestBox, ClaimChange } from "@/components/claims/ClaimChange";
 import ClaimProcess from "@/pages/ClaimProcess";
 
@@ -66,50 +68,70 @@ export const FranchiseClaims = () => {
 
     const tabs = watched.length ? [...TABS, { key: 'stores', label: "My stores' claims", statuses: [] as ClaimStatus[] }] : TABS;
     const shown = tab === 'stores' ? watched : claims.filter(c => TABS.find(t => t.key === tab)?.statuses.includes(c.status));
+    const raise = (
+        <Button className="h-12 w-full rounded-xl bg-orange-700 text-base font-bold hover:bg-orange-800 sm:h-11 sm:w-auto sm:text-sm" onClick={() => setView('raise')}>
+            <Plus className="mr-1 h-5 w-5 sm:h-4 sm:w-4" />Request for a customer
+        </Button>
+    );
+    /* Mobile first: the request button sits at the bottom within thumb reach, the tabs scroll sideways (the page header above stays put), and each claim is one full-width card. */
     return (
-        <div className="space-y-4 mb-6 mt-8 md:mt-14">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h1 className="text-2xl font-extrabold text-gray-900">Warranty claim / alteration</h1>
+        <div className="mb-6 mt-6 space-y-3 sm:space-y-4 md:mt-14">
+            <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <h1 className="text-xl font-extrabold text-gray-900 sm:text-2xl">Warranty claim / alteration</h1>
                     <p className="text-sm text-gray-500">Verify the request, the plant decides, then fit or repair.</p>
                 </div>
-                <div className="grid w-full grid-cols-[1fr_auto] gap-2 sm:flex sm:w-auto sm:flex-wrap">
-                    <Button className="h-12 sm:h-11 rounded-xl bg-orange-700 hover:bg-orange-800 font-bold sm:order-2" onClick={() => setView('raise')}><Plus className="h-4 w-4 mr-1" />Request for a customer</Button>
-                    <Button variant="outline" className="h-12 sm:h-11 rounded-xl sm:order-1" onClick={() => setView('how')}>How it works</Button>
+                <div className="flex shrink-0 items-center gap-2">
+                    <Button variant="outline" className="h-11 rounded-xl px-3" onClick={() => setView('how')} aria-label="How it works">
+                        <HelpCircle className="h-5 w-5 sm:mr-1 sm:h-4 sm:w-4" /><span className="hidden sm:inline">How it works</span>
+                    </Button>
+                    <div className="hidden sm:block">{raise}</div>
                 </div>
             </div>
-            <ChipRow>
-                {tabs.map(t => {
-                    const n = t.key === 'stores' ? watched.length : claims.filter(c => t.statuses.includes(c.status)).length;
-                    return (
-                        <button key={t.key} onClick={() => setTab(t.key)} className={cn("h-10 whitespace-nowrap rounded-full px-4 text-sm font-semibold",
-                            tab === t.key ? "bg-gray-900 text-white" : "border border-gray-300 bg-white text-gray-800")}>
-                            {t.label}{n ? ` · ${n}` : ''}
-                        </button>
-                    );
-                })}
-            </ChipRow>
+            <div>
+                <ChipRow>
+                    {tabs.map(t => {
+                        const n = t.key === 'stores' ? watched.length : claims.filter(c => t.statuses.includes(c.status)).length;
+                        return (
+                            <button key={t.key} onClick={() => setTab(t.key)} className={cn("flex h-10 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-semibold",
+                                tab === t.key ? "bg-gray-900 text-white" : "border border-gray-300 bg-white text-gray-800")}>
+                                {t.label}
+                                {n > 0 && <span className={cn("min-w-[20px] rounded-full px-1.5 text-center text-xs font-extrabold", tab === t.key ? "bg-white text-gray-900" : "bg-orange-100 text-orange-800")}>{n}</span>}
+                            </button>
+                        );
+                    })}
+                </ChipRow>
+            </div>
             {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-600" /></div>
                 : !shown.length ? <p className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-500">Nothing here.</p>
                     : (
-                        <div className="grid gap-3 md:grid-cols-2">
+                        <div className="grid gap-2.5 sm:gap-3 md:grid-cols-2">
                             {shown.map(c => (
-                                <button key={c.id} onClick={() => setView(c.id)} className="text-left rounded-2xl border border-gray-200 bg-white p-4 hover:border-orange-300 active:bg-orange-50/40">
-                                    <div className="flex items-start justify-between gap-2">
-                                        <span className="text-xs font-bold text-gray-500">{c.claim_no}{c.kind === 'alteration' ? ' · Alteration' : ''}</span>
-                                        <ClaimStatusPill status={c.status} who="store" />
+                                <button key={c.id} onClick={() => setView(c.id)} className="flex w-full items-center gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 text-left hover:border-orange-300 active:bg-orange-50/40 sm:p-4">
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <p className="min-w-0 truncate text-[15px] font-extrabold text-gray-900">{c.snapshot?.customer_name}</p>
+                                            <ClaimStatusPill status={c.status} who="store" className="shrink-0" />
+                                        </div>
+                                        <p className="truncate text-sm font-semibold text-gray-700">{c.snapshot?.product_name} · {c.problem_text}</p>
+                                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-gray-500">
+                                            <span>{c.claim_no}{c.kind === 'alteration' ? ' · Alteration' : ''}</span>
+                                            <span aria-hidden>·</span>
+                                            <span>{day(c.created_at)}</span>
+                                            <span aria-hidden>·</span>
+                                            <span>{c.watching ? (c.store_name ?? 'store') : c.raised_by_role === 'customer' ? 'by customer' : c.raised_via === 'admin' ? 'by head office' : 'by you'}</span>
+                                            <RequestTag c={c} />
+                                        </div>
+                                        {c.plan?.edd && ['production', 'ready'].includes(c.status) && <p className="text-xs font-semibold text-indigo-700">Expected by {day(c.plan.edd)}</p>}
+                                        {c.dispatch && c.status === 'dispatched' && <p className="text-xs font-semibold text-sky-700">Docket {c.dispatch.docket} · sent {day(c.dispatch.date)}</p>}
+                                        {c.change_request && <p className="text-xs font-semibold text-amber-700">Change asked · waiting for the plant</p>}
                                     </div>
-                                    <p className="mt-1 font-bold text-gray-900">{c.snapshot?.customer_name} · {c.snapshot?.product_name}</p>
-                                    <p className="text-sm text-gray-500">
-                                        {c.problem_text} · {c.watching ? (c.store_name ?? 'store') : c.raised_by_role === 'customer' ? 'requested by customer' : 'requested by you'} · {day(c.created_at)}
-                                    </p>
-                                    {c.plan?.edd && ['production', 'ready'].includes(c.status) && <p className="mt-1 text-xs font-semibold text-indigo-700">Expected by {day(c.plan.edd)}</p>}
-                                    {c.dispatch && c.status === 'dispatched' && <p className="mt-1 text-xs font-semibold text-sky-700">Docket {c.dispatch.docket} · sent {day(c.dispatch.date)}</p>}
-                                    {c.change_request && <p className="mt-1 text-xs font-semibold text-amber-700">Change asked · waiting for the plant</p>}
+                                    <ChevronRight className="h-5 w-5 shrink-0 text-gray-400" aria-hidden />
                                 </button>
                             ))}
                         </div>
                     )}
+            <MobileActionBar>{raise}</MobileActionBar>
         </div>
     );
 };
@@ -278,16 +300,65 @@ const StoreClaim = ({ claim, onBack, onChange }: { claim: Claim; onBack: () => v
 
 /* ─── Request for a customer ─────────────────────────────────────────────── */
 
+/** The icon of each kind of request. */
+const KIND_ICON: Record<RequestType, typeof ShieldCheck> = { warranty: ShieldCheck, chargeable: IndianRupee, unregistered: FileQuestion };
+
+/** What the store enters for a customer whose warranty is not on the portal. */
+const EMPTY_UNREG = { customer_name: '', customer_phone: '', product_name: '', registration_number: '', purchase_date: '', bill_no: '' };
+
+/** A product of the warranty list, and the warranty's product type for it. */
+interface ListProduct { name: string; type: string; brand?: string | null; warranty_years?: string | null }
+const PRODUCT_TYPE: Record<string, string> = { seat_cover: 'seat-cover', ev_product: 'ev-products' };
+type Unreg = typeof EMPTY_UNREG;
+
+/** What is still missing from those details, in the words a toast shows; null when complete. */
+function missingUnregistered(u: Unreg): string | null {
+    if (u.customer_name.trim().length < 2) return "Enter the customer's name";
+    if (!/^[6-9]\d{9}$/.test(u.customer_phone.replace(/\D/g, '').slice(-10))) return "Enter the customer's 10-digit phone number";
+    if (!u.product_name) return 'Choose the product / design';
+    if (!u.purchase_date) return 'Enter the fitting date as on the bill';
+    return null;
+}
+
+/** Those details shaped as a warranty, so the rest of the form reads them as it reads a registration. */
+function unregisteredCard(u: Unreg, product?: ListProduct): ClaimWarranty {
+    const productType = PRODUCT_TYPE[product?.type ?? ''] ?? 'seat-cover';
+    return {
+        uid: '', product_type: productType, product_name: u.product_name, customer_name: u.customer_name, customer_phone: u.customer_phone,
+        car: null, registration_number: u.registration_number || null, warranty_type: product?.warranty_years ?? '', cover_start: null, cover_end: null, fitted_store: null,
+        status: 'validated', store_id: null, covered: false, why: null, claimable: true, problems: Object.keys(PROBLEMS), asks_airbags: productType === 'seat-cover',
+    };
+}
+
 /** preset: a warranty already chosen (e.g. from Old warranties); backLabel names where Back goes. */
-export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () => void; onDone: (c: Claim) => void; preset?: ClaimWarranty; backLabel?: string }) => {
+/*
+ * forStore: head office raising the claim on a store's behalf (Admin › Claims,
+ * 7 Dec 2026): the same form, for that store. The claim then waits for the
+ * store to verify it.
+ */
+export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { onBack: () => void; onDone: (c: Claim) => void; preset?: ClaimWarranty; backLabel?: string; forStore?: { id: string; name: string; brand?: string | null } }) => {
     const { toast } = useToast();
+    const { user } = useAuth();
+    // The warranty products, as on the registration form: an Autocruze store sees only Autocruze's.
+    const [products, setProducts] = useState<ListProduct[]>([]);
+    useEffect(() => {
+        api.get('/public/products').then(r => setProducts((r.data.products ?? []).filter((p: ListProduct) => p.type in PRODUCT_TYPE))).catch(() => setProducts([]));
+    }, []);
+    const brandProducts = useMemo(() => productsForBrand(products, forStore ? forStore.brand : (user as any)?.brand), [products, forStore?.brand, user]);
     const [q, setQ] = useState('');
     const [searching, setSearching] = useState(false);
     // The store's own approved warranties, listed straight away; typing filters them.
     const [own, setOwn] = useState<ClaimWarranty[] | null>(null);
     // Results of a search across all stores, for a car fitted somewhere else.
     const [found, setFound] = useState<ClaimWarranty[] | null>(null);
-    const [w, setW] = useState<ClaimWarranty | null>(preset ?? null);
+    const [picked, setW] = useState<ClaimWarranty | null>(preset ?? null);
+    // What the store asks for (7 Dec 2026): a warranty claim, a chargeable request, or a customer with no warranty on the portal.
+    const [type, setType] = useState<RequestType>('warranty');
+    const [unreg, setUnreg] = useState(EMPTY_UNREG);
+    const [bill, setBill] = useState<File[]>([]);
+    const [agreed, setAgreed] = useState(false);
+    // No warranty on the portal: what the store enters stands in for the registration.
+    const w: ClaimWarranty | null = type === 'unregistered' ? unregisteredCard(unreg, products.find(p => p.name === unreg.product_name)) : picked;
     const [vehicle, setVehicle] = useState<VehicleValue>(EMPTY_VEHICLE);
     const [problem, setProblem] = useState('');
     const [description, setDescription] = useState('');
@@ -301,12 +372,18 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
     const asksMaterial = w?.product_type === 'seat-cover' && materials.length > 0;
     useEffect(() => { setMaterial(guessMaterial(w?.product_name, materials)); }, [w, materials]);
 
-    const options = w ? w.problems : [];
-    useEffect(() => { setProblem(options.length === 1 ? options[0] : ''); setVehicle(EMPTY_VEHICLE); }, [w]);
+    /* A chargeable request, or one with no registered warranty, may be for any issue: the plant decides. */
+    const options = !w ? [] : type === 'warranty' ? w.problems : Object.keys(PROBLEMS);
+    useEffect(() => { setProblem(options.length === 1 ? options[0] : ''); setVehicle(EMPTY_VEHICLE); }, [picked, type, w?.product_type]);
 
+    /* A chargeable request lists every warranty, those whose period is over and the old (pre-portal) ones too. */
+    const allWarranties = type === 'chargeable';
     useEffect(() => {
-        api.get('/claims/store/warranties').then(r => setOwn(r.data.warranties ?? [])).catch(() => setOwn([]));
-    }, []);
+        setOwn(null);
+        const params = { ...(forStore ? { store: forStore.id } : {}), ...(allWarranties ? { all: '1' } : {}) };
+        const req = forStore ? api.get('/claims/admin/raise/warranties', { params }) : api.get('/claims/store/warranties', { params });
+        req.then(r => setOwn(r.data.warranties ?? [])).catch(() => setOwn([]));
+    }, [forStore?.id, allWarranties]);
     const needle = q.trim().toLowerCase();
     const digits = needle.replace(/\D/g, '');
     const shownOwn = (own ?? []).filter(x => !needle
@@ -320,7 +397,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
                 <span className="block font-bold text-gray-900">{x.customer_name}</span>
                 <span className="block font-semibold text-gray-800">{x.product_name}</span>
                 <span className="block text-gray-600">{[vehicleNumberOf(x.registration_number), x.customer_phone, `UID ${x.uid}`].filter(Boolean).join(' · ')}</span>
-                <span className={cn("block text-xs font-semibold", x.covered ? "text-emerald-700" : "text-gray-500")}>{x.covered ? `Covered till ${day(x.cover_end)}` : x.cover_unknown ? x.why : x.claimable ? `${x.why} · alteration only` : x.why}{x.fitted_store ? ` · fitted by ${x.fitted_store}` : ''}</span>
+                <span className={cn("block text-xs font-semibold", x.covered ? "text-emerald-700" : "text-gray-500")}>{x.covered ? `Covered till ${day(x.cover_end)}` : x.cover_unknown ? x.why : x.claimable && type === 'warranty' ? `${x.why} · alteration only` : x.why}{x.fitted_store ? ` · fitted by ${x.fitted_store}` : ''}</span>
             </span>
         </label>
     );
@@ -328,7 +405,9 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
     const search = async () => {
         setSearching(true);
         try {
-            const r = await api.get('/claims/store/search', { params: { q } });
+            const r = forStore
+                ? await api.get('/claims/admin/raise/search', { params: { q, store: forStore.id } })
+                : await api.get('/claims/store/search', { params: { q } });
             setFound(r.data.warranties ?? []);
             setW(null);
         } catch (e) {
@@ -339,15 +418,29 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
     };
     const send = async () => {
         if (!w) return;
+        if (type === 'unregistered') {
+            const gap = missingUnregistered(unreg);
+            if (gap) return toast({ variant: "destructive", title: gap });
+        }
         const missing = missingForRequest({ problem, description, vehicle, airbags: w.asks_airbags, photos: media.filter(f => f.type.startsWith('image/')).length, needComponent: components.length > 0 });
         if (missing) return toast({ variant: "destructive", title: missing });
         if (asksMaterial && !material) return toast({ variant: "destructive", title: "Choose the material" });
+        if (!bill.some(f => f.type.startsWith('image/'))) return toast({ variant: "destructive", title: "Add the photo of the bill / invoice" });
+        if (type === 'chargeable' && !agreed) return toast({ variant: "destructive", title: "Tick that the customer has agreed to pay" });
         setSending(true);
         try {
             /* An old warranty says which old portal it is from: Autoform's and Autocruze's reused UIDs. */
-            const fd = await claimForm({ warranty_uid: w.uid, ...(w.old ? { warranty_brand: w.brand ?? 'AF' } : {}), problem, description, remarks, ...vehicle, ...(asksMaterial ? { material } : {}) }, { media, vehicle_photo: vehiclePhoto });
-            const r = await api.post('/claims/store', fd);
-            toast({ title: `Claim ${r.data.claim.claim_no} sent to the plant`, description: 'The customer is told too.' });
+            const fd = await claimForm({
+                request_type: type,
+                ...(type === 'unregistered' ? unreg : { warranty_uid: w.uid, ...(w.old ? { warranty_brand: w.brand ?? 'AF' } : {}) }),
+                ...(type === 'chargeable' ? { customer_agreed: agreed ? 'yes' : '' } : {}),
+                problem, description, remarks, ...vehicle, ...(asksMaterial ? { material } : {}),
+            }, { media, bill, vehicle_photo: vehiclePhoto });
+            if (forStore) fd.append('store_id', forStore.id);
+            const r = await api.post(forStore ? '/claims/admin/raise' : '/claims/store', fd);
+            toast(forStore
+                ? { title: `Claim ${r.data.claim.claim_no} raised for ${forStore.name}`, description: 'The store verifies it next. The store and the customer are told.' }
+                : { title: `Claim ${r.data.claim.claim_no} sent to the plant`, description: 'The customer is told too.' });
             onDone(r.data.claim);
         } catch (e) {
             toast({ variant: "destructive", title: "Claim not sent", description: getErrorMessage(e, "Try again in a moment.") });
@@ -357,9 +450,11 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
     };
 
     const photoCount = media.filter(f => f.type.startsWith('image/')).length;
+    const billCount = bill.filter(f => f.type.startsWith('image/')).length;
+    const setU = (k: keyof typeof EMPTY_UNREG) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setUnreg(u => ({ ...u, [k]: e.target.value }));
     const sendButton = (
         <Button onClick={send} disabled={sending} className="h-12 w-full sm:w-auto rounded-xl bg-orange-700 hover:bg-orange-800 text-base font-bold sm:px-8">
-            {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Send to the plant'}
+            {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : forStore ? 'Raise for the store' : 'Send to the plant'}
         </Button>
     );
 
@@ -367,10 +462,49 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
         <div className="mx-auto w-full max-w-3xl space-y-4 mb-6 mt-8 md:mt-14">
             <button onClick={onBack} className="inline-flex h-11 items-center gap-1 rounded-xl px-3 text-sm font-semibold hover:bg-gray-100"><ChevronLeft className="h-4 w-4" />{backLabel ?? 'All claims'}</button>
             <div className="px-1">
-                <h1 className="text-2xl font-extrabold text-gray-900">Request for a customer</h1>
-                <p className="text-sm text-gray-500">Warranty claim / alteration</p>
+                <h1 className="text-2xl font-extrabold text-gray-900">{forStore ? `Request for ${forStore.name}` : 'Request for a customer'}</h1>
+                <p className="text-sm text-gray-500">Warranty claim / alteration{forStore ? ' · raised by head office, verified by the store' : ''}</p>
             </div>
 
+            {/* Mobile first: the three kinds in one row with icons; the chosen one's meaning shows under them. */}
+            <section className="space-y-2.5 rounded-2xl border border-gray-200 bg-white p-3 sm:space-y-3 sm:p-5">
+                <h2 className="px-1 text-base font-extrabold text-gray-900">What kind of request?</h2>
+                <div role="radiogroup" aria-label="What kind of request?" className="grid grid-cols-3 gap-2">
+                    {(Object.keys(REQUEST_TYPES) as RequestType[]).map(k => {
+                        const Icon = KIND_ICON[k];
+                        const on = type === k;
+                        return (
+                            <button key={k} type="button" role="radio" aria-checked={on} onClick={() => setType(k)}
+                                className={cn("flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2.5 text-center sm:min-h-[96px] sm:rounded-2xl",
+                                    on ? "border-2 border-orange-600 bg-orange-50 text-orange-800" : "border border-gray-300 bg-white text-gray-700 hover:border-orange-300")}>
+                                <span className={cn("flex h-9 w-9 items-center justify-center rounded-full", on ? "bg-orange-600 text-white" : "bg-gray-100 text-gray-600")}>
+                                    <Icon className="h-5 w-5" aria-hidden />
+                                </span>
+                                <span className="text-[13px] font-extrabold leading-tight text-gray-900 sm:text-[15px]">{REQUEST_TYPES[k].label}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+                <p className="px-1 text-[13px] text-gray-600">{REQUEST_TYPES[type].hint}</p>
+            </section>
+
+            {type === 'unregistered' ? (
+                <FormStep n={1} title="Customer and product" done={!missingUnregistered(unreg)}>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="space-y-1.5 text-sm font-semibold">Customer name *<Input value={unreg.customer_name} onChange={setU('customer_name')} autoCapitalize="words" autoComplete="off" enterKeyHint="next" className="h-12 rounded-xl text-base" /></label>
+                        <label className="space-y-1.5 text-sm font-semibold">Customer phone *<Input type="tel" value={unreg.customer_phone} onChange={setU('customer_phone')} inputMode="tel" autoComplete="off" maxLength={14} enterKeyHint="next" className="h-12 rounded-xl text-base" /></label>
+                        <label className="space-y-1.5 text-sm font-semibold">Product / design *
+                            <select value={unreg.product_name} onChange={setU('product_name')} className="h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base font-semibold sm:text-sm">
+                                <option value="">Choose the product</option>
+                                {brandProducts.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
+                            </select>
+                        </label>
+                        <label className="space-y-1.5 text-sm font-semibold">Fitting date (as on the bill) *<Input type="date" value={unreg.purchase_date} max={new Date().toISOString().slice(0, 10)} onChange={setU('purchase_date')} className="h-12 rounded-xl text-base" /></label>
+                        <label className="space-y-1.5 text-sm font-semibold">Car number<Input value={unreg.registration_number} onChange={setU('registration_number')} autoCapitalize="characters" autoComplete="off" enterKeyHint="next" className="h-12 rounded-xl text-base uppercase" /></label>
+                        <label className="space-y-1.5 text-sm font-semibold">Bill / invoice number<Input value={unreg.bill_no} onChange={setU('bill_no')} autoComplete="off" enterKeyHint="done" className="h-12 rounded-xl text-base" /></label>
+                    </div>
+                </FormStep>
+            ) : (
             <FormStep n={1} title="Warranty" done={!!w}
                 action={w && <button type="button" onClick={() => setW(null)} className="h-10 rounded-lg px-3 text-sm font-semibold text-orange-700 hover:bg-orange-50">Change</button>}>
                 {/* Once a warranty is chosen the list folds away, so the form is right below it on a phone. */}
@@ -386,7 +520,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
                         <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
                                 <p className="text-sm font-bold text-gray-900">Search results, all stores</p>
-                                <button type="button" onClick={() => setFound(null)} className="text-sm font-semibold text-orange-700 hover:underline">Back to your list</button>
+                                <button type="button" onClick={() => setFound(null)} className="text-sm font-semibold text-orange-700 hover:underline">{forStore ? "Back to the store's list" : 'Back to your list'}</button>
                             </div>
                             {!found.length && <p className="text-sm text-gray-500">No warranty found. Check the number and try again.</p>}
                             {found.map(pickRow)}
@@ -394,12 +528,12 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
                     ) : (
                         <div className="space-y-2">
                             <p className="text-sm font-bold text-gray-900">
-                                Your store's approved warranties{own ? ` · ${needle ? `${shownOwn.length} of ${own.length}` : own.length}` : ''}
+                                {forStore ? `${forStore.name}'s approved warranties` : "Your store's approved warranties"}{own ? ` · ${needle ? `${shownOwn.length} of ${own.length}` : own.length}` : ''}
                             </p>
                             {own === null ? <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-orange-600" /></div>
                                 : !shownOwn.length ? (
                                     <p className="text-sm text-gray-500">
-                                        {own.length ? 'None of your warranties match.' : 'No approved warranties at your store yet.'} Fitted somewhere else? Type the phone, UID or car number and press Search all stores.
+                                        {own.length ? (forStore ? "None of the store's warranties match." : 'None of your warranties match.') : (forStore ? 'No approved warranties at this store yet.' : 'No approved warranties at your store yet.')} Fitted somewhere else? Type the phone, UID or car number and press Search all stores.
                                     </p>
                                 ) : (
                                     <div className="space-y-2 sm:max-h-[420px] sm:overflow-y-auto sm:pr-1">{shownOwn.slice(0, 100).map(pickRow)}</div>
@@ -409,6 +543,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
                     )}
                 </>}
             </FormStep>
+            )}
 
             {w && (
                 <>
@@ -419,17 +554,27 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel }: { onBack: () =
                         <ProblemPicker options={options} value={problem} onChange={setProblem} />
                         <Textarea value={description} onChange={e => setDescription(e.target.value)} rows={3} className="rounded-xl"
                             placeholder={NEEDS_DESCRIPTION.includes(problem) ? 'Describe the problem (needed)' : 'What the customer says (optional)'} />
+                        {type === 'chargeable' && (
+                            <label className={cn("flex min-h-[52px] cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-bold text-gray-900", agreed ? "bg-emerald-50" : "border-2 border-orange-300 bg-orange-50")}>
+                                <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="h-5 w-5 accent-orange-600" />
+                                The customer has agreed to pay
+                            </label>
+                        )}
                     </FormStep>
                     {/* All the photos in one place: the seat cover and the problem, then the vehicle (30 Nov). */}
-                    <FormStep n={4} title="Photos" note="At least one photo of the problem" done={photoCount > 0}>
+                    <FormStep n={4} title="Photos" note="The bill and at least one photo of the problem" done={photoCount > 0 && billCount > 0}>
+                        <div className="space-y-1.5">
+                            <p className="text-sm font-semibold">Bill / invoice *</p>
+                            <FilePicker files={bill} onChange={setBill} max={1} label="Add bill" hint="The date on it readable." />
+                        </div>
                         <div className="space-y-1.5">
                             <p className="text-sm font-semibold">{w.product_type === "seat-cover" ? "Seat cover and the problem *" : "The problem *"}</p>
                             <FilePicker files={media} onChange={setMedia} max={6} hint="A close-up of the problem and one of the whole seat or part." />
                         </div>
                         <VehiclePhoto files={vehiclePhoto} onChange={setVehiclePhoto} />
                     </FormStep>
-                    <FormStep n={5} title="Your remarks for the plant" done={!!remarks.trim()}>
-                        <Textarea value={remarks} onChange={e => setRemarks(e.target.value)} rows={3} className="rounded-xl" placeholder="What you checked and what is needed" />
+                    <FormStep n={5} title={forStore ? 'Head office remarks' : 'Your remarks for the plant'} done={!!remarks.trim()}>
+                        <Textarea value={remarks} onChange={e => setRemarks(e.target.value)} rows={3} className="rounded-xl" placeholder={forStore ? 'Who asked for it and what is needed' : 'What you checked and what is needed'} />
                     </FormStep>
                     <div className="hidden sm:flex justify-end">{sendButton}</div>
                     <MobileActionBar>{sendButton}</MobileActionBar>

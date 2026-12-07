@@ -891,6 +891,10 @@ async function runMigrations() {
     for (const col of ['vehicle', 'verification', 'hold_info', 'consent', 'plan_info', 'fitted', 'change_request']) {
       await addColumn('warranty_claims', col, `${col} JSON NULL`);
     }
+    // What the store asked for (warranty / chargeable / not registered), the bill
+    // photo every request carries, and the customer's agreement to pay (7 Dec 2026).
+    await addColumn('warranty_claims', 'request_type', "request_type VARCHAR(16) NOT NULL DEFAULT 'warranty'");
+    for (const col of ['bill', 'charge_agreed']) await addColumn('warranty_claims', col, `${col} JSON NULL`);
 
     // Approvals (7 Dec 2026): admin actions that need sign-off wait here until approved.
     await ensureApprovalTables(pool);

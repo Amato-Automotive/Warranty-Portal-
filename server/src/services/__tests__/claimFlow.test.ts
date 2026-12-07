@@ -325,3 +325,21 @@ test("the store verifying, or the plant editing, can set or change the perforati
     const kept = ok(applyClaimAction(claim({ status: "review", vehicle: { make: "Hyundai", model: "Creta", airbags: "with", major_colour: "Black", perforation: "A1 Perfo" } }), "edit", { actor: "admin", rights: ["edit"] }, { vehicle_model: "Venue", note: "Model fix" }));
     assert.equal(kept.vehicle?.perforation, "A1 Perfo");
 });
+
+test('a chargeable request the customer agreed to when raised skips the second agreement', () => {
+    const agreed = { at: '2026-12-07T06:00:00.000Z', by: 'Store' };
+    const v = ok(applyClaimAction(claim({ request_type: 'chargeable', charge_agreed: agreed }), 'verify', store, {}));
+    const a = ok(applyClaimAction(v, 'approve', anuka, { outcome: 'send_material', charge: 'chargeable' }));
+    assert.equal(a.status, 'plan');
+    assert.equal(a.consent?.agreed, true);
+    assert.equal(a.consent?.by, 'store');
+    /* The plant can still make it free of cost, and back to chargeable keeps the agreement. */
+    const foc = ok(applyClaimAction(a, 'edit', anuka, { charge: 'foc', note: 'Covered after all' }));
+    assert.equal(foc.status, 'plan');
+    assert.equal(foc.consent, null);
+    const back = ok(applyClaimAction(foc, 'edit', anuka, { charge: 'chargeable', note: 'Customer damage' }));
+    assert.equal(back.status, 'plan');
+    assert.equal(back.consent?.agreed, true);
+    /* Without the agreement, chargeable still waits for the customer. */
+    assert.equal(approved('chargeable').status, 'consent');
+});

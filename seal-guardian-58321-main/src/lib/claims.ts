@@ -22,10 +22,27 @@ export interface ClaimHistory {
 
 export interface Vehicle { material?: string | null; component?: string | null; component_remarks?: string | null; perforation?: string | null; make: string; model: string; year?: number | null; airbags: 'with' | 'sab' | 'without' | null; major_colour?: string | null; minor_colour?: string | null; photo?: string | null }
 
+/**
+ * What the store asked for (7 Dec 2026): a warranty claim (the plant decides
+ * the charge), a chargeable request (the customer pays), or a claim with no
+ * warranty on the portal (the bill is the proof). Mirrors the server.
+ */
+export type RequestType = 'warranty' | 'chargeable' | 'unregistered';
+export const REQUEST_TYPES: Record<RequestType, { label: string; hint: string; tag: string }> = {
+    warranty: { label: 'Warranty claim', hint: 'The plant decides free of cost or chargeable', tag: 'bg-emerald-100 text-emerald-800' },
+    chargeable: { label: 'Chargeable', hint: 'The customer will pay. Any issue, also out of warranty', tag: 'bg-orange-100 text-orange-800' },
+    unregistered: { label: 'Not registered', hint: 'No warranty on the portal. The bill is the proof', tag: 'bg-amber-100 text-amber-800' },
+};
+
 export interface Claim {
     id: number;
     claim_no: string;
     kind: ClaimKind;
+    request_type?: RequestType | null;
+    /** The bill / invoice photo the store added, and its number for a claim with no registered warranty. */
+    bill?: { photo: string; number: string | null } | null;
+    /** A chargeable request: the customer agreed to pay when it was raised. */
+    charge_agreed?: { at: string; by: string | null } | null;
     warranty_uid: string;
     store_id: string | null;
     store_name?: string | null;
@@ -47,6 +64,8 @@ export interface Claim {
         car: string | null; registration_number: string | null; warranty_type: string; cover_start: string | null; cover_end: string | null; fitted_store: string | null;
         /** A row brought in from the plant's production sheet: its depot, row and FOC note. */
         source?: string; depot?: string | null; sheet_row?: number; foc_note?: string | null; mode?: string | null;
+        /** No registered warranty: the date and number on the bill. */
+        bill_date?: string | null; bill_no?: string | null;
     } | null;
     status: ClaimStatus;
     status_text: string;

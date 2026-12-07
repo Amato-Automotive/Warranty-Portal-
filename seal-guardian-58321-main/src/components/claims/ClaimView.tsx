@@ -9,7 +9,13 @@ import { LabeledPhotos } from "@/components/claims/RegistrationPanel";
 import { MediaGrid, mediaItems } from "@/components/claims/ClaimParts";
 import { DownloadAll } from "@/components/claims/PhotoViewer";
 import { CopyBtn, nodeText } from "@/components/claims/CopyButtons";
-import { guessMaterial, useClaimMaterials, decisionText, day, HOLD_REASONS, REJECT_REASONS, STATUS, trackerSteps, vehicleText, type Claim } from "@/lib/claims";
+import { guessMaterial, useClaimMaterials, decisionText, day, HOLD_REASONS, REJECT_REASONS, REQUEST_TYPES, STATUS, trackerSteps, vehicleText, type Claim } from "@/lib/claims";
+
+/** The kind of request as a tag: shown only for a chargeable request or one with no registered warranty. */
+export const RequestTag = ({ c }: { c: Pick<Claim, 'request_type'> }) => {
+    const t = c.request_type && c.request_type !== 'warranty' ? REQUEST_TYPES[c.request_type] : null;
+    return t ? <span className={cn("rounded-full px-2.5 py-0.5 text-[11px] font-extrabold", t.tag)}>{t.label}</span> : null;
+};
 
 type Who = 'store' | 'customer' | 'admin';
 
@@ -49,6 +55,7 @@ export const StatusHero = ({ c, who }: { c: Claim; who: Who }) => {
             <div className="min-w-0 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs sm:text-sm font-bold text-gray-600">{c.claim_no} · {c.kind === 'alteration' ? 'Alteration' : 'Warranty claim'}</span>
+                    <RequestTag c={c} />
                     {mine && <span className={cn("rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white", pill)}>Your step</span>}
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-black leading-tight text-gray-900">{STATUS[c.status]?.[who] ?? c.status_text}</h1>
@@ -138,6 +145,11 @@ export const CompareTable = ({ c, who }: { c: Claim; who: Who }) => {
     const s = c.snapshot;
     const inside = who !== 'customer';
     const [sheet, setSheet] = useState(false);
+    /* The bill and the vehicle, each named, before the problem's photos. */
+    const labelled = [
+        ...(c.bill?.photo ? [{ label: 'Bill / invoice', url: c.bill.photo }] : []),
+        ...(c.vehicle?.photo ? [{ label: 'Vehicle', url: c.vehicle.photo }] : []),
+    ];
     // The colours have rows of their own.
     const claimCar = c.vehicle ? vehicleText({ ...c.vehicle, major_colour: null, minor_colour: null }) : null;
     const carDiffers = Boolean(r?.car && c.vehicle?.model && !r.car.toLowerCase().includes(c.vehicle.model.toLowerCase()));
@@ -188,6 +200,12 @@ export const CompareTable = ({ c, who }: { c: Claim; who: Who }) => {
                 <span className="px-3 sm:px-4 py-2 text-gray-500">{who === 'customer' ? 'When fitted' : 'At registration'}</span>
                 <span className="px-3 sm:px-4 py-2 text-orange-700 border-l border-gray-200 sm:border-l-0">{who === 'customer' ? 'What you sent' : 'In this claim'}</span>
             </div>
+            {(c.request_type === 'unregistered' || c.charge_agreed) && (
+                <div className="space-y-1 border-t border-gray-200 bg-amber-50 px-3 sm:px-4 py-2.5 text-sm">
+                    {c.request_type === 'unregistered' && <p className="font-semibold text-amber-900">No warranty on the portal: check the bill{c.snapshot?.bill_date ? ` · fitted ${day(c.snapshot.bill_date)} as on the bill` : ''}{c.bill?.number ? ` · bill no. ${c.bill.number}` : ''}</p>}
+                    {c.charge_agreed && <p className="font-semibold text-orange-900">Chargeable request: the customer agreed to pay when it was raised</p>}
+                </div>
+            )}
             {/* The photos first, side by side. */}
             <div className="grid grid-cols-2 sm:grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)] border-t border-gray-200">
                 <span className="col-span-2 sm:col-span-1 px-3 sm:px-4 pt-2 sm:py-2.5 text-[11px] sm:text-sm font-bold sm:font-semibold text-gray-500 sm:text-gray-600">Photos</span>
@@ -196,10 +214,10 @@ export const CompareTable = ({ c, who }: { c: Claim; who: Who }) => {
                     {inside && r?.photos.length ? <div className="mt-2"><DownloadAll items={r.photos.map(p => ({ ...p, claimId: c.id }))} /></div> : null}
                 </div>
                 <div className="p-2 sm:p-3 min-w-0 border-l border-gray-200 sm:border-l-0">
-                    {c.vehicle?.photo && <LabeledPhotos photos={[{ label: 'Vehicle', url: c.vehicle.photo }]} claimId={c.id} className="mb-2 grid-cols-2 sm:grid-cols-3" />}
-                    {c.media?.length ? <MediaGrid urls={c.media} claimId={c.id} className="grid-cols-2 sm:grid-cols-3" /> : !c.vehicle?.photo && dash}
-                    {inside && (c.media?.length || c.vehicle?.photo) ? (
-                        <div className="mt-2"><DownloadAll items={[...(c.vehicle?.photo ? [{ url: c.vehicle.photo, label: 'Vehicle', claimId: c.id }] : []), ...mediaItems(c.media ?? [], c.id)]} /></div>
+                    {labelled.length > 0 && <LabeledPhotos photos={labelled} claimId={c.id} className="mb-2 grid-cols-2 sm:grid-cols-3" />}
+                    {c.media?.length ? <MediaGrid urls={c.media} claimId={c.id} className="grid-cols-2 sm:grid-cols-3" /> : !labelled.length && dash}
+                    {inside && (c.media?.length || labelled.length) ? (
+                        <div className="mt-2"><DownloadAll items={[...labelled.map(p => ({ ...p, claimId: c.id })), ...mediaItems(c.media ?? [], c.id)]} /></div>
                     ) : null}
                 </div>
             </div>
