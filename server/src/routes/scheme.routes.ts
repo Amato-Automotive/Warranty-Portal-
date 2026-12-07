@@ -78,6 +78,7 @@ router.put('/admin/:id/buy-more/invoices/:invoiceId', ...write, SchemeController
 // The Thailand scheme (24 Nov 2026 invoices): its list, and moving invoices to and from Buy More Get More.
 router.get('/admin/:id/thailand', ...read, SchemeController.adminThailand);
 router.post('/admin/:id/thailand/move', ...write, SchemeController.adminThailandMove);
+router.post('/admin/:id/thailand/invoices', ...write, entryFiles, SchemeController.adminThailandAdd);
 router.put('/admin/:id/buy-more/free-sets/:claimId', ...write, SchemeController.adminBuyMoreFreeSet);
 router.get('/admin/:id/buy-more/distributors/:distributorId', ...read, SchemeController.adminDistributorStores);
 router.put('/admin/:id/buy-more/distributors/:distributorId', ...write, SchemeController.adminDistributorStoresSave);

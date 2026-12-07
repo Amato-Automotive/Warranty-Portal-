@@ -192,7 +192,8 @@ function DistributorsRanking({ rows, schemeId, onChanged }: { rows: AdminBuyMore
  * in the sets; the admin picks the store, who it came from, and whether it is
  * approved now or goes to the review queue.
  */
-function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone }: { schemeId: string; stores: AdminBuyMoreStore[]; products: string[]; preset: string | null; onClose: () => void; onDone: () => Promise<unknown> }) {
+/** Head office adds an invoice for a store; `thailand` puts it straight in the Thailand scheme instead of Buy More (7 Dec 2026). */
+export function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone, thailand = false }: { schemeId: string; stores: AdminBuyMoreStore[]; products: string[]; preset: string | null; onClose: () => void; onDone: () => Promise<unknown>; thailand?: boolean }) {
     const [storeId, setStoreId] = useState<string | null>(preset);
     const [find, setFind] = useState("");
     const [from, setFrom] = useState("");
@@ -210,8 +211,9 @@ function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone }
         form.append("store_id", storeId!);
         if (from) form.append("distributor_id", from);
         form.append("approve", approve ? "1" : "0");
-        await api.post(`/schemes/admin/${schemeId}/buy-more/invoices`, form, { headers: { "Content-Type": "multipart/form-data" } });
-        return approve ? `Added and approved for ${store?.store_name}` : `Added to the review queue for ${store?.store_name}`;
+        await api.post(`/schemes/admin/${schemeId}/${thailand ? "thailand" : "buy-more"}/invoices`, form, { headers: { "Content-Type": "multipart/form-data" } });
+        const where = thailand ? " in the Thailand scheme" : "";
+        return approve ? `Added and approved for ${store?.store_name}${where}` : `Added${where} to review for ${store?.store_name}`;
     };
 
     const extra = (
@@ -223,7 +225,7 @@ function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone }
                         <span className="min-w-0 text-sm">
                             <span className="block font-semibold text-slate-900">{store.store_name}</span>
                             <span className="block text-xs text-slate-500">{[store.store_code, store.city, store.state].filter(Boolean).join(" · ")}</span>
-                            <span className="block text-xs text-slate-600">Available now {store.eligibility.total} · waiting {store.waiting_sets}</span>
+                            {!thailand && <span className="block text-xs text-slate-600">Available now {store.eligibility.total} · waiting {store.waiting_sets}</span>}
                         </span>
                         <button type="button" className="shrink-0 text-xs font-semibold text-orange-700 hover:underline" onClick={() => pick(null)}>Change</button>
                     </div>
@@ -257,7 +259,7 @@ function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone }
                 </label>
             )}
             <label className="flex items-center justify-between gap-3">
-                <span><span className="block text-sm font-semibold text-slate-900">Approve now</span><span className="block text-xs text-slate-500">{approve ? "The sets count straight away" : "It goes to Invoices to review"}</span></span>
+                <span><span className="block text-sm font-semibold text-slate-900">Approve now</span><span className="block text-xs text-slate-500">{thailand ? (approve ? "Approved in the Thailand scheme" : "Waits in the Thailand tab to be checked") : approve ? "The sets count straight away" : "It goes to Invoices to review"}</span></span>
                 <Switch checked={approve} onCheckedChange={setApprove} aria-label="Approve now" />
             </label>
         </div>
@@ -265,12 +267,12 @@ function AdminAddInvoice({ schemeId, stores, products, preset, onClose, onDone }
 
     return (
         <InvoiceForm open schemeId={schemeId} products={products} again={null} onClose={onClose} onDone={onDone}
-            title={store ? `Add an invoice for ${store.store_name}` : "Add an invoice for a store"}
+            title={thailand ? (store ? `Add a Thailand scheme invoice for ${store.store_name}` : "Add a Thailand scheme invoice") : store ? `Add an invoice for ${store.store_name}` : "Add an invoice for a store"}
             extra={extra} extraReady={Boolean(store)} submit={submit} sendLabel={approve ? "Add and approve" : "Add to review"} />
     );
 }
 
-type Review = (inv: AdminBuyMoreInvoice, status: "approved" | "rejected" | "pending", sets: Sets, note: string) => Promise<boolean>;
+export type Review = (inv: AdminBuyMoreInvoice, status: "approved" | "rejected" | "pending", sets: Sets, note: string) => Promise<boolean>;
 
 /** The invoice being reviewed: the file on one side, the sets and the decision on the other. */
 /* ---------- sorting and a date range for the invoice lists ---------- */
@@ -384,7 +386,9 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
  * approve or reject beside the file, then the decided ones to look at or undo.
  * Approving moves on to the store's next waiting invoice.
  */
-function StoreInvoices({ store, invoices, startId, onReview, onClose }: { store: AdminBuyMoreStore; invoices: AdminBuyMoreInvoice[]; startId: string | null; onReview: Review; onClose: () => void }) {
+/** The store in the window's heading; a Buy More store also shows its balance (the Thailand tab has none). */
+type StoreHead = Pick<AdminBuyMoreStore, "store_name" | "store_code" | "city"> & Partial<AdminBuyMoreStore>;
+export function StoreInvoices({ store, invoices, startId, onReview, onClose }: { store: StoreHead; invoices: AdminBuyMoreInvoice[]; startId: string | null; onReview: Review; onClose: () => void }) {
     const order = useMemo(() => [
         ...invoices.filter(i => i.status === "pending").sort((a, b) => a.created_at.localeCompare(b.created_at)),
         ...invoices.filter(i => i.status !== "pending").sort((a, b) => b.created_at.localeCompare(a.created_at)),
@@ -412,7 +416,7 @@ function StoreInvoices({ store, invoices, startId, onReview, onClose }: { store:
                 <DialogHeader>
                     <DialogTitle className="pr-8 text-lg font-black">{store.store_name}</DialogTitle>
                     <DialogDescription>
-                        {[store.store_code, store.city].filter(Boolean).join(" · ")} · available {store.eligibility.total} · {waiting ? `${waiting} invoice${waiting === 1 ? "" : "s"} waiting` : "nothing waiting"}
+                        {[store.store_code, store.city, store.eligibility ? `available ${store.eligibility.total}` : null].filter(Boolean).join(" · ")} · {waiting ? `${waiting} invoice${waiting === 1 ? "" : "s"} waiting` : "nothing waiting"}
                     </DialogDescription>
                 </DialogHeader>
                 {!inv ? <p className="py-10 text-center text-sm text-slate-500">No invoices yet.</p> : (
@@ -424,7 +428,7 @@ function StoreInvoices({ store, invoices, startId, onReview, onClose }: { store:
                                 <Button variant="outline" size="icon" className="h-8 w-8" disabled={at >= order.length - 1} aria-label="Next invoice" onClick={() => setCurId(order[at + 1].id)}><ChevronRight className="h-4 w-4" /></Button>
                             </span>
                         </div>
-                        {inv.status === "pending" ? <ReviewPanel key={inv.id} inv={inv} store={store} onReview={decide} /> : (
+                        {inv.status === "pending" ? <ReviewPanel key={inv.id} inv={inv} store={store.available ? store as AdminBuyMoreStore : undefined} onReview={decide} /> : (
                             <div className="grid gap-4 lg:grid-cols-2">
                                 <Preview key={inv.id} files={inv.files} />
                                 <div className="space-y-3">
