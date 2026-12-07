@@ -105,3 +105,15 @@ describe('POSM dispatch history', () => {
         assert.equal(readStatus('DISPATCH'), 'Not updated');
     });
 });
+
+test('plantBrand: one spelling per brand, blanks from the store', async () => {
+    const { plantBrand } = await import('../posmHistory.js');
+    for (const t of ['AUTOCRUZE', 'AUTOCURZE', 'AUTO CRUZE', 'autocruze ', 'AC']) assert.deepEqual(plantBrand(t, 'AF'), { brand: 'AUTOCRUZE', from: 'sheet' }, t);
+    for (const t of ['AUTOFORM', 'AUTOFORM, SIGNATURE', 'AUTOFORM, EMPORIO', 'AF']) assert.deepEqual(plantBrand(t, 'AC'), { brand: 'AUTOFORM', from: 'sheet' }, t);
+    assert.deepEqual(plantBrand('AF/AC', 'AF'), { brand: 'AF/AC', from: 'sheet' });
+    assert.deepEqual(plantBrand('', 'AF'), { brand: 'AUTOFORM', from: 'store' });
+    assert.deepEqual(plantBrand(null, 'AC'), { brand: 'AUTOCRUZE', from: 'store' });
+    assert.deepEqual(plantBrand('DOBLE', 'AF'), { brand: 'AUTOFORM', from: 'store' });
+    assert.deepEqual(plantBrand('', 'AFAC'), { brand: null, from: null });
+    assert.deepEqual(plantBrand('', null), { brand: null, from: null });
+});
