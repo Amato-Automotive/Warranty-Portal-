@@ -764,7 +764,7 @@ async function distributorMayAdd(schemeId: string, distributorId: string) {
  * that sent it (or that the admin says it came from). `admin` is set when head
  * office adds it; `approve` then saves it already approved.
  */
-async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, storeId: string, addedBy: string | null, admin?: { approve: boolean }) {
+async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, storeId: string, addedBy: string | null, admin?: { approve: boolean; thailand?: boolean }) {
     const files = (uploadedFiles(req).invoice ?? []);
     const allowed = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf'];
     const bad = files.find(f => !allowed.includes(f.ext) || f.size > 10 * 1024 * 1024);
@@ -787,14 +787,42 @@ async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, store
     const id = uuidv4();
     const user = (req as any).user;
     const approved = Boolean(admin?.approve);
+    /* Head office adding a Thailand scheme invoice: it goes straight to the Thailand scheme, never into Buy More (7 Dec 2026). */
+    const thailand = Boolean(admin?.thailand);
     await db.execute(
-        `INSERT INTO scheme_buy_invoices (id, scheme_id, store_id, invoice_no, invoice_date, files, sets, read_sets, added_by_distributor_id, added_by_admin_id, added_by_admin_name, status, reviewed_by, reviewed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${approved ? 'NOW()' : 'NULL'})`,
+        `INSERT INTO scheme_buy_invoices (id, scheme_id, store_id, invoice_no, invoice_date, files, sets, read_sets, added_by_distributor_id, added_by_admin_id, added_by_admin_name, status, reviewed_by, reviewed_at, track, track_note, track_by_name, track_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${approved ? 'NOW()' : 'NULL'}, ?, ?, ?, ${thailand ? 'NOW()' : 'NULL'})`,
         [id, scheme.id, storeId, invoice_no, invoice_date, JSON.stringify(files), JSON.stringify(sets), req.body?.read_sets ? JSON.stringify(readSets(req.body.read_sets)) : null, addedBy,
-            admin ? (user?.id ?? null) : null, admin ? String(user?.name ?? '').slice(0, 120) || null : null, approved ? 'approved' : 'pending', approved ? (user?.id ?? null) : null]
+            admin ? (user?.id ?? null) : null, admin ? String(user?.name ?? '').slice(0, 120) || null : null, approved ? 'approved' : 'pending', approved ? (user?.id ?? null) : null,
+            thailand ? 'thailand' : null, thailand ? 'Added to the Thailand scheme by head office' : null, thailand ? (String(user?.name ?? '').slice(0, 120) || null) : null]
     );
-    if (admin) log(req, 'SCHEME_BUY_INVOICE_ADDED_BY_ADMIN', scheme, { invoice_id: id, store_id: storeId, invoice_no, invoice_date, sets, distributor_id: addedBy, approved });
+    if (admin) log(req, 'SCHEME_BUY_INVOICE_ADDED_BY_ADMIN', scheme, { invoice_id: id, store_id: storeId, invoice_no, invoice_date, sets, distributor_id: addedBy, approved, thailand });
     res.json({ success: true, id, status: approved ? 'approved' : 'pending' });
+}
+
+/** Head office adds an invoice for a store on Option 2; `thailand` puts it in the Thailand scheme instead of Buy More. */
+async function adminAddInvoice(req: Request, res: Response, thailand: boolean) {
+    try {
+        const scheme = await loadScheme(req.params.id);
+        if (!scheme || !isSellMore(scheme.id) || scheme.status === 'draft') return res.status(404).json({ error: 'Scheme not found' });
+        const storeId = String(req.body?.store_id ?? '');
+        const [[p]]: any = await db.execute(
+            'SELECT sp.terms, vd.user_id FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id WHERE sp.scheme_id = ? AND sp.store_id = ?',
+            [scheme.id, storeId]
+        );
+        if (!p || optionOf(json<any>(p.terms, {})) !== 'buy_more') return res.status(400).json({ error: 'This store is not on Buy More Get More' });
+        /* Credited to a distributor only if it is one of this store's distributors. */
+        const distributorId = String(req.body?.distributor_id ?? '').trim() || null;
+        if (distributorId) {
+            const [[m]]: any = await db.execute('SELECT 1 FROM franchise_distributors WHERE franchise_user_id = ? AND distributor_id = ? LIMIT 1', [p.user_id, distributorId]);
+            if (!m) return res.status(400).json({ error: "That distributor is not one of this store's distributors" });
+        }
+        const approve = ['1', 'true', 'yes'].includes(String(req.body?.approve ?? '').toLowerCase());
+        await saveBuyInvoice(req, res, scheme, storeId, distributorId, { approve, thailand });
+    } catch (error: any) {
+        console.error('[Schemes] admin buy more add:', error);
+        res.status(500).json({ error: 'Could not add the invoice' });
+    }
 }
 
 /** One store's own view: its choice, its warranty points and its category points (the ones its target is in) by day and month, each month's reward. */
@@ -1731,29 +1759,10 @@ export class SchemeController {
      * store's own invoice (period, no future date, the same number or file only
      * once). It can be saved approved straight away or left in the review queue.
      */
-    static async adminBuyMoreAdd(req: Request, res: Response) {
-        try {
-            const scheme = await loadScheme(req.params.id);
-            if (!scheme || !isSellMore(scheme.id) || scheme.status === 'draft') return res.status(404).json({ error: 'Scheme not found' });
-            const storeId = String(req.body?.store_id ?? '');
-            const [[p]]: any = await db.execute(
-                'SELECT sp.terms, vd.user_id FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id WHERE sp.scheme_id = ? AND sp.store_id = ?',
-                [scheme.id, storeId]
-            );
-            if (!p || optionOf(json<any>(p.terms, {})) !== 'buy_more') return res.status(400).json({ error: 'This store is not on Buy More Get More' });
-            /* Credited to a distributor only if it is one of this store's distributors. */
-            const distributorId = String(req.body?.distributor_id ?? '').trim() || null;
-            if (distributorId) {
-                const [[m]]: any = await db.execute('SELECT 1 FROM franchise_distributors WHERE franchise_user_id = ? AND distributor_id = ? LIMIT 1', [p.user_id, distributorId]);
-                if (!m) return res.status(400).json({ error: "That distributor is not one of this store's distributors" });
-            }
-            const approve = ['1', 'true', 'yes'].includes(String(req.body?.approve ?? '').toLowerCase());
-            await saveBuyInvoice(req, res, scheme, storeId, distributorId, { approve });
-        } catch (error: any) {
-            console.error('[Schemes] admin buy more add:', error);
-            res.status(500).json({ error: 'Could not add the invoice' });
-        }
-    }
+    static async adminBuyMoreAdd(req: Request, res: Response) { return adminAddInvoice(req, res, false); }
+
+    /** Head office adds an invoice straight to the Thailand scheme, for a store on Buy More Get More (same checks). */
+    static async adminThailandAdd(req: Request, res: Response) { return adminAddInvoice(req, res, true); }
 
     /**
      * Approve a redeem request, which uses up the sets (the admin may change how

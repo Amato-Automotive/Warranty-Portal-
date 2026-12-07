@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Loader2, Search } from "lucide-react";
+import { Download, Loader2, Plus, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,12 +8,15 @@ import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { cn, downloadCSV } from "@/lib/utils";
 import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
-import { SET_LABEL, setsLine, shortDay, stampDay, type BuyMoreInvoice } from "@/lib/sellMore";
+import { SET_LABEL, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreInvoice, type BuyMoreInvoice } from "@/lib/sellMore";
+import { AdminAddInvoice, StoreInvoices, type Review } from "./BuyMoreTab";
 
 /*
  * The Thailand scheme (invoices dated 24 Nov 2026). They all count in Buy More
  * Get More until the admin moves them here, one invoice or a whole store at a
  * time; a moved invoice leaves the store's Buy More balance. Moves can be undone.
+ * Since 7 Dec 2026 the admin also checks (approves / rejects) the invoices here
+ * and adds a Thailand invoice for a store directly.
  */
 
 type Track = "thailand" | "buy_more";
@@ -39,12 +42,17 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     const [move, setMove] = useState<{ ids: string[]; to: Track; title: string } | null>(null);
     const [note, setNote] = useState("");
     const [busy, setBusy] = useState(false);
+    /* Adding an invoice: the Buy More stores and products, fetched when the form opens. */
+    const [adding, setAdding] = useState(false);
+    const [bm, setBm] = useState<AdminBuyMore | null>(null);
+    /* One store's invoices open to check, at this invoice (null: its oldest waiting one). */
+    const [checking, setChecking] = useState<{ store: string; id: string | null } | null>(null);
 
     const load = useCallback(() => {
-        api.get(`/schemes/admin/${schemeId}/thailand`).then(r => setD(r.data))
+        return api.get(`/schemes/admin/${schemeId}/thailand`).then(r => setD(r.data))
             .catch(e => toast({ title: "Could not load the Thailand scheme", description: getErrorMessage(e, "Try again"), variant: "destructive" }));
     }, [schemeId, toast]);
-    useEffect(load, [load, refreshKey]);
+    useEffect(() => { load(); }, [load, refreshKey]);
 
     const inView = useMemo(() => (d?.invoices ?? []).filter(i => i.track === view), [d, view]);
     const shown = useMemo(() => {
@@ -57,6 +65,25 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
         for (const i of shown) m.set(i.store_id, [...(m.get(i.store_id) ?? []), i]);
         return [...m.values()];
     }, [shown]);
+
+    const openAdd = () => {
+        setAdding(true);
+        if (!bm) api.get(`/schemes/admin/${schemeId}/buy-more`).then(r => setBm(r.data))
+            .catch(e => { setAdding(false); toast({ title: "Could not load the stores", description: getErrorMessage(e, "Try again"), variant: "destructive" }); });
+    };
+    const review: Review = async (inv, st, sets, note) => {
+        try {
+            await api.put(`/schemes/admin/${schemeId}/buy-more/invoices/${inv.id}`, { status: st, sets, note });
+            await load();
+            toast({ title: st === "approved" ? "Approved" : st === "rejected" ? "Rejected" : "Moved back to waiting" });
+            return true;
+        } catch (e) {
+            toast({ title: "Could not update the invoice", description: getErrorMessage(e, "Try again"), variant: "destructive" });
+            return false;
+        }
+    };
+    /* The review window reads the Buy More invoice shape. */
+    const asReview = (i: ThailandInvoice): AdminBuyMoreInvoice => ({ ...i, added_by_admin: i.added_by_admin_name });
 
     if (!d) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
 
@@ -122,6 +149,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                     <option value="rejected">Rejected</option>
                 </select>
                 <Button variant="outline" size="sm" onClick={exportRows} disabled={!shown.length}><Download className="mr-1.5 h-4 w-4" />Export</Button>
+                <Button size="sm" className="bg-orange-500 font-bold hover:bg-orange-600" onClick={openAdd}><Plus className="mr-1 h-4 w-4" />Add invoice</Button>
             </div>
 
             {!stores.length ? (
@@ -130,6 +158,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                 const s = list[0];
                 const storeSets = sum(list);
                 const to: Track = view === "buy_more" ? "thailand" : "buy_more";
+                const waiting = list.filter(i => i.status === "pending").length;
                 return (
                     <div key={s.store_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-white">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 bg-slate-50/60 px-4 py-2.5">
@@ -141,7 +170,11 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                             {s.buy_more_requests > 0 && view === "buy_more" && (
                                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Has a Buy More redeem request</span>
                             )}
-                            <Button size="sm" variant="outline" className="ml-auto h-8 text-xs"
+                            <Button size="sm" className={cn("ml-auto h-8 text-xs", waiting ? "bg-emerald-600 hover:bg-emerald-700" : "")} variant={waiting ? "default" : "outline"}
+                                onClick={() => setChecking({ store: s.store_id, id: null })}>
+                                {waiting ? `Check invoices (${waiting} waiting)` : "View invoices"}
+                            </Button>
+                            <Button size="sm" variant="outline" className="h-8 text-xs"
                                 onClick={() => setMove({ ids: list.map(i => i.id), to, title: `${s.store_name}: ${list.length} invoice${list.length === 1 ? "" : "s"}` })}>
                                 {to === "thailand" ? "Move store to Thailand" : "Move store back to Buy More"}
                             </Button>
@@ -158,7 +191,11 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                                         <span className="block text-xs text-slate-500">{shortDay(i.invoice_date)} · {i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="mr-2 text-orange-700 underline">{f.name}</a>)}</span>
                                     </td>
                                     <td className="px-3 py-2"><span className="font-semibold tabular-nums">{total(i.sets)}</span><span className="block text-xs text-slate-500">{setsLine(i.sets, "Other")}</span></td>
-                                    <td className="px-3 py-2"><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", STATUS_TONE[i.status])}>{STATUS[i.status] ?? i.status}</span></td>
+                                    <td className="px-3 py-2">
+                                        <button type="button" onClick={() => setChecking({ store: s.store_id, id: i.id })} title={i.status === "pending" ? "Check this invoice" : "Open this invoice"}
+                                            className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold hover:ring-1 hover:ring-slate-300", STATUS_TONE[i.status])}>{STATUS[i.status] ?? i.status}</button>
+                                        {i.status === "pending" && <button type="button" onClick={() => setChecking({ store: s.store_id, id: i.id })} className="ml-1.5 text-[11px] font-semibold text-emerald-700 hover:underline">Check</button>}
+                                    </td>
                                     <td className="px-3 py-2 text-xs text-slate-600">{stampDay(String(i.created_at))}<span className="block text-slate-500">{sentBy(i)}</span>
                                         {i.track_at && <span className="block text-slate-500">Moved {stampDay(i.track_at)}{i.track_by_name ? ` by ${i.track_by_name}` : ""}{i.track_note ? `: ${i.track_note}` : ""}</span>}
                                     </td>
@@ -174,6 +211,16 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                     </div>
                 );
             })}
+
+            {checking && (() => {
+                const list = d.invoices.filter(i => i.store_id === checking.store && i.track === view);
+                if (!list.length) return null;
+                return <StoreInvoices key={checking.store} store={list[0]} invoices={list.map(asReview)} startId={checking.id} onReview={review} onClose={() => setChecking(null)} />;
+            })()}
+            {adding && (bm
+                ? <AdminAddInvoice thailand schemeId={schemeId} stores={bm.stores} products={bm.products ?? []} preset={null}
+                    onClose={() => setAdding(false)} onDone={async () => { setView("thailand"); await load(); }} />
+                : <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20"><Loader2 className="h-6 w-6 animate-spin text-white" /></div>)}
 
             <Dialog open={!!move} onOpenChange={o => { if (!o) { setMove(null); setNote(""); } }}>
                 <DialogContent>
