@@ -28,7 +28,7 @@ import { invalidateSessionState } from '../middleware/auth.js';
 import { storesOfAsm } from '../services/asmStores.js';
 import { attachRepeats, attachRangeRepeats, customerKey } from '../services/leadRepeat.service.js';
 import { lastSheetReport } from '../services/leadSheetImport.service.js';
-import { instaRoute, inSheet } from '../services/leadInstaRoute.js';
+import { instaRoute, inSheet, metaDayBounds } from '../services/leadInstaRoute.js';
 
 /**
  * The verified franchises in a state, with the ones the customer's own words
@@ -1403,7 +1403,7 @@ export class AsmController {
         try {
             const {
                 status, stage, source, asm_id, product, delivery, review, dateFrom, dateTo, q, limit,
-                forwarded_to, store, ivr_call, state, vehicle, offset, export: forExport, repeat, insta,
+                forwarded_to, store, ivr_call, state, vehicle, offset, export: forExport, repeat, insta, day,
             } = req.query as Record<string, string>;
             /*
              * The date range and the plain column filters narrow in SQL.
@@ -1437,13 +1437,24 @@ export class AsmController {
              * lead after 18:30 onto the next day. Both bounds are inclusive,
              * which is what a person picking two dates means.
              */
-            if (dateFrom) {
-                where.push("DATE(l.created_at) >= ?");
-                params.push(dateFrom);
-            }
-            if (dateTo) {
-                where.push("DATE(l.created_at) <= ?");
-                params.push(dateTo);
+            /*
+             * Or, with day=meta, on the Insta sheet's own day: 10:30 AM to
+             * 10:30 AM IST (leadInstaRoute.metaDayBounds), so the Instagram
+             * count for a day matches the sheet's.
+             */
+            if (day === 'meta') {
+                const bounds = metaDayBounds(dateFrom, dateTo);
+                if (bounds.from) { where.push('l.created_at >= ?'); params.push(bounds.from); }
+                if (bounds.to) { where.push('l.created_at < ?'); params.push(bounds.to); }
+            } else {
+                if (dateFrom) {
+                    where.push("DATE(l.created_at) >= ?");
+                    params.push(dateFrom);
+                }
+                if (dateTo) {
+                    where.push("DATE(l.created_at) <= ?");
+                    params.push(dateTo);
+                }
             }
 
             /*
