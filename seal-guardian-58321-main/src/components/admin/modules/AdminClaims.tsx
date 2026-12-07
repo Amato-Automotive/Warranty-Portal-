@@ -15,7 +15,7 @@ function useWide() {
     }, []);
     return wide;
 }
-import { ChevronLeft, Columns3, Copy, Eye, FileSpreadsheet, Car, Layers, ListChecks, Loader2, Pencil, Phone, RefreshCw, Search, Settings, Truck, Undo2, X, CircleDot } from "lucide-react";
+import { ChevronLeft, Columns3, Copy, FilePlus2, Eye, FileSpreadsheet, Car, Layers, ListChecks, Loader2, Pencil, Phone, RefreshCw, Search, Settings, Truck, Undo2, X, CircleDot } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,11 +29,12 @@ import { cn, formatToIST } from "@/lib/utils";
 import { CopyBtn, CopyTd, nodeText, rowText, sheetText } from "@/components/claims/CopyButtons";
 import { ClaimComponentList, ClaimVehicleList } from "@/components/admin/modules/ClaimVehicleList";
 import { ClaimNameList } from "@/components/admin/modules/ClaimNameList";
-import { decisionText, day, DEFAULT_COURIERS, DEFAULT_PERFORATIONS, forgetClaimsLive, guessMaterial, useClaimCouriers, HOLD_REASONS, useClaimMaterials, useClaimComponents, type ComponentGroup, PROBLEMS, REJECT_REASONS, vehicleText, type Claim, type ClaimStatus, type PlantRight } from "@/lib/claims";
+import { decisionText, day, DEFAULT_COURIERS, DEFAULT_PERFORATIONS, forgetClaimsLive, guessMaterial, useClaimCouriers, HOLD_REASONS, useClaimMaterials, useClaimComponents, type ComponentGroup, PROBLEMS, REJECT_REASONS, REQUEST_TYPES, type RequestType, vehicleText, type Claim, type ClaimStatus, type PlantRight } from "@/lib/claims";
 import { ChangeRequestBox } from "@/components/claims/ClaimChange";
-import { CompareTable, StageDates } from "@/components/claims/ClaimView";
+import { CompareTable, RequestTag, StageDates } from "@/components/claims/ClaimView";
 import { ClaimStatusPill, ClaimSummary, ClaimTimeline, MediaGrid, ChoiceRow, InfoRows, ProblemPicker, VehicleFields, EMPTY_VEHICLE, vehicleValueOf, type VehicleValue } from "@/components/claims/ClaimParts";
 import { PlantTeam } from "@/components/admin/claims/PlantTeam";
+import { RaiseForStore } from "@/components/admin/claims/RaiseForStore";
 import { SheetSync } from "@/components/admin/claims/SheetSync";
 import { SheetColumns, useClaimSheetColumns } from "@/components/admin/claims/SheetColumns";
 import { labelOfColumn, type ClaimColumnKey } from "@/lib/claimSheetColumns";
@@ -194,7 +195,7 @@ const decideStart = (c: Claim, current = false): Record<string, string> => {
     return {
         choice: !current ? '' : d?.outcome === 'reject' ? 'reject' : d ? 'approve' : '',
         outcome: d && d.outcome !== 'reject' ? d.outcome : 'send_material',
-        charge: d?.charge ?? (c.kind === 'alteration' ? 'chargeable' : 'foc'),
+        charge: d?.charge ?? (c.kind === 'alteration' || c.request_type === 'chargeable' ? 'chargeable' : 'foc'),
         item: d?.item ?? '', remarks: d && d.outcome !== 'reject' ? d.remarks ?? '' : '',
         reason: d?.outcome === 'reject' ? d.reason ?? '' : '', note: d?.outcome === 'reject' ? d.remarks ?? '' : '', change_reason: '',
     };
@@ -359,9 +360,13 @@ const BrandTag = ({ b }: { b?: string | null }) => b ? (
 ) : null;
 
 /** Where a claim came from: the production sheet, or raised in the portal. */
-function SourceTag({ c }: { c: { raised_via?: string } }) {
+function SourceTag({ c }: { c: { raised_via?: string; request_type?: RequestType | null } }) {
     const sheet = c.raised_via === 'sheet';
-    return <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", sheet ? "bg-teal-100 text-teal-800" : "bg-orange-100 text-orange-800")}>{sheet ? 'Sheet' : 'Portal'}</span>;
+    return <>
+        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", sheet ? "bg-teal-100 text-teal-800" : "bg-orange-100 text-orange-800")}>{sheet ? 'Sheet' : 'Portal'}</span>
+        {/* A chargeable request, or a claim with no registered warranty (7 Dec 2026). */}
+        <RequestTag c={c} />
+    </>;
 }
 
 /** The store as the claim names it: a sheet row's PARTY NAME, else the portal store. */
@@ -372,7 +377,9 @@ export const AdminClaims = () => {
     const { toast } = useToast();
     const { user } = useAuth() as any;
     // The team is run by super admins, who alone can change admin access.
-    const [tab, setTab] = useState<'claims' | 'team' | 'sheets' | 'materials' | 'components' | 'vehicles' | 'couriers' | 'perforations'>('claims');
+    const [tab, setTab] = useState<'claims' | 'team' | 'sheets' | 'materials' | 'components' | 'vehicles' | 'couriers' | 'perforations' | 'raise'>('claims');
+    /* "Claims: raise for a store" (Admin Access), or a super admin. */
+    const canRaise = Boolean(user?.isSuperAdmin || user?.permissions?.claims_raise?.write);
     const materials = useClaimMaterials(tab);
     const components = useClaimComponents(tab);
     const couriers = useClaimCouriers(tab);
@@ -396,6 +403,7 @@ export const AdminClaims = () => {
     const [brand, setBrand] = useState('');
     const [depots, setDepots] = useState<{ value: string; name: string; n: number }[]>([]);
     const [charge, setCharge] = useState('');
+    const [requestType, setRequestType] = useState('');
     const [range, setRange] = useState('all');
     const [from, setFrom] = useState('');
     const [to, setTo] = useState('');
@@ -429,7 +437,7 @@ export const AdminClaims = () => {
             const k = CARDS[card];
             const status = k.key === 'change' ? 'change' : k.statuses.join(',');
             const r = await api.get('/claims/admin/all', {
-                params: { status: status || undefined, q: query || undefined, store: store || undefined, depot: depot || undefined, brand: brand || undefined, charge: charge || undefined, from: from || undefined, to: to || undefined },
+                params: { status: status || undefined, q: query || undefined, store: store || undefined, depot: depot || undefined, brand: brand || undefined, charge: charge || undefined, request_type: requestType || undefined, from: from || undefined, to: to || undefined },
             });
             setClaims(r.data.claims ?? []);
             setCounts(r.data.counts ?? {});
@@ -444,15 +452,15 @@ export const AdminClaims = () => {
             setRefreshing(false);
         }
     };
-    useEffect(() => { load(); }, [card, query, store, depot, brand, charge, from, to]);
-    useEffect(() => { setShown(PAGE); }, [card, query, store, depot, brand, charge, from, to]);
+    useEffect(() => { load(); }, [card, query, store, depot, brand, charge, requestType, from, to]);
+    useEffect(() => { setShown(PAGE); }, [card, query, store, depot, brand, charge, requestType, from, to]);
     const pickRange = (key: string) => {
         setRange(key);
         const r = RANGES.find(x => x.key === key)?.range?.();
         if (r) { setFrom(r[0]); setTo(r[1]); } else if (key === 'all') { setFrom(''); setTo(''); }
     };
-    const filtered = Boolean(query || store || depot || brand || charge || from || to);
-    const clearAll = () => { setQ(''); setQuery(''); setStore(''); setDepot(''); setBrand(''); setCharge(''); pickRange('all'); };
+    const filtered = Boolean(query || store || depot || brand || charge || requestType || from || to);
+    const clearAll = () => { setQ(''); setQuery(''); setStore(''); setDepot(''); setBrand(''); setCharge(''); setRequestType(''); pickRange('all'); };
 
     /** A step taken from a sheet cell; the list reloads after it. */
     const quick = async (c: Claim, action: string, body: Record<string, unknown>, title: string) => {
@@ -484,6 +492,10 @@ export const AdminClaims = () => {
                 : <ClaimNameList key="couriers" settingKey="claim_couriers" what="Courier / Transporter" start={DEFAULT_COURIERS} />}
         </div>
     );
+    if (tab === 'raise') return (
+        <RaiseForStore onBack={() => setTab('claims')} onDone={() => { setTab('claims'); load(); }} />
+    );
+
     if (tab === 'team') return (
         <div className="space-y-5">
             <div className="flex items-center gap-2">
@@ -665,6 +677,11 @@ export const AdminClaims = () => {
                             {live ? 'Live' : 'Off'}
                         </label>
                     )}
+                    {canRaise && (
+                        <Button onClick={() => setTab('raise')} className="h-11 rounded-xl bg-orange-700 font-bold hover:bg-orange-800">
+                            <FilePlus2 className="mr-1.5 h-4 w-4" />Raise for a store
+                        </Button>
+                    )}
                     <Button variant="outline" size="icon" onClick={() => load()} disabled={refreshing} title="Refresh" aria-label="Refresh" className="h-11 w-11 rounded-xl">
                         <RefreshCw className={cn("h-5 w-5", refreshing && "animate-spin")} />
                     </Button>
@@ -727,6 +744,10 @@ export const AdminClaims = () => {
                         <option value="">FOC and chargeable</option>
                         <option value="foc">Free of cost</option>
                         <option value="chargeable">Chargeable</option>
+                    </select>
+                    <select value={requestType} onChange={e => setRequestType(e.target.value)} aria-label="Kind of request" className={cn(FILTER, "md:w-44", requestType && "border-orange-400")}>
+                        <option value="">Every kind of request</option>
+                        {(Object.keys(REQUEST_TYPES) as RequestType[]).map(k => <option key={k} value={k}>{REQUEST_TYPES[k].label}</option>)}
                     </select>
                     <select value={range} onChange={e => pickRange(e.target.value)} aria-label="Dates" className={cn(FILTER, "md:w-44", range !== 'all' && "border-orange-400")}>
                         {RANGES.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
@@ -833,7 +854,7 @@ const AdminClaim = ({ id, onClose }: { id: number; onClose: () => void }) => {
         if (!c) return;
         // Each form starts from what the claim holds now.
         setF({
-            choice: '', outcome: '', charge: c.kind === 'alteration' ? 'chargeable' : 'foc', item: '', remarks: '',
+            choice: '', outcome: '', charge: c.kind === 'alteration' || c.request_type === 'chargeable' ? 'chargeable' : 'foc', item: '', remarks: '',
             reason: '', hold_reason: '', note: '',
             alteration_no: c.plan?.alteration_no ?? '',
             dispatch_date: c.dispatch?.date ?? '', docket: c.dispatch?.docket ?? '', courier: c.dispatch?.courier ?? '',
@@ -921,7 +942,7 @@ const AdminClaim = ({ id, onClose }: { id: number; onClose: () => void }) => {
                                 // What: the product (or design), the vehicle, the plant's numbers.
                                 ...(c.plan?.alteration_no ? [['Alteration no.', c.plan.alteration_no] as [string, string]] : []),
                                 ...(c.snapshot?.mode ? [['Mode', c.snapshot.mode] as [string, string]] : []),
-                                ['Requested', `${c.raised_via === 'sheet' ? 'From the sheet' : c.raised_by_role === 'customer' ? 'By the customer' : c.raised_by_role === 'vendor' ? 'By the store' : 'By the plant'} · ${day(c.created_at)}`],
+                                ['Requested', `${c.raised_via === 'sheet' ? 'From the sheet' : c.raised_by_role === 'customer' ? 'By the customer' : c.raised_by_role === 'vendor' ? 'By the store' : c.raised_via === 'admin' ? 'By head office for the store' : 'By the plant'} · ${day(c.created_at)}`],
                                 ['Waiting for', c.waiting_on],
                             ] as [string, React.ReactNode][]).map(([k, v]) => (
                                 <div key={k} className="min-w-0 bg-white px-3 py-2">

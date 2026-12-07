@@ -16,6 +16,58 @@
 
 export const PORTAL_ID_HEADER = 'PORTAL ID';
 
+/*
+ * PORTAL NOTE: a column the portal alone writes, next to PORTAL ID: who asked
+ * for a line and when, whether it is urgent, and the note typed on the
+ * request (user, 7 Dec 2026). It is never read back and never used to match a
+ * row, and it is written only on a row whose PORTAL ID and store agree, so a
+ * sorted or moved tab cannot spread notes onto other stores' rows. Each sync
+ * writes it again only where it differs.
+ */
+export const PORTAL_NOTE_HEADER = 'PORTAL NOTE';
+
+export interface NoteRequest { role: string | null; by: string | null; at: Date | string | null; notes: (string | null | undefined)[] }
+export interface NoteUrgent { by: string | null; at: Date | string | null }
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "6 Dec 2026, 10:47 PM" in India time; '' when there is no time. */
+export function istStamp(v: Date | string | null | undefined): string {
+    if (!v) return '';
+    const d = v instanceof Date ? v : new Date(String(v));
+    if (Number.isNaN(d.getTime())) return '';
+    const t = new Date(d.getTime() + 5.5 * 3600_000);
+    const h = t.getUTCHours(), m = t.getUTCMinutes();
+    return `${t.getUTCDate()} ${MON[t.getUTCMonth()]} ${t.getUTCFullYear()}, ${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** Who raised a request, the way the portal says it. */
+function raisedBy(role: string | null, by: string | null): string {
+    const name = String(by ?? '').trim();
+    switch (role) {
+        case 'franchise': case 'vendor': return 'the store';
+        case 'admin': return name ? `Head office · ${name}` : 'Head office';
+        case 'asm': return name ? `ASM · ${name}` : 'the ASM';
+        case 'distributor': return name ? `distributor · ${name}` : 'the distributor';
+        default: return name || 'the portal';
+    }
+}
+
+/** The PORTAL NOTE text for a row: its requests, their notes, and the urgent mark. '' when there is nothing to say. */
+export function portalNote(requests: NoteRequest[], urgent: NoteUrgent | null): string {
+    const parts: string[] = [];
+    const add = (x: string) => { if (x && !parts.includes(x)) parts.push(x); };
+    for (const r of requests) {
+        const when = istStamp(r.at);
+        add(`Requested by ${raisedBy(r.role, r.by)}${when ? `, ${when}` : ''}`);
+    }
+    for (const r of requests) for (const n of r.notes) {
+        const t = String(n ?? '').replace(/\s+/g, ' ').trim();
+        if (t) add(`Note: ${t}`);
+    }
+    if (urgent) add(['URGENT', String(urgent.by ?? '').trim(), istStamp(urgent.at)].filter(Boolean).join(' · '));
+    return parts.join(' | ');
+}
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 const headerKey = (h: string) => String(h ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');

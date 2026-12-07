@@ -13,8 +13,8 @@ import path from 'path';
 import { APP_URL, UPLOADS_BASE_DIR, urlToDiskPath } from '../config/localUpload.js';
 import {
     applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, stepText, waitingOn, readVehicle, readProblem, asksAirbags, parseMaterials, readMaterial, readComponent, readPerforation, DEFAULT_PERFORATIONS, parseComponentGroups,
-    STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED,
-    type Actor, type ClaimAction, type ClaimStatus, type FlowClaim, type PlantRight, type Who,
+    STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED, REQUEST_TYPES, readRequestType,
+    type Actor, type ChargeAgreed, type RequestType, type ClaimAction, type ClaimStatus, type FlowClaim, type PlantRight, type Who,
 } from '../services/claimFlow.js';
 
 /** One line on a claim's timeline. */
@@ -32,7 +32,7 @@ interface HistoryEntry {
 }
 
 /* Columns stored as JSON, and their names in the flow where they differ. */
-const JSON_COLS = ['media', 'snapshot', 'vehicle', 'verification', 'hold_info', 'decision', 'consent', 'plan_info', 'dispatch', 'fitted', 'old_part', 'change_request', 'trail', 'history'];
+const JSON_COLS = ['media', 'bill', 'charge_agreed', 'snapshot', 'vehicle', 'verification', 'hold_info', 'decision', 'consent', 'plan_info', 'dispatch', 'fitted', 'old_part', 'change_request', 'trail', 'history'];
 const parse = (v: any) => (typeof v === 'string' ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v ?? null);
 const json = (v: any) => (v === null || v === undefined ? null : JSON.stringify(v));
 
@@ -87,6 +87,47 @@ function snapshotOf(w: any) {
         fitted_store: d.storeName || null,
         ...(w.__old ? { source: 'old_portal', old_brand: w.__brand ?? 'AF' } : {}),
         ...(w.__cover_unknown ? { cover_unknown: true } : {}),
+        /* No warranty on the portal: the store's details, checked against the bill. */
+        ...(w.__unreg ? { source: 'unregistered', bill_date: w.purchase_date, bill_no: w.__bill_no ?? null } : {}),
+    };
+}
+
+/** The warranty's product type for a product in the list. */
+const PRODUCT_TYPES: Record<string, string> = { seat_cover: 'seat-cover', ev_product: 'ev-products' };
+const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+/**
+ * A customer whose warranty was never put on the portal (7 Dec 2026): the
+ * store enters what the registration would have held, and the bill photo is
+ * the proof. Shaped as a registration so the claim flow takes it as it is.
+ */
+async function unregisteredWarranty(storeId: string, storeName: string | null, b: any): Promise<any> {
+    const name = String(b.customer_name ?? '').trim().slice(0, 120);
+    if (name.length < 2) return { error: "Enter the customer's name" };
+    const phone = String(b.customer_phone ?? '').replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(phone)) return { error: "Enter the customer's 10-digit phone number" };
+    /* A product from the warranty list; an Autocruze store only Autocruze's, as on its registration form. */
+    const [pr]: any = await db.execute(
+        `SELECT p.name, p.type, p.warranty_years, p.brand, vd.allowed_brands AS store_brand
+           FROM products p JOIN vendor_details vd ON vd.id = ? WHERE p.name = ? LIMIT 1`, [storeId, String(b.product_name ?? '').trim()]);
+    const pd = pr[0];
+    if (!pd || !PRODUCT_TYPES[pd.type]) return { error: 'Choose the product / design' };
+    if (String(pd.store_brand ?? '').toUpperCase() === 'AC' && !['AC', 'AFAC'].includes(String(pd.brand ?? 'AF').toUpperCase())) {
+        return { error: 'This store can only claim on Autocruze products' };
+    }
+    const type = PRODUCT_TYPES[pd.type];
+    const product = String(pd.name);
+    const date = String(b.purchase_date ?? '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: 'Enter the fitting date as on the bill' };
+    if (date > istToday()) return { error: 'The fitting date cannot be in the future' };
+    const reg = String(b.registration_number ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15) || null;
+    return {
+        /* The product's warranty period, counted from the bill date, so the plant sees whether it is still covered. */
+        uid: null, id: null, user_id: null, status: 'validated', warranty_type: pd.warranty_years ?? null, purchase_date: date, created_at: date,
+        customer_name: name, customer_phone: phone, customer_email: null, product_type: type,
+        product_details: JSON.stringify({ productName: product, storeName }), vendor_details_id: storeId,
+        car_make: null, car_model: null, registration_number: reg,
+        __unreg: true, __bill_no: String(b.bill_no ?? '').trim().slice(0, 60) || null,
     };
 }
 
@@ -464,11 +505,14 @@ async function claimComponents(): Promise<string[]> {
 }
 
 /** The claim's own fields from what was sent, checked against its warranty. */
-function readNew(w: any, b: any, materials: string[], components: string[], perforations: string[]): { problem: string; description: string | null; vehicle: any } | { error: string } {
+function readNew(w: any, b: any, materials: string[], components: string[], perforations: string[], anyIssue = false): { problem: string; description: string | null; vehicle: any } | { error: string } {
     if (w.status !== 'validated') return { error: 'Warranty is not approved yet' };
     const cov = coverage(w);
-    /* An old warranty with no cover recorded may still be claimed; head office confirms the cover (decided 28 Nov). */
-    const p = readProblem(b, cov.covered || Boolean(w.__cover_unknown));
+    /*
+     * An old warranty with no cover recorded may still be claimed; head office confirms the cover (decided 28 Nov).
+     * A chargeable request, or one with no registered warranty, may be for any issue: the plant decides (7 Dec 2026).
+     */
+    const p = readProblem(b, anyIssue || cov.covered || Boolean(w.__cover_unknown));
     if ('error' in p) return p;
     const vehicle = readVehicle(b, w.product_type);
     if ('error' in vehicle) return vehicle;
@@ -482,22 +526,111 @@ function readNew(w: any, b: any, materials: string[], components: string[], perf
 }
 
 /** Creates a claim on a warranty; the caller has checked who may raise it. */
-async function createClaim(req: AuthRequest, w: any, input: { problem: string; description: string | null; vehicle: any; storeId: string | null; via: string; media: string[] }) {
+async function createClaim(req: AuthRequest, w: any, input: {
+    problem: string; description: string | null; vehicle: any; storeId: string | null; via: string; media: string[]; text?: string; note?: string | null;
+    requestType?: RequestType; bill?: { photo: string; number: string | null } | null; chargeAgreed?: ChargeAgreed | null;
+}) {
     const snapshot = snapshotOf(w);
     const raisedBy = actorOf(req);
     const history: HistoryEntry[] = [entry(req, {
         action: 'raised', status: 'verify',
-        text: raisedBy === 'vendor' ? 'Raised by the store' : raisedBy === 'admin' ? 'Raised by the plant' : 'Raised by the customer',
-        note: input.description,
+        text: input.text ?? (raisedBy === 'vendor' ? 'Raised by the store' : raisedBy === 'admin' ? 'Raised by the plant' : 'Raised by the customer'),
+        note: input.note !== undefined ? input.note : input.description,
     })];
     const [r]: any = await db.execute(
-        `INSERT INTO warranty_claims (kind, warranty_uid, warranty_id, customer_user_id, store_id, raised_by_role, raised_by, raised_via, problem, description, vehicle, media, snapshot, status, history, trail)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'verify', ?, '[]')`,
-        [kindOf(input.problem), w.uid, w.id ?? null, w.user_id ?? null, input.storeId, raisedBy, req.user?.id ?? null, input.via,
-            input.problem, input.description, json(input.vehicle), json(input.media), json(snapshot), json(history)]);
+        `INSERT INTO warranty_claims (kind, request_type, warranty_uid, warranty_id, customer_user_id, store_id, raised_by_role, raised_by, raised_via, problem, description, vehicle, media, bill, charge_agreed, snapshot, status, history, trail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'verify', ?, '[]')`,
+        [kindOf(input.problem), input.requestType ?? 'warranty', w.uid ?? 'NR', w.id ?? null, w.user_id ?? null, input.storeId, raisedBy, req.user?.id ?? null, input.via,
+            input.problem, input.description, json(input.vehicle), json(input.media), json(input.bill ?? null), json(input.chargeAgreed ?? null), json(snapshot), json(history)]);
     const claimNo = `WC-${String(r.insertId).padStart(4, '0')}`;
-    await db.execute('UPDATE warranty_claims SET claim_no = ? WHERE id = ?', [claimNo, r.insertId]);
+    /* No registered warranty: the claim is its own "warranty", NR-WC-…, so it never counts with another. */
+    await db.execute('UPDATE warranty_claims SET claim_no = ?, warranty_uid = COALESCE(?, warranty_uid) WHERE id = ?', [claimNo, w.uid ? null : `NR-${claimNo}`, r.insertId]);
     return loadClaim(r.insertId);
+}
+
+/** A store's approved warranties, newest first, for its claim form (the store's own, or head office raising for it). */
+async function warrantiesOfStore(storeId: string, withOld = false) {
+    const [ws]: any = await db.execute(
+        `SELECT * FROM warranty_registrations WHERE vendor_details_id = ? AND status = 'validated' ORDER BY created_at DESC LIMIT 500`, [storeId]);
+    if (!withOld) return ws.map(warrantyCard);
+    /* A chargeable request may be on any warranty, its period over too: the store's old (pre-portal) ones as well (7 Dec 2026). */
+    const [olds]: any = await db.execute(
+        `SELECT ${OLD_COLS} FROM old_warranties_seatcovers WHERE store_id = ? ORDER BY purchase_date DESC LIMIT 1000`, [storeId]);
+    return [...ws.map(warrantyCard), ...olds.map(oldCard)];
+}
+
+/** Warranties by phone, UID or car number across all stores, plus the store's own old (pre-portal) ones. */
+async function searchWarranties(q: string, storeId: string | null) {
+    const digits = q.replace(/\D/g, '');
+    const reg = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const [ws]: any = await db.execute(
+        `SELECT * FROM warranty_registrations
+          WHERE uid = ?
+             OR (? <> '' AND RIGHT(REGEXP_REPLACE(customer_phone, '[^0-9]', ''), 10) = ?)
+             OR (? <> '' AND REGEXP_REPLACE(UPPER(registration_number), '[^A-Z0-9]', '') = ?)
+          ORDER BY created_at DESC LIMIT 20`,
+        [q, digits.length >= 10 ? 'y' : '', digits.slice(-10), reg.length >= 6 ? 'y' : '', reg]);
+    const [olds]: any = storeId ? await db.execute(
+        `SELECT ${OLD_COLS} FROM old_warranties_seatcovers
+          WHERE store_id = ? AND (uid = ? OR (? <> '' AND RIGHT(REGEXP_REPLACE(customer_mobile, '[^0-9]', ''), 10) = ?))
+          ORDER BY purchase_date DESC LIMIT 20`, [storeId, q, digits.length >= 10 ? 'y' : '', digits.slice(-10)]) : [[]];
+    return [...ws.map(warrantyCard), ...olds.map(oldCard)];
+}
+
+/** The warranty a claim form names: a new registration, or the store's old (pre-portal) one when the form says so. */
+async function claimWarranty(storeId: string, b: any) {
+    const [ws]: any = await db.execute('SELECT * FROM warranty_registrations WHERE uid = ? LIMIT 1', [String(b.warranty_uid ?? '')]);
+    /* An old warranty, when the form says so, is looked up first: its UID can also be a new registration's. */
+    const oldBrand = readBrand(b.warranty_brand);
+    const old = ws[0] && !oldBrand ? null : await oldWarrantyOf(storeId, String(b.warranty_uid ?? ''), oldBrand);
+    return ws[0] ?? (old ? oldAsWarranty(old) : null);
+}
+
+/** How the plant and the store read the kind of request in a notice. */
+const REQUEST_WORDS: Record<RequestType, string> = { warranty: 'a claim', chargeable: 'a chargeable request', unregistered: 'a claim with no registered warranty' };
+
+/**
+ * What a store's form (or head office's, for a store) sends, read and
+ * checked: the kind of request, the warranty or the customer's details, the
+ * claim's fields, the bill photo (needed on every request) and the problem's
+ * photos, and for a chargeable request the customer's agreement to pay.
+ */
+async function readRequest(req: AuthRequest, store: { id: string; store_name: string | null }, b: any) {
+    const type = readRequestType(b.request_type ?? 'warranty');
+    if (!type) return { error: 'Choose the kind of request' };
+    let w: any;
+    if (type === 'unregistered') {
+        const u = await unregisteredWarranty(store.id, String(store.store_name ?? '').trim() || null, b);
+        if ('error' in u) return u;
+        w = u;
+    } else {
+        w = await claimWarranty(store.id, b);
+        if (!w) return { error: 'Warranty not found', status: 404 };
+    }
+    /* An old warranty with no cover recorded: head office confirms the cover before deciding. */
+    if (w.__cover_unknown) b.remarks = ['Old portal warranty, cover not recorded: please confirm the cover.', String(b.remarks ?? '').trim()].filter(Boolean).join(' ');
+    const fields = readNew(w, b, await claimMaterials(), await claimComponents(), await claimPerforations(), type !== 'warranty');
+    if ('error' in fields) return fields;
+    const billPhoto = filesOf(req, 'bill').find(isPhoto);
+    if (!billPhoto) return { error: 'Add the photo of the bill / invoice' };
+    const media = filesOf(req, 'media');
+    if (!media.some(isPhoto)) return { error: 'Add at least one photo of the problem' };
+    const vehiclePhoto = filesOf(req, 'vehicle_photo').find(isPhoto);
+    if (vehiclePhoto) fields.vehicle = { ...fields.vehicle, photo: vehiclePhoto };
+    let chargeAgreed: ChargeAgreed | null = null;
+    if (type === 'chargeable') {
+        const agreed = ['true', 'yes', '1', 'on'].includes(String(b.customer_agreed ?? ''));
+        if (!agreed) return { error: 'Tick that the customer has agreed to pay' };
+        chargeAgreed = { at: new Date().toISOString(), by: (req.user as any)?.name ?? null };
+    }
+    const kindText = type === 'warranty' ? '' : ` · ${REQUEST_TYPES[type]}`;
+    return { type, w, fields, media, bill: { photo: billPhoto, number: w.__bill_no ?? null }, chargeAgreed, kindText };
+}
+
+/** A store head office raises a claim for: an active franchise store. */
+async function storeById(id: unknown) {
+    const [r]: any = await db.execute('SELECT id, user_id, store_name FROM vendor_details WHERE id = ? LIMIT 1', [String(id ?? '')]);
+    return r[0] ?? null;
 }
 
 const ok = (res: Response, data: any, status = 200) => res.status(status).json({ success: true, ...data });
@@ -611,10 +744,7 @@ export default class ClaimsController {
         try {
             const v = await storeOf(req.user!.id);
             if (!v) return bad(res, 'Store not found', 404);
-            const [ws]: any = await db.execute(
-                `SELECT * FROM warranty_registrations WHERE vendor_details_id = ? AND status = 'validated' ORDER BY created_at DESC LIMIT 500`,
-                [v.id]);
-            return ok(res, { warranties: ws.map(warrantyCard) });
+            return ok(res, { warranties: await warrantiesOfStore(String(v.id), req.query.all === '1') });
         } catch (e) {
             console.error('claims.storeWarranties', e);
             return bad(res, 'Could not load your warranties', 500);
@@ -666,22 +796,9 @@ export default class ClaimsController {
         try {
             const q = String(req.query.q ?? '').trim();
             if (q.length < 4) return bad(res, 'Enter the phone number, UID or car number');
-            const digits = q.replace(/\D/g, '');
-            const reg = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
-            const [ws]: any = await db.execute(
-                `SELECT * FROM warranty_registrations
-                  WHERE uid = ?
-                     OR (? <> '' AND RIGHT(REGEXP_REPLACE(customer_phone, '[^0-9]', ''), 10) = ?)
-                     OR (? <> '' AND REGEXP_REPLACE(UPPER(registration_number), '[^A-Z0-9]', '') = ?)
-                  ORDER BY created_at DESC LIMIT 20`,
-                [q, digits.length >= 10 ? 'y' : '', digits.slice(-10), reg.length >= 6 ? 'y' : '', reg]);
             /* The store's own old (pre-portal) warranties by UID or phone too. */
             const v = await storeOf(req.user!.id);
-            const [olds]: any = v ? await db.execute(
-                `SELECT ${OLD_COLS} FROM old_warranties_seatcovers
-                  WHERE store_id = ? AND (uid = ? OR (? <> '' AND RIGHT(REGEXP_REPLACE(customer_mobile, '[^0-9]', ''), 10) = ?))
-                  ORDER BY purchase_date DESC LIMIT 20`, [v.id, q, digits.length >= 10 ? 'y' : '', digits.slice(-10)]) : [[]];
-            return ok(res, { warranties: [...ws.map(warrantyCard), ...olds.map(oldCard)] });
+            return ok(res, { warranties: await searchWarranties(q, v ? String(v.id) : null) });
         } catch (e) {
             console.error('claims.storeSearch', e);
             return bad(res, 'Search failed', 500);
@@ -699,31 +816,96 @@ export default class ClaimsController {
             const v = await storeOf(req.user!.id);
             if (!v) return bad(res, 'Store not found', 404);
             const b = req.body ?? {};
-            const [ws]: any = await db.execute('SELECT * FROM warranty_registrations WHERE uid = ? LIMIT 1', [String(b.warranty_uid ?? '')]);
-            /* An old warranty, when the form says so, is looked up first: its UID can also be a new registration's. */
-            const oldBrand = readBrand(b.warranty_brand);
-            const old = ws[0] && !oldBrand ? null : await oldWarrantyOf(String(v.id), String(b.warranty_uid ?? ''), oldBrand);
-            const w = ws[0] ?? (old ? oldAsWarranty(old) : null);
-            if (!w) return bad(res, 'Warranty not found', 404);
-            /* An old warranty with no cover recorded: head office confirms the cover before deciding. */
-            if ((w as any).__cover_unknown) b.remarks = ['Old portal warranty, cover not recorded: please confirm the cover.', String(b.remarks ?? '').trim()].filter(Boolean).join(' ');
-            const fields = readNew(w, b, await claimMaterials(), await claimComponents(), await claimPerforations());
-            if ('error' in fields) return bad(res, fields.error);
-            const media = filesOf(req, 'media');
-            if (!media.some(isPhoto)) return bad(res, 'Add at least one photo of the problem');
-            const vehiclePhoto = filesOf(req, 'vehicle_photo').find(isPhoto);
-            if (vehiclePhoto) fields.vehicle = { ...fields.vehicle, photo: vehiclePhoto };
+            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b);
+            if ('error' in r) return bad(res, r.error!, (r as any).status ?? 400);
+            const { type, w, fields, media, bill, chargeAgreed, kindText } = r;
 
-            const c = await createClaim(req, w, { ...fields, storeId: v.id, via: 'store', media });
+            const c = await createClaim(req, w, { ...fields, storeId: v.id, via: 'store', media, requestType: type, bill, chargeAgreed, text: `Raised by the store${kindText}` });
             const done = applyClaimAction(c, 'verify', { actor: 'vendor' }, { note: b.remarks });
             if ('error' in done) return bad(res, done.error);
             const next: any = { ...done.claim, history: [...c.history, entry(req, { action: 'verify', status: 'review', text: stepText('verify', done.claim), note: done.claim.verification?.remarks })] };
             await save(next);
             await tell(next, `Raised for you by ${v.store_name || 'your store'}: ${problemLabel(next)}. The plant will decide next.`, { customer: true });
-            await tell(next, `${v.store_name || 'A store'} raised a claim: ${problemLabel(next)}. Waiting for a decision.`, { plant: true });
+            await tell(next, `${v.store_name || 'A store'} raised ${REQUEST_WORDS[type as RequestType]}: ${problemLabel(next)}. Waiting for a decision.`, { plant: true });
             return ok(res, { claim: view(next, { actor: 'vendor' }) }, 201);
         } catch (e) {
             console.error('claims.storeRaise', e);
+            return bad(res, 'Could not raise the claim', 500);
+        }
+    }
+
+    /* ─── Head office, for a store ──────────────────────────────────────── */
+    /*
+     * Head office raises a claim on a store's behalf (user, 7 Dec 2026): the
+     * same form as the store's, for a store it picks. The store was not at the
+     * counter, so the claim waits at the store's verify step like a
+     * customer's, and the store and the customer are told.
+     */
+
+    /** GET /api/claims/admin/raise/stores — the stores to pick from (verified franchise stores). */
+    static async adminRaiseStores(_req: AuthRequest, res: Response) {
+        try {
+            const [rows]: any = await db.execute(
+                `SELECT vd.id, TRIM(vd.store_name) AS store_name, vd.city, vd.allowed_brands AS brand
+                   FROM vendor_details vd JOIN vendor_verification vv ON vv.user_id = vd.user_id
+                  WHERE vv.is_verified = 1 AND vv.is_active = 1 AND TRIM(COALESCE(vd.store_name, '')) <> ''
+                  ORDER BY vd.store_name`);
+            return ok(res, { stores: rows });
+        } catch (e) {
+            console.error('claims.adminRaiseStores', e);
+            return bad(res, 'Could not load the stores', 500);
+        }
+    }
+
+    /** GET /api/claims/admin/raise/warranties?store= — the store's approved warranties. */
+    static async adminStoreWarranties(req: AuthRequest, res: Response) {
+        try {
+            const v = await storeById(req.query.store);
+            if (!v) return bad(res, 'Store not found', 404);
+            return ok(res, { warranties: await warrantiesOfStore(String(v.id), req.query.all === '1') });
+        } catch (e) {
+            console.error('claims.adminStoreWarranties', e);
+            return bad(res, "Could not load the store's warranties", 500);
+        }
+    }
+
+    /** GET /api/claims/admin/raise/search?store=&q= — warranties across all stores, and the store's old ones. */
+    static async adminStoreSearch(req: AuthRequest, res: Response) {
+        try {
+            const q = String(req.query.q ?? '').trim();
+            if (q.length < 4) return bad(res, 'Enter the phone number, UID or car number');
+            const v = await storeById(req.query.store);
+            if (!v) return bad(res, 'Store not found', 404);
+            return ok(res, { warranties: await searchWarranties(q, String(v.id)) });
+        } catch (e) {
+            console.error('claims.adminStoreSearch', e);
+            return bad(res, 'Search failed', 500);
+        }
+    }
+
+    /** POST /api/claims/admin/raise — store_id plus the store form's fields. */
+    static async adminRaise(req: AuthRequest, res: Response) {
+        try {
+            if (!(await claimsLive())) return bad(res, NOT_LIVE, 403);
+            const b = req.body ?? {};
+            const v = await storeById(b.store_id);
+            if (!v) return bad(res, 'Choose the store', 404);
+            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b);
+            if ('error' in r) return bad(res, r.error!, (r as any).status ?? 400);
+            const { type, w, fields, media, bill, chargeAgreed, kindText } = r;
+
+            const by = (req.user as any)?.name ? `Head office · ${(req.user as any).name}` : 'Head office';
+            const storeName = String(v.store_name ?? '').trim() || 'the store';
+            const c = await createClaim(req, w, {
+                ...fields, storeId: String(v.id), via: 'admin', media, requestType: type, bill, chargeAgreed,
+                text: `Raised by ${by} for ${storeName}${kindText}`,
+                note: [fields.description, b.remarks ? `Head office: ${String(b.remarks).trim()}` : null].filter(Boolean).join('\n') || null,
+            });
+            await tell(c, `Head office raised ${REQUEST_WORDS[type as RequestType]} for your customer: ${problemLabel(c)}. Please check it and verify.`, { store: true });
+            await tell(c, `A claim was raised for you at ${storeName}: ${problemLabel(c)}. The store will check it next.`, { customer: true });
+            return ok(res, { claim: view(c, whoOf(req)) }, 201);
+        } catch (e) {
+            console.error('claims.adminRaise', e);
             return bad(res, 'Could not raise the claim', 500);
         }
     }
@@ -771,6 +953,9 @@ export default class ClaimsController {
                 where.push("JSON_UNQUOTE(JSON_EXTRACT(c.decision, '$.charge')) = ?");
                 params.push(charge);
             }
+            /* What the store asked for: a warranty claim, a chargeable request, or no registered warranty. */
+            const requestType = readRequestType(req.query.request_type);
+            if (requestType) { where.push('c.request_type = ?'); params.push(requestType); }
             const filtered = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
             const listWhere = [...where];
@@ -865,7 +1050,7 @@ export default class ClaimsController {
             const u = String(req.query.u ?? '');
             const reg = await registrationFor(c, whoOf(req).actor);
             const allowed = new Set<string>([
-                ...(c.media ?? []), ...(c.vehicle?.photo ? [c.vehicle.photo] : []), ...(c.verification?.photos ?? []), ...(c.fitted?.photos ?? []), ...(c.change_request?.photos ?? []),
+                ...(c.media ?? []), ...(c.bill?.photo ? [c.bill.photo] : []), ...(c.vehicle?.photo ? [c.vehicle.photo] : []), ...(c.verification?.photos ?? []), ...(c.fitted?.photos ?? []), ...(c.change_request?.photos ?? []),
                 ...(reg?.photos ?? []).map((p: any) => p.url),
             ]);
             if (!u || !allowed.has(u)) return bad(res, 'File not found', 404);

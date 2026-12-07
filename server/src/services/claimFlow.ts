@@ -98,8 +98,21 @@ export interface ClaimSnapshot {
     change_request?: ChangeRequest | null;
 }
 
+/**
+ * What the store asked for (7 Dec 2026): a warranty claim (the plant decides
+ * the charge), a chargeable request (the customer pays, any issue), or a
+ * claim with no warranty on the portal (the bill is the proof).
+ */
+export type RequestType = 'warranty' | 'chargeable' | 'unregistered';
+export const REQUEST_TYPES: Record<RequestType, string> = { warranty: 'Warranty claim', chargeable: 'Chargeable', unregistered: 'Not registered' };
+export const readRequestType = (v: unknown): RequestType | null => (typeof v === 'string' && v in REQUEST_TYPES ? v as RequestType : null);
+/** The customer agreed to pay when the store raised a chargeable request. */
+export interface ChargeAgreed { at: string; by: string | null }
+
 export interface FlowClaim extends ClaimSnapshot {
     kind: ClaimKind;
+    request_type?: RequestType | null;
+    charge_agreed?: ChargeAgreed | null;
     product_type?: string | null;
     media?: string[] | null;
     trail?: ClaimSnapshot[];
@@ -641,10 +654,13 @@ export function applyClaimAction<T extends FlowClaim>(claim: T, action: string, 
                 if (!early) return { error: 'The charge can only be changed before the alteration no. is given' };
                 changes.push(`Charge: ${d.charge === 'chargeable' ? 'Chargeable' : 'Free of cost'} → ${charge === 'chargeable' ? 'Chargeable' : 'Free of cost'}`);
                 nd.charge = charge;
-                // A new charge needs the customer's answer again.
-                out.consent = null;
+                // A new charge needs the customer's answer again, unless they agreed to pay when the store raised it.
+                out.consent = charge === 'chargeable' && claim.charge_agreed
+                    ? { agreed: true, by: 'store', note: 'Agreed when the request was raised', at: claim.charge_agreed.at } : null;
             }
-            if (early && (nd.outcome !== d.outcome || nd.charge !== d.charge)) out.status = afterApproval(nd);
+            if (early && (nd.outcome !== d.outcome || nd.charge !== d.charge)) {
+                out.status = nd.charge === 'chargeable' && claim.charge_agreed ? afterConsent(nd) : afterApproval(nd);
+            }
             if (input.remarks !== undefined) {
                 const r = text(input.remarks, 1000) || null;
                 if (r !== d.remarks) { changes.push('Plant remarks changed'); nd.remarks = r; }
@@ -707,6 +723,10 @@ export function applyClaimAction<T extends FlowClaim>(claim: T, action: string, 
         case 'approve': {
             const d = readDecision(input, at);
             if ('error' in d) return d;
+            /* Chargeable, and the customer already agreed when the store raised it: no second agreement. */
+            if (d.charge === 'chargeable' && claim.charge_agreed) {
+                return { claim: { ...out, status: afterConsent(d), decision: d, hold: null, consent: { agreed: true, by: 'store', note: 'Agreed when the request was raised', at: claim.charge_agreed.at } }, changes: [] };
+            }
             return { claim: { ...out, status: afterApproval(d), decision: d, hold: null }, changes: [] };
         }
         case 'reject': {

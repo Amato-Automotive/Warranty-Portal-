@@ -39,6 +39,7 @@ const PERMISSION_GROUPS: { label: string; modules: PermissionModule[] }[] = [
             { key: "claims_plan", label: "Claims: EDD, alteration no. & ready", description: "Write: set the EDD and alteration number, mark it ready" },
             { key: "claims_dispatch", label: "Claims: dispatch", description: "Write: dispatch date and docket number" },
             { key: "claims_edit", label: "Claims: edit & undo", description: "Write: change any detail or undo a step, with a reason" },
+            { key: "claims_raise", label: "Claims: raise for a store", description: "Write: raise a claim on a store's behalf; the store verifies it" },
         ]
     },
     {

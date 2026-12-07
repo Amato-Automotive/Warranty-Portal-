@@ -210,20 +210,38 @@ export function registerClaimRoutes(on: On, S: any, d: Deps) {
         return { success: true, warranties: [...hits.map(warrantyCard), ...olds.map((o: any) => oldCard(o, warrantyCard))] };
     });
     on("POST", "/claims/store", ({ body, form }: any) => {
-        const w = findWarrantyRow(String(body.warranty_uid ?? ""));
+        /* The three kinds of request, as the server reads them (7 Dec 2026). */
+        const type = ["warranty", "chargeable", "unregistered"].includes(body.request_type) ? body.request_type : "warranty";
+        const w: any = type === "unregistered"
+            ? {
+                uid: `NR-WC-${String(d.nextId()).padStart(4, "0")}`, status: "validated", warranty_type: null, purchase_date: body.purchase_date, created_at: body.purchase_date,
+                customer_name: String(body.customer_name ?? "").trim(), customer_phone: String(body.customer_phone ?? "").replace(/\D/g, "").slice(-10),
+                product_type: body.product_type === "ev-products" ? "ev-products" : "seat-cover", product_details: JSON.stringify({ productName: body.product_name }),
+                registration_number: body.registration_number || null,
+            }
+            : findWarrantyRow(String(body.warranty_uid ?? ""));
+        if (type === "unregistered" && (!w.customer_name || w.customer_phone.length !== 10 || !body.product_name || !body.purchase_date)) d.fail(400, "Enter the customer, product and fitting date");
         if (w.status !== "validated") d.fail(400, "Warranty is not approved yet");
         const cov = coverage(w);
         /* An old warranty with no cover recorded may still be claimed; head office confirms the cover. */
         if (w.__cover_unknown) body.remarks = ["Old portal warranty, cover not recorded: please confirm the cover.", String(body.remarks ?? "").trim()].filter(Boolean).join(" ");
-        const p = readProblem(body, cov.covered || Boolean(w.__cover_unknown));
+        const p = readProblem(body, type !== "warranty" || cov.covered || Boolean(w.__cover_unknown));
         if ("error" in p) d.fail(400, p.error);
         const v = readVehicle(body, w.product_type);
         if ("error" in v) d.fail(400, v.error);
+        const bill = d.fileUrls(form, k => k === "bill")[0];
+        if (!bill) d.fail(400, "Add the photo of the bill / invoice");
+        if (type === "chargeable" && body.customer_agreed !== "yes") d.fail(400, "Tick that the customer has agreed to pay");
         const media = d.fileUrls(form, k => k === "media");
         if (!media.length) d.fail(400, "Add at least one photo of the problem");
         const vehiclePhoto = d.fileUrls(form, k => k === "vehicle_photo")[0] ?? null;
         const vehicle: any = { ...(v as any), material: body.material || null, component: body.component || null, component_remarks: body.component_remarks || null, perforation: body.perforation || null, photo: vehiclePhoto };
         const raised = newClaim(S, d.nextId(), w, { problem: (p as any).problem, description: (p as any).description, vehicle, via: "store", by: STORE, media, at: d.now() });
+        Object.assign(raised, {
+            request_type: type, bill: { photo: bill, number: body.bill_no || null },
+            charge_agreed: type === "chargeable" ? { at: new Date(d.now()).toISOString(), by: "Practice Car Studio" } : null,
+        });
+        if (type === "unregistered") raised.snapshot = { ...raised.snapshot, source: "unregistered", bill_date: body.purchase_date, bill_no: body.bill_no || null, cover_end: null };
         // The store has the customer in front of it, so the claim goes straight to the plant.
         const r = step(raised, "verify", STORE, { note: body.remarks }, d.now());
         if ("error" in r) d.fail(400, r.error);

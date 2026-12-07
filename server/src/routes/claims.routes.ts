@@ -42,6 +42,12 @@ router.put('/admin/sheets/seen', ...sheetWrite, ClaimSheetController.setSeen);
 router.put('/admin/sheets/:id', ...sheetWrite, ClaimSheetController.update);
 router.delete('/admin/sheets/:id', ...sheetWrite, ClaimSheetController.remove);
 router.post('/admin/sheets/:id/sync', ...sheetWrite, ClaimSheetController.sync);
+// Head office raising a claim on a store's behalf ("Claims: raise for a store").
+const raiseForStore = [authenticateToken, requireRole('admin'), requirePermission('claims_raise', 'write')];
+router.get('/admin/raise/stores', ...raiseForStore, ClaimsController.adminRaiseStores);
+router.get('/admin/raise/warranties', ...raiseForStore, ClaimsController.adminStoreWarranties);
+router.get('/admin/raise/search', ...raiseForStore, ClaimsController.adminStoreSearch);
+router.post('/admin/raise', ...raiseForStore, signalAttention, handleUpload, ClaimsController.adminRaise);
 router.get('/admin/all', authenticateToken, requireRole('admin'), requirePermission('claims', 'read'), ClaimsController.adminList);
 
 // A step by whoever is on the claim; claimFlow decides who may take which.

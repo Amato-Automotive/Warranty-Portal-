@@ -5,8 +5,8 @@ import {
     matchNoidaTab, matchPlantTab, readTab, sheetsToken, tabsOf, NOIDA_SHEET, NOIDA_TAB, PLANT_SHEET, PLANT_TABS,
 } from './posmSheetSync.service.js';
 import {
-    NOIDA_COLUMNS, NOIDA_ITEM_COLUMNS, PLANT_COLUMNS, PORTAL_ID_HEADER, columnsOf, noidaDate, plantDate, qtyOf, readSheetDate,
-    statusFromNoida, statusFromPlant, statusToPlant, decide,
+    NOIDA_COLUMNS, NOIDA_ITEM_COLUMNS, PLANT_COLUMNS, PORTAL_ID_HEADER, PORTAL_NOTE_HEADER, columnsOf, noidaDate, plantDate, qtyOf, readSheetDate,
+    statusFromNoida, statusFromPlant, statusToPlant, decide, portalNote, type NoteRequest,
 } from './posmSheetMap.js';
 import { syncDispatchToRequest } from './posmSync.service.js';
 
@@ -40,7 +40,7 @@ const q = (title: string) => `'${title.replace(/'/g, "''")}'`;
 
 export interface SyncReport {
     dryRun: boolean;
-    tabs: { tab: string; rows: number; bound: number; matchedNow: number; newFromSheet: number; addedToSheet: number; toPortal: number; toSheet: number; conflicts: number; missing: number; notes: string[]; fields: Record<string, number>; samples: string[] }[];
+    tabs: { tab: string; rows: number; bound: number; matchedNow: number; newFromSheet: number; addedToSheet: number; toPortal: number; toSheet: number; conflicts: number; missing: number; notes: string[]; fields: Record<string, number>; samples: string[]; portalNotes?: number }[];
 }
 
 /** Cell writes and new rows for one spreadsheet, sent together (or only counted in a dry run). */
@@ -84,8 +84,12 @@ class Writer {
 const idsAnywhere = (rows: string[][]) => new Set(rows.flatMap(r => r.map(v => v.trim()).filter(v => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v))));
 
 /** Makes sure a tab has a PORTAL ID column; its position. */
-async function portalIdColumn(sheetId: string, tab: { title: string; id: number }, header: string[], width: number, w: Writer, dry: boolean): Promise<number> {
-    const at = header.findIndex(h => norm(h) === norm(PORTAL_ID_HEADER));
+const portalIdColumn = (sheetId: string, tab: { title: string; id: number }, header: string[], width: number, w: Writer, dry: boolean) =>
+    portalColumn(sheetId, tab, header, width, w, dry, PORTAL_ID_HEADER);
+
+/** Makes sure a tab has the portal's own column `name` (found by its header, else added at `width`); its position. */
+async function portalColumn(sheetId: string, tab: { title: string; id: number }, header: string[], width: number, w: Writer, dry: boolean, name: string): Promise<number> {
+    const at = header.findIndex(h => norm(h) === norm(name));
     if (at >= 0) return at;
     const c = Math.max(width, header.length);
     if (!dry) {
@@ -96,8 +100,39 @@ async function portalIdColumn(sheetId: string, tab: { title: string; id: number 
             await axios.post(`${SHEETS}/${sheetId}:batchUpdate`, { requests: [{ appendDimension: { sheetId: tab.id, dimension: 'COLUMNS', length: c - grid.columnCount + 1 } }] }, { headers: { Authorization: `Bearer ${t}` } });
         }
     }
-    w.set(tab.title, 1, c, PORTAL_ID_HEADER);
+    w.set(tab.title, 1, c, name);
     return c;
+}
+
+/*
+ * PORTAL NOTE (see posmSheetMap): the requests behind the lines, read once a
+ * sync, and the note a row's lines make.
+ */
+type NoteSource = Map<string, { role: string | null; by: string | null; at: unknown; items: any[] }>;
+async function loadNoteSource(lines: any[]): Promise<NoteSource> {
+    const ids = [...new Set(lines.map(l => l.request_id).filter(Boolean).map(String))];
+    if (!ids.length) return new Map();
+    const [rows]: any = await db.query(
+        `SELECT r.id, r.created_by_role, r.created_at, r.items, p.name FROM posm_requests r LEFT JOIN profiles p ON p.id = r.created_by WHERE r.id IN (?)`, [ids]);
+    return new Map(rows.map((r: any) => [String(r.id), { role: r.created_by_role ?? null, by: r.name ?? null, at: r.created_at, items: json<any[]>(r.items, []) ?? [] }]));
+}
+function noteFor(lines: any[], src: NoteSource): string {
+    const requests: NoteRequest[] = [];
+    for (const l of lines) {
+        const r = l.request_id ? src.get(String(l.request_id)) : null;
+        if (!r) continue;
+        const item = r.items[Number(l.request_line)] ?? null;
+        /* The text typed on the request (the item's Remarks). item.note is head office's reply to the store, not the request. */
+        requests.push({ role: r.role, by: r.by, at: r.at as any, notes: [item?.values?.remarks] });
+    }
+    const u = lines.find(l => Number(l.urgent) === 1);
+    return portalNote(requests, u ? { by: u.urgent_by ?? null, at: u.urgent_at ?? null } : null);
+}
+/** Writes a row's note when it differs from the cell; never clears a cell. */
+function writeNote(w: Writer, tab: string, rowIndex: number, cell: unknown, col: number, note: string, rep: SyncReport['tabs'][number]) {
+    if (!note || txt(cell) === note) return;
+    w.set(tab, rowIndex + 1, col, note);
+    rep.portalNotes = (rep.portalNotes ?? 0) + 1;
 }
 
 /* ---------------- Plant ---------------- */
@@ -143,7 +178,7 @@ const PLANT_COL: Record<keyof PlantVals, string> = {
 };
 
 /** A new plant row for a line made in the portal. */
-function plantRow(l: any, c: Record<string, number>, width: number): unknown[] {
+function plantRow(l: any, c: Record<string, number>, width: number, note = ''): unknown[] {
     const row: unknown[] = Array(width).fill('');
     const put = (k: string, v: unknown) => { if (c[k] !== undefined) row[c[k]] = v ?? ''; };
     const item = l.item === 'Sample Jacket' ? 'SAMPLE JACKET' : 'FRP';
@@ -153,7 +188,7 @@ function plantRow(l: any, c: Record<string, number>, width: number): unknown[] {
     put('qty', Number(l.qty)); put('brand', l.brand); put('address', l.address); put('note', l.reason);
     put('remarks', [l.dispatch_to, l.remarks].filter(Boolean).join(' · ')); put('dispatch_date', plantDate(day(l.dispatch_date))); put('docket_no', l.docket_no); put('courier', l.courier);
     put('key', [l.distributor, l.sheet_store_name, l.design, l.minor_colour, l.major_colour, l.qty].map(v => v ?? '').join('|'));
-    put('portal_id', l.id);
+    put('portal_id', l.id); put('portal_note', note);
     return row;
 }
 
@@ -167,11 +202,13 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
     const header = rows[0] ?? [];
     const c = columnsOf(header, PLANT_COLUMNS);
     c.portal_id = await portalIdColumn(PLANT_SHEET, tab, header, header.length, w, dry);
-    const width = Math.max(header.length, c.portal_id + 1);
+    c.portal_note = await portalColumn(PLANT_SHEET, tab, header, Math.max(header.length, c.portal_id + 1), w, dry, PORTAL_NOTE_HEADER);
+    const width = Math.max(header.length, c.portal_id + 1, c.portal_note + 1);
     rep.rows = rows.length - 1;
 
     const [lineRows]: any = await db.execute(`SELECT * FROM posm_dispatch_history WHERE source = ? AND deleted_at IS NULL`, [depot.source]);
     const lines = new Map<string, any>(lineRows.map((l: any) => [String(l.id), l]));
+    const noteSrc = await loadNoteSource(lineRows);
     const rowOf = new Map<string, number>();
     for (let r = 1; r < rows.length; r++) { const id = txt(rows[r][c.portal_id]); if (id && lines.has(id)) rowOf.set(id, r); }
     rep.bound = rowOf.size;
@@ -227,6 +264,7 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
             rep.notes.push(`Row ${r + 1} "${txt(rows[r][c.store])}" carries the PORTAL ID of ${l.sheet_store_name} ${l.design ?? l.item}; skipped — check the PORTAL ID column`);
             continue;
         }
+        writeNote(w, tab.title, r, rows[r][c.portal_note], c.portal_note, noteFor([l], noteSrc), rep);
         const s = plantFromRow(rows[r], c);
         const p = plantFromLine(l);
         const b = firstBind.has(id) ? null : json<{ s: PlantVals; p: PlantVals } | null>(l.sheet_snapshot, null);
@@ -287,7 +325,8 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
             continue;
         }
-        const newRow = plantRow(l, c, width);
+        const newRow = plantRow(l, c, width, noteFor([l], noteSrc));
+        if (newRow[c.portal_note]) rep.portalNotes = (rep.portalNotes ?? 0) + 1;
         w.add(tab.title, rows.length, newRow); rep.addedToSheet++;
         if (!dry) await db.execute('UPDATE posm_dispatch_history SET sheet_snapshot = ?, sheet_synced_at = NOW() WHERE id = ?', [JSON.stringify({ s: plantFromRow(newRow.map(v => String(v ?? '')), c), p: plantFromLine(l) }), l.id]);
     }
@@ -313,13 +352,13 @@ function noidaFromLine(l: any): NoidaVals {
 const noidaCell = (f: keyof NoidaVals, v: string) => (f === 'dispatch_date' || f === 'delivery_date' ? noidaDate(v || null) : v);
 const itemsOfRow = (row: string[], ic: Record<string, number>) => { const o: Record<string, number> = {}; for (const [k, i] of Object.entries(ic)) { const n = qtyOf(row[i]); if (n) o[k] = n; } return o; };
 
-function noidaRow(g: any[], c: Record<string, number>, ic: Record<string, number>, width: number, group: string): unknown[] {
+function noidaRow(g: any[], c: Record<string, number>, ic: Record<string, number>, width: number, group: string, note = ''): unknown[] {
     const l = g[0];
     const row: unknown[] = Array(width).fill('');
     const put = (k: string, v: unknown) => { if (c[k] !== undefined) row[c[k]] = v ?? ''; };
     put('dispatch_date', noidaDate(day(l.dispatch_date))); put('store', l.sheet_store_name); put('store_code', l.store_code); put('distributor', l.distributor); put('asm', l.asm);
     put('state', l.state); put('dispatched_by', l.dispatched_by); put('courier', l.courier); put('docket_no', l.docket_no); put('delivery_date', noidaDate(day(l.delivery_date)));
-    put('status', l.status); put('remarks', l.remarks); put('portal_id', group);
+    put('status', l.status); put('remarks', l.remarks); put('portal_id', group); put('portal_note', note);
     for (const x of g) if (ic[x.item] !== undefined) row[ic[x.item]] = Number(x.qty);
     return row;
 }
@@ -330,10 +369,12 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
     const c = columnsOf(header, NOIDA_COLUMNS);
     const ic = columnsOf(header, NOIDA_ITEM_COLUMNS);
     c.portal_id = await portalIdColumn(NOIDA_SHEET, tab, header, header.length, w, dry);
-    const width = Math.max(header.length, c.portal_id + 1);
+    c.portal_note = await portalColumn(NOIDA_SHEET, tab, header, Math.max(header.length, c.portal_id + 1), w, dry, PORTAL_NOTE_HEADER);
+    const width = Math.max(header.length, c.portal_id + 1, c.portal_note + 1);
     rep.rows = rows.length - 1;
 
     const [lineRows]: any = await db.execute(`SELECT * FROM posm_dispatch_history WHERE source = 'Noida office' AND deleted_at IS NULL`);
+    const noteSrc = await loadNoteSource(lineRows);
     const groups = new Map<string, any[]>();
     for (const l of lineRows) if (l.dispatch_group) groups.set(String(l.dispatch_group), [...(groups.get(String(l.dispatch_group)) ?? []), l]);
     const rowOf = new Map<string, number>();
@@ -386,6 +427,8 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
     for (const [group, r] of rowOf) {
         const g = groups.get(group) ?? [];
         if (!g.length) continue;
+        /* The note only where the row is its dispatch's own (same store), as on the plant tabs. */
+        if (sameStore(rows[r][c.store], g[0].sheet_store_name)) writeNote(w, tab.title, r, rows[r][c.portal_note], c.portal_note, noteFor(g, noteSrc), rep);
         const s = noidaFromRow(rows[r], c);
         const p = noidaFromLine(g[0]);
         const bs = firstBind.has(group) ? null : (g.map(l => json<any>(l.sheet_snapshot, null)).find(x => x?.s && x?.p) ?? null);
@@ -469,7 +512,9 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
     }
     for (const [g, ls] of fresh) {
         const group = g.startsWith('new:') ? uuidv4() : g;
-        w.add(tab.title, rows.length, noidaRow(ls, c, ic, width, group)); rep.addedToSheet++;
+        const note = noteFor(ls, noteSrc);
+        w.add(tab.title, rows.length, noidaRow(ls, c, ic, width, group, note)); rep.addedToSheet++;
+        if (note) rep.portalNotes = (rep.portalNotes ?? 0) + 1;
         if (dry) continue;
         for (const l of ls) { const v = { ...noidaFromLine(l), qty: String(Number(l.qty)) }; await db.execute('UPDATE posm_dispatch_history SET dispatch_group = ?, sheet_snapshot = ?, sheet_synced_at = NOW() WHERE id = ?', [group, JSON.stringify({ s: v, p: v }), l.id]); }
     }
