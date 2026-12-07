@@ -70,7 +70,7 @@ const Field = ({ label, children, className }: { label: string; children: React.
 /* ---------------- Plant ---------------- */
 
 /** urgent: its request was marked urgent by the ASM or head office (the list puts these first). */
-type PlantLine = HistoryLine & { portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
+type PlantLine = HistoryLine & { request_note?: string | null; request_note_by?: string | null; portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
 const OPEN = (status: string) => !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(status);
 
 /**
@@ -124,6 +124,7 @@ function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent
                     <DialogTitle className="pr-8 text-lg font-black">{l.item} × {l.qty}{l.design ? ` · ${l.design}` : ""}</DialogTitle>
                     <DialogDescription>{[l.portal_store_name || l.sheet_store_name, DEPOT_LABEL[l.source] ?? l.source, l.request_date ? `asked ${shortDate(l.request_date)}` : null, [l.major_colour, l.minor_colour].filter(Boolean).join(" / ")].filter(Boolean).join(" · ")}</DialogDescription>
                 </DialogHeader>
+                {l.request_note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Request note{l.request_note_by ? ` (${l.request_note_by})` : ""}:</b> {l.request_note}</p>}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Status" className="sm:col-span-2"><select value={f.status} onChange={set("status")} className={cn(sel, "w-full")}>{POSM_STATUSES.map(s => <option key={s}>{s}</option>)}</select></Field>
                     <Field label="Expected dispatch"><Input type="date" value={f.expected_dispatch} onChange={set("expected_dispatch")} className="h-9" /></Field>
@@ -263,28 +264,78 @@ function PlantOrder({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     );
 }
 
+/*
+ * More filters for the plant (7 Dec 2026): one dropdown per column the plant
+ * reads, and a date range. A dropdown lists the values left by the other
+ * filters, each with how many lines have it; "(blank)" picks lines with none.
+ */
+const BLANK = "__blank__";
+const PICKS: { key: string; label: string; get: (l: PlantLine) => string }[] = [
+    { key: "item", label: "Item", get: l => l.item ?? "" },
+    { key: "brand", label: "Branding", get: l => l.brand ?? "" },
+    { key: "kind", label: "Old/New", get: l => l.store_kind ?? "" },
+    { key: "distributor", label: "Distributor", get: l => l.distributor ?? "" },
+    { key: "store", label: "Store", get: l => (l.portal_store_name || l.sheet_store_name || "").trim() },
+    { key: "design", label: "Design", get: l => l.design ?? "" },
+    { key: "major", label: "Major", get: l => l.major_colour ?? "" },
+    { key: "minor", label: "Minor", get: l => l.minor_colour ?? "" },
+    { key: "dispatch_to", label: "Dispatch to", get: l => (l.dispatch_to ?? "").replace(/^Direct dispatch to /, "") },
+    { key: "courier", label: "Mode", get: l => l.courier ?? "" },
+    { key: "by", label: "Last changed by", get: l => l.updated_by_name ?? "" },
+];
+const DATE_BY = [["request_date", "Date"], ["expected_dispatch", "Expected"], ["dispatch_date", "Dispatch"]] as const;
+type DateBy = (typeof DATE_BY)[number][0];
+
 export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: boolean; canOrder: boolean; canUrgent?: boolean }) {
     const { toast } = useToast();
     const [lines, setLines] = useState<PlantLine[] | null>(null);
     const [depot, setDepot] = useState("all");
     const [status, setStatus] = useState("open");
     const [q, setQ] = useState("");
+    const [picks, setPicks] = useState<Record<string, string>>({});
+    const [dateBy, setDateBy] = useState<DateBy>("request_date");
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
     const [page, setPage] = useState(0);
     const [editing, setEditing] = useState<PlantLine | null>(null);
     const [ordering, setOrdering] = useState(false);
     const load = useCallback(() => api.get("/posm/admin/history/plant").then(r => setLines(r.data.lines))
         .catch(e => toast({ title: "Could not load the plant lines", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [toast]);
     useEffect(() => { load(); }, [load]);
-    const shown = useMemo(() => {
+    /* Every filter but one dropdown (`skip`): what that dropdown's choices are counted on. */
+    const passes = useCallback((l: PlantLine, skip: string | null) => {
         const term = q.trim().toLowerCase();
-        return (lines ?? []).filter(l =>
-            (depot === "all" || l.source === depot)
+        const day = String(l[dateBy] ?? "").slice(0, 10);
+        return (depot === "all" || l.source === depot)
             && (status === "all" ? true : status === "open" ? !["Dispatched", "In Transit", "Delivered", "Return"].includes(l.status) : status === "reason" ? l.needs_reason : status === "urgent" ? isUrgentOpen(l) : l.status === status)
-            && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no].some(v => String(v ?? "").toLowerCase().includes(term))))
+            && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no, l.request_note, l.remarks].some(v => String(v ?? "").toLowerCase().includes(term)))
+            && (!from || (day !== "" && day >= from)) && (!to || (day !== "" && day <= to))
+            && PICKS.every(p => {
+                const want = picks[p.key];
+                if (!want || p.key === skip) return true;
+                const v = p.get(l).trim();
+                return want === BLANK ? !v : v.toLowerCase() === want.toLowerCase();
+            });
+    }, [depot, status, q, from, to, dateBy, picks]);
+    const options = useMemo(() => Object.fromEntries(PICKS.map(p => {
+        const n = new Map<string, number>();
+        for (const l of lines ?? []) if (passes(l, p.key)) { const v = p.get(l).trim() || BLANK; n.set(v, (n.get(v) ?? 0) + 1); }
+        return [p.key, [...n.entries()].sort((a, b) => (a[0] === BLANK ? 1 : b[0] === BLANK ? -1 : a[0].localeCompare(b[0])))];
+    })), [lines, passes]);
+    const shown = useMemo(() => {
+        return (lines ?? []).filter(l => passes(l, null))
             /* Urgent open lines first, then by the date shown (newest first); lines with no date last. */
             .sort((a, b) => Number(isUrgentOpen(b)) - Number(isUrgentOpen(a)) || String(b.request_date ?? "").localeCompare(String(a.request_date ?? "")) || String(b.dispatch_date ?? "").localeCompare(String(a.dispatch_date ?? "")));
-    }, [lines, depot, status, q]);
-    useEffect(() => { setPage(0); }, [depot, status, q]);
+    }, [lines, passes]);
+    useEffect(() => { setPage(0); }, [passes]);
+    const active = Object.values(picks).filter(Boolean).length + (from ? 1 : 0) + (to ? 1 : 0);
+    const clear = () => { setPicks({}); setFrom(""); setTo(""); };
+    /* Totals of what the filters show (every page), by item. */
+    const totals = useMemo(() => {
+        const by = new Map<string, { lines: number; qty: number }>();
+        for (const l of shown) { const t = by.get(l.item) ?? { lines: 0, qty: 0 }; t.lines += 1; t.qty += Number(l.qty) || 0; by.set(l.item, t); }
+        return { lines: shown.length, qty: shown.reduce((n, l) => n + (Number(l.qty) || 0), 0), by: [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])) };
+    }, [shown]);
     if (!lines) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
     const count = (f: (l: PlantLine) => boolean) => lines.filter(f).length;
     const rows = shown.slice(page * PAGE, page * PAGE + PAGE);
@@ -300,10 +351,37 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                     <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store, distributor, design, docket" className="h-9 pl-8" aria-label="Search" /></div>
                 {canOrder && <Button className="h-9 bg-orange-500 font-bold hover:bg-orange-600" onClick={() => setOrdering(true)}><Plus className="mr-1.5 h-4 w-4" />New FRP / jacket order</Button>}
             </div>
+            <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
+                {PICKS.map(p => {
+                    const opts = options[p.key] ?? [];
+                    const v = picks[p.key] ?? "";
+                    return (
+                        <label key={p.key} className="space-y-0.5">
+                            <span className="block text-[11px] font-semibold text-slate-500">{p.label}</span>
+                            <select value={v} onChange={e => setPicks(x => ({ ...x, [p.key]: e.target.value }))} aria-label={p.label}
+                                className={cn(sel, "max-w-[170px]", v && "border-orange-400 bg-orange-50 font-semibold text-orange-800")}>
+                                <option value="">All</option>
+                                {v && !opts.some(([o]) => o === v) && <option value={v}>{v === BLANK ? "(blank)" : v} (0)</option>}
+                                {opts.map(([o, n]) => <option key={o} value={o}>{o === BLANK ? "(blank)" : o} ({n})</option>)}
+                            </select>
+                        </label>
+                    );
+                })}
+                <label className="space-y-0.5">
+                    <span className="block text-[11px] font-semibold text-slate-500">Date of</span>
+                    <span className="flex items-center gap-1">
+                        <select value={dateBy} onChange={e => setDateBy(e.target.value as DateBy)} className={sel} aria-label="Which date">{DATE_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                        <Input type="date" value={from} onChange={e => setFrom(e.target.value)} className={cn("h-9 w-[140px]", from && "border-orange-400 bg-orange-50")} aria-label="From" />
+                        <span className="text-xs text-slate-400">to</span>
+                        <Input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={cn("h-9 w-[140px]", to && "border-orange-400 bg-orange-50")} aria-label="To" />
+                    </span>
+                </label>
+                {active > 0 && <Button variant="ghost" size="sm" className="h-9 text-orange-700" onClick={clear}><X className="mr-1 h-3.5 w-3.5" />Clear filters ({active})</Button>}
+            </div>
             <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-white">
                 <table className="w-max min-w-full text-xs">
                     <thead className="sticky top-0 z-10 bg-slate-50 text-left text-slate-500 shadow-[0_1px_0_#e2e8f0]">
-                        <tr>{["Date", "Depot", "Distributor", "Store", "Old/New", "Item", "Design", "Minor", "Major", "Qty", "Branding", "Dispatch to", "Status", "Expected", "Dispatch", "Docket", "Mode", "Reason", "Remarks", "Last changed by"].map(h => <th key={h} className={th}>{h}</th>)}</tr>
+                        <tr>{["Date", "Depot", "Distributor", "Store", "Old/New", "Item", "Design", "Minor", "Major", "Request note", "Qty", "Branding", "Dispatch to", "Status", "Expected", "Dispatch", "Docket", "Mode", "Reason", "Remarks", "Last changed by"].map(h => <th key={h} className={th}>{h}</th>)}</tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {rows.map(l => (
@@ -315,6 +393,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                                 <td className={td}>{l.store_kind}</td>
                                 <td className={cn(td, "whitespace-nowrap font-semibold")}>{l.item}</td>
                                 <td className={cn(td, "min-w-[110px]")}>{l.design}</td><td className={td}>{l.minor_colour}</td><td className={td}>{l.major_colour}</td>
+                                <td className={cn(td, "min-w-[180px] max-w-[260px] whitespace-normal")}>{l.request_note && <>{l.request_note}{l.request_note_by && <span className="block text-[10px] text-slate-400">by {l.request_note_by}</span>}</>}</td>
                                 <td className={cn(td, "text-right font-bold tabular-nums")}>{l.qty}</td>
                                 <td className={td}>{l.brand}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.dispatch_to ? l.dispatch_to.replace(/^Direct dispatch to /, "") : ""}</td>
@@ -327,12 +406,25 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                                 <td className={cn(td, "whitespace-nowrap text-slate-500")}>{l.updated_by_name ? `${l.updated_by_name}${l.status_changed_on ? `, ${plantDay(l.status_changed_on)}` : ""}` : ""}</td>
                             </tr>
                         ))}
-                        {!rows.length && <tr><td colSpan={20} className="px-4 py-10 text-center text-sm text-slate-500">No line matches.</td></tr>}
+                        {!rows.length && <tr><td colSpan={21} className="px-4 py-10 text-center text-sm text-slate-500">No line matches.</td></tr>}
                     </tbody>
+                    {shown.length > 0 && (
+                        <tfoot className="sticky bottom-0 z-10 bg-slate-100 font-bold text-slate-900 shadow-[0_-1px_0_#e2e8f0]">
+                            <tr>
+                                <td className={cn(td, "whitespace-nowrap")} colSpan={10}>Total · {totals.lines} line{totals.lines === 1 ? "" : "s"}{shown.length > PAGE ? " (all pages)" : ""}</td>
+                                <td className={cn(td, "text-right tabular-nums")}>{totals.qty}</td>
+                                <td className={td} colSpan={10} />
+                            </tr>
+                        </tfoot>
+                    )}
                 </table>
             </div>
             <div className="flex items-center justify-between text-sm text-slate-600">
-                <span>{shown.length ? `${page * PAGE + 1}–${Math.min(shown.length, page * PAGE + PAGE)} of ${shown.length}` : "0 lines"}</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>{shown.length ? `${page * PAGE + 1}–${Math.min(shown.length, page * PAGE + PAGE)} of ${shown.length}` : "0 lines"}</span>
+                    {totals.by.map(([item, t]) => <span key={item} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{item}: {t.qty} <span className="font-normal text-slate-500">({t.lines} line{t.lines === 1 ? "" : "s"})</span></span>)}
+                    {totals.by.length > 1 && <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-xs font-bold text-white">Total qty {totals.qty}</span>}
+                </span>
                 <span className="flex gap-1">
                     <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Button>
                     <Button variant="outline" size="sm" disabled={(page + 1) * PAGE >= shown.length} onClick={() => setPage(p => p + 1)}>Next</Button>
@@ -427,22 +519,62 @@ function NoidaEdit({ d, onClose, onSaved }: { d: Dispatch | null; onClose: () =>
     );
 }
 
+/* The same filters for the Noida office (7 Dec 2026): one row per dispatch, so "Item" keeps the dispatches that carry it. */
+const NOIDA_PICKS: { key: string; label: string; get: (d: Dispatch) => string }[] = [
+    { key: "brand", label: "Branding", get: d => d.store_brands ?? "" },
+    { key: "store", label: "Store", get: d => (d.store_name ?? "").trim() },
+    { key: "distributor", label: "Distributor", get: d => d.distributor ?? "" },
+    { key: "asm", label: "ASM", get: d => d.asm ?? "" },
+    { key: "state", label: "State", get: d => d.state ?? "" },
+    { key: "by", label: "Dispatched by", get: d => d.dispatched_by ?? "" },
+    { key: "courier", label: "Courier", get: d => d.courier ?? "" },
+];
+const NOIDA_DATE_BY = [["dispatch_date", "Dispatch"], ["delivery_date", "Delivery"]] as const;
+type NoidaDateBy = (typeof NOIDA_DATE_BY)[number][0];
+
 export function NoidaTab({ canEdit }: { canEdit: boolean }) {
     const { toast } = useToast();
     const [rows, setRows] = useState<Dispatch[] | null>(null);
     const [q, setQ] = useState("");
     const [status, setStatus] = useState("all");
+    const [item, setItem] = useState("");
+    const [picks, setPicks] = useState<Record<string, string>>({});
+    const [dateBy, setDateBy] = useState<NoidaDateBy>("dispatch_date");
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
     const [page, setPage] = useState(0);
     const [editing, setEditing] = useState<Dispatch | null | "new">(null);
     const load = useCallback(() => api.get("/posm/admin/history/noida").then(r => setRows(r.data.dispatches))
         .catch(e => toast({ title: "Could not load the dispatches", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [toast]);
     useEffect(() => { load(); }, [load]);
-    const shown = useMemo(() => {
+    /* Every filter but one dropdown (`skip`): what that dropdown's choices are counted on. */
+    const passes = useCallback((d: Dispatch, skip: string | null) => {
         const term = q.trim().toLowerCase();
-        return (rows ?? []).filter(d => (status === "all" || d.status === status)
-            && (!term || [d.store_name, d.store_code, d.distributor, d.asm, d.state, d.docket_no, d.dispatched_by].some(v => String(v ?? "").toLowerCase().includes(term))));
-    }, [rows, q, status]);
-    useEffect(() => { setPage(0); }, [q, status]);
+        const day = String(d[dateBy] ?? "").slice(0, 10);
+        return (status === "all" || d.status === status)
+            && (skip === "item" || !item || (d.items[item] ?? 0) > 0)
+            && (!term || [d.store_name, d.store_code, d.distributor, d.asm, d.state, d.docket_no, d.dispatched_by, d.remarks].some(v => String(v ?? "").toLowerCase().includes(term)))
+            && (!from || (day !== "" && day >= from)) && (!to || (day !== "" && day <= to))
+            && NOIDA_PICKS.every(p => {
+                const want = picks[p.key];
+                if (!want || p.key === skip) return true;
+                const v = p.get(d).trim();
+                return want === BLANK ? !v : v.toLowerCase() === want.toLowerCase();
+            });
+    }, [q, status, item, picks, dateBy, from, to]);
+    const options = useMemo(() => Object.fromEntries(NOIDA_PICKS.map(p => {
+        const n = new Map<string, number>();
+        for (const d of rows ?? []) if (passes(d, p.key)) { const v = p.get(d).trim() || BLANK; n.set(v, (n.get(v) ?? 0) + 1); }
+        return [p.key, [...n.entries()].sort((a, b) => (a[0] === BLANK ? 1 : b[0] === BLANK ? -1 : a[0].localeCompare(b[0])))];
+    })), [rows, passes]);
+    const itemCounts = useMemo(() => Object.fromEntries(NOIDA_ITEMS.map(i => [i, (rows ?? []).filter(d => passes(d, "item") && (d.items[i] ?? 0) > 0).length])), [rows, passes]);
+    const shown = useMemo(() => (rows ?? []).filter(d => passes(d, null)), [rows, passes]);
+    useEffect(() => { setPage(0); }, [passes]);
+    const active = Object.values(picks).filter(Boolean).length + (item ? 1 : 0) + (from ? 1 : 0) + (to ? 1 : 0);
+    const clear = () => { setPicks({}); setItem(""); setFrom(""); setTo(""); };
+    /* Each item's total over what the filters show (every page). */
+    const sums = useMemo(() => Object.fromEntries(NOIDA_ITEMS.map(i => [i, shown.reduce((n, d) => n + (d.items[i] ?? 0), 0)])), [shown]);
+    const allQty = Object.values(sums).reduce((n, v) => n + v, 0);
     if (!rows) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
     const page_ = shown.slice(page * PAGE, page * PAGE + PAGE);
     return (
@@ -452,6 +584,40 @@ export function NoidaTab({ canEdit }: { canEdit: boolean }) {
                     <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store, code, distributor, ASM, state, docket" className="h-9 pl-8" aria-label="Search" /></div>
                 <select value={status} onChange={e => setStatus(e.target.value)} className={sel} aria-label="Status"><option value="all">All statuses</option>{POSM_STATUSES.map(s => <option key={s}>{s}</option>)}</select>
                 {canEdit && <Button className="h-9 bg-orange-500 font-bold hover:bg-orange-600" onClick={() => setEditing("new")}><Plus className="mr-1.5 h-4 w-4" />New dispatch</Button>}
+            </div>
+            <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
+                <label className="space-y-0.5">
+                    <span className="block text-[11px] font-semibold text-slate-500">Item</span>
+                    <select value={item} onChange={e => setItem(e.target.value)} aria-label="Item" className={cn(sel, "max-w-[170px]", item && "border-orange-400 bg-orange-50 font-semibold text-orange-800")}>
+                        <option value="">All</option>
+                        {NOIDA_ITEMS.map(i => <option key={i} value={i}>{i} ({itemCounts[i] ?? 0})</option>)}
+                    </select>
+                </label>
+                {NOIDA_PICKS.map(p => {
+                    const opts = options[p.key] ?? [];
+                    const v = picks[p.key] ?? "";
+                    return (
+                        <label key={p.key} className="space-y-0.5">
+                            <span className="block text-[11px] font-semibold text-slate-500">{p.label}</span>
+                            <select value={v} onChange={e => setPicks(x => ({ ...x, [p.key]: e.target.value }))} aria-label={p.label}
+                                className={cn(sel, "max-w-[170px]", v && "border-orange-400 bg-orange-50 font-semibold text-orange-800")}>
+                                <option value="">All</option>
+                                {v && !opts.some(([o]) => o === v) && <option value={v}>{v === BLANK ? "(blank)" : v} (0)</option>}
+                                {opts.map(([o, n]) => <option key={o} value={o}>{o === BLANK ? "(blank)" : o} ({n})</option>)}
+                            </select>
+                        </label>
+                    );
+                })}
+                <label className="space-y-0.5">
+                    <span className="block text-[11px] font-semibold text-slate-500">Date of</span>
+                    <span className="flex items-center gap-1">
+                        <select value={dateBy} onChange={e => setDateBy(e.target.value as NoidaDateBy)} className={sel} aria-label="Which date">{NOIDA_DATE_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                        <Input type="date" value={from} onChange={e => setFrom(e.target.value)} className={cn("h-9 w-[140px]", from && "border-orange-400 bg-orange-50")} aria-label="From" />
+                        <span className="text-xs text-slate-400">to</span>
+                        <Input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={cn("h-9 w-[140px]", to && "border-orange-400 bg-orange-50")} aria-label="To" />
+                    </span>
+                </label>
+                {active > 0 && <Button variant="ghost" size="sm" className="h-9 text-orange-700" onClick={clear}><X className="mr-1 h-3.5 w-3.5" />Clear filters ({active})</Button>}
             </div>
             <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-white">
                 <table className="w-max min-w-full text-xs">
@@ -478,10 +644,23 @@ export function NoidaTab({ canEdit }: { canEdit: boolean }) {
                         ))}
                         {!page_.length && <tr><td colSpan={12 + NOIDA_ITEMS.length} className="px-4 py-10 text-center text-sm text-slate-500">No dispatch matches.</td></tr>}
                     </tbody>
+                    {shown.length > 0 && (
+                        <tfoot className="sticky bottom-0 z-10 bg-slate-100 font-bold text-slate-900 shadow-[0_-1px_0_#e2e8f0]">
+                            <tr>
+                                <td className={cn(td, "whitespace-nowrap")} colSpan={11}>Total · {shown.length} dispatch{shown.length === 1 ? "" : "es"}{shown.length > PAGE ? " (all pages)" : ""}</td>
+                                {NOIDA_ITEMS.map(i => <td key={i} className={cn(td, "text-right tabular-nums", !sums[i] && "text-slate-300")}>{sums[i] || ""}</td>)}
+                                <td className={td} />
+                            </tr>
+                        </tfoot>
+                    )}
                 </table>
             </div>
             <div className="flex items-center justify-between text-sm text-slate-600">
-                <span>{shown.length ? `${page * PAGE + 1}–${Math.min(shown.length, page * PAGE + PAGE)} of ${shown.length} dispatches` : "0 dispatches"}</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>{shown.length ? `${page * PAGE + 1}–${Math.min(shown.length, page * PAGE + PAGE)} of ${shown.length} dispatches` : "0 dispatches"}</span>
+                    {NOIDA_ITEMS.filter(i => sums[i] > 0).map(i => <span key={i} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{i}: {sums[i]}</span>)}
+                    {allQty > 0 && <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-xs font-bold text-white">Total qty {allQty}</span>}
+                </span>
                 <span className="flex gap-1">
                     <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Button>
                     <Button variant="outline" size="sm" disabled={(page + 1) * PAGE >= shown.length} onClick={() => setPage(p => p + 1)}>Next</Button>
