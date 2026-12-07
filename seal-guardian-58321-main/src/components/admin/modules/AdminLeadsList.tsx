@@ -368,14 +368,21 @@ const CHANNEL_FILTERS: Record<string, {
 /* A day as YYYY-MM-DD in the browser's own time — the team's, in India. */
 const ymd = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+/*
+ * The Insta sheet's day ("Meta day"): Meta writes its rows at -05:00, so its
+ * day starts at 10:30 AM India time. With it on, "today" is the sheet's today
+ * and the server counts each day from 10:30 AM to 10:30 AM (day=meta).
+ */
+const META_DAY_SHIFT_MS = 10.5 * 3_600_000;
+const now = (metaDay: boolean) => new Date(Date.now() - (metaDay ? META_DAY_SHIFT_MS : 0));
+const daysAgo = (n: number, metaDay: boolean) => { const d = now(metaDay); d.setDate(d.getDate() - n); return ymd(d); };
 
 /* The ranges people ask for, as [from, to], both inclusive. */
-const DATE_PRESETS: { label: string; range: () => [string, string] }[] = [
-    { label: "Today", range: () => [daysAgo(0), daysAgo(0)] },
-    { label: "Yesterday", range: () => [daysAgo(1), daysAgo(1)] },
-    { label: "Last 7 days", range: () => [daysAgo(6), daysAgo(0)] },
-    { label: "This month", range: () => { const t = new Date(); return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)]; } },
+const DATE_PRESETS: { label: string; range: (metaDay: boolean) => [string, string] }[] = [
+    { label: "Today", range: m => [daysAgo(0, m), daysAgo(0, m)] },
+    { label: "Yesterday", range: m => [daysAgo(1, m), daysAgo(1, m)] },
+    { label: "Last 7 days", range: m => [daysAgo(6, m), daysAgo(0, m)] },
+    { label: "This month", range: m => { const t = now(m); return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)]; } },
 ];
 
 const IVR_CALL_LABEL: Record<string, string> = {
@@ -567,6 +574,15 @@ export const AdminLeadsList = () => {
     const [review, setReview] = useState("all");
     const [dateFrom, setDateFrom] = useState("");
     const [dateTo, setDateTo] = useState("");
+    /* Count days as the Insta sheet does (10:30 AM to 10:30 AM). Kept on this browser. */
+    const [metaDay, setMetaDayState] = useState(() => localStorage.getItem("leads.metaDay") === "1");
+    const setMetaDay = (on: boolean) => {
+        /* A preset keeps its meaning: "Today" becomes the other kind of today. */
+        const preset = DATE_PRESETS.find(p => { const [f, t] = p.range(metaDay); return f === dateFrom && t === dateTo; });
+        if (preset) { const [f, t] = preset.range(on); setDateFrom(f); setDateTo(t); }
+        localStorage.setItem("leads.metaDay", on ? "1" : "0");
+        setMetaDayState(on);
+    };
     const [asmOptions, setAsmOptions] = useState<
         { id: string; name: string; is_active?: number; lead_count?: number }[]
     >([]);
@@ -650,8 +666,9 @@ export const AdminLeadsList = () => {
             if (review !== "all") params.review = review;
             if (dateFrom) params.dateFrom = dateFrom;
             if (dateTo) params.dateTo = dateTo;
+            if (metaDay && (dateFrom || dateTo)) params.day = "meta";
             return params;
-    }, [stage, searchQuery, forwardedTo, storeId, ivrCall, stateFilter, vehicleFilter, repeatFilter, product, delivery, asmId, channel, insta, review, dateFrom, dateTo]);
+    }, [stage, searchQuery, forwardedTo, storeId, ivrCall, stateFilter, vehicleFilter, repeatFilter, product, delivery, asmId, channel, insta, review, dateFrom, dateTo, metaDay]);
 
     /* A new filter starts again from the first page. */
     useEffect(() => { setPage(1); }, [filterParams, pageSize]);
@@ -1115,7 +1132,7 @@ export const AdminLeadsList = () => {
             const asm = asmOptions.find(a => a.id === asmId);
             if (asm) parts.push(asm.name.replace(/\s+/g, "-").toLowerCase());
         }
-        if (dateFrom || dateTo) parts.push(`${dateFrom || "start"}-to-${dateTo || "today"}`);
+        if (dateFrom || dateTo) parts.push(`${dateFrom || "start"}-to-${dateTo || "today"}${metaDay ? "-meta-day" : ""}`);
         parts.push(new Date().toISOString().slice(0, 10));
 
         XLSX.writeFile(wb, `${parts.join("_")}.xlsx`);
@@ -1141,9 +1158,10 @@ export const AdminLeadsList = () => {
     const activeChips = [
         search.trim() && chip("q", `Search: "${search.trim()}"`, () => setSearch("")),
         (dateFrom || dateTo) && chip("date",
-            DATE_PRESETS.find(p => { const [f, t] = p.range(); return f === dateFrom && t === dateTo; })?.label
+            DATE_PRESETS.find(p => { const [f, t] = p.range(metaDay); return f === dateFrom && t === dateTo; })?.label
                 ?? `${dateFrom || "…"} – ${dateTo || "…"}`,
             () => { setDateFrom(""); setDateTo(""); }),
+        (dateFrom || dateTo) && metaDay && chip("metaday", "Meta day (10:30 AM – 10:30 AM)", () => setMetaDay(false)),
         channel !== "all" && chip("ch", CHANNEL_LABEL[channel] || channel, () => pickChannel("all")),
         insta !== "all" && chip("insta", insta === "in" ? "In the Insta sheet" : "Not in the Insta sheet", () => setInsta("all")),
         stage !== "all" && chip("st", STAGE_LABEL[stage as Stage] ?? stage, () => setStage("all")),
@@ -1241,8 +1259,9 @@ export const AdminLeadsList = () => {
     const shortDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
     const dateLabel = !dateFrom && !dateTo
         ? "Any date"
-        : DATE_PRESETS.find(p => { const [f, t] = p.range(); return f === dateFrom && t === dateTo; })?.label
-            ?? `${dateFrom ? shortDay(dateFrom) : "…"} – ${dateTo ? shortDay(dateTo) : "…"}`;
+        : (DATE_PRESETS.find(p => { const [f, t] = p.range(metaDay); return f === dateFrom && t === dateTo; })?.label
+            ?? `${dateFrom ? shortDay(dateFrom) : "…"} – ${dateTo ? shortDay(dateTo) : "…"}`)
+        + (metaDay && (dateFrom || dateTo) ? " · Meta day" : "");
 
     const copyPhone = (phone: string) => {
         navigator.clipboard?.writeText(phone)
@@ -1391,9 +1410,25 @@ export const AdminLeadsList = () => {
                             </button>
                         </PopoverTrigger>
                         <PopoverContent align="end" className="w-64 p-2">
+                            <div className="grid grid-cols-2 gap-1 p-0.5 mb-2 rounded-lg bg-slate-100" role="group" aria-label="Day">
+                                {([[false, "India day", "12 AM – 12 AM"], [true, "Meta day", "10:30 AM – 10:30 AM"]] as const).map(([on, label, hours]) => (
+                                    <button
+                                        key={label}
+                                        type="button"
+                                        aria-pressed={metaDay === on}
+                                        onClick={() => setMetaDay(on)}
+                                        className={`rounded-md px-2 py-1 text-left transition-colors ${
+                                            metaDay === on ? "bg-white shadow-sm text-slate-900" : "text-slate-500 hover:text-slate-700"
+                                        }`}
+                                    >
+                                        <span className="block text-xs font-semibold">{label}</span>
+                                        <span className="block text-[10px]">{hours}</span>
+                                    </button>
+                                ))}
+                            </div>
                             <div className="space-y-0.5">
                                 {[{ label: "Any date", range: () => ["", ""] as [string, string] }, ...DATE_PRESETS].map(p => {
-                                    const [from, to] = p.range();
+                                    const [from, to] = p.range(metaDay);
                                     const on = dateFrom === from && dateTo === to;
                                     return (
                                         <button

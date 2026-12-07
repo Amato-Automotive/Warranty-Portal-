@@ -42,3 +42,28 @@ export function instaRoute(row: { source?: string | null; raw_payload?: unknown 
 
 /** The lead screen's filter: in = the sheet's leads, out = not in the sheet. */
 export const inSheet = (r: InstaRoute | null) => r === 'sheet' || r === 'sheet_whatsapp';
+
+/*
+ * "Meta day": the Insta sheet's own day. Meta writes every row's time at a
+ * fixed -05:00 all year (rows from 6 Oct and from December both carry it), so
+ * a sheet day runs from 10:30 AM India time to 10:30 AM the next day. The lead
+ * screen can count by it, so its Instagram numbers match the sheet's own
+ * per-day counts (user's call, 7 Dec 2026). The portal's normal day stays the
+ * India calendar day.
+ */
+export const META_DAY_STARTS_IST = '10:30:00';
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The IST bounds of a range of Meta days, both days inclusive: created_at at
+ * or after `from` and before `to`. A bound that is not a YYYY-MM-DD day is left
+ * open.
+ */
+export function metaDayBounds(dateFrom?: string, dateTo?: string): { from: string | null; to: string | null } {
+    return {
+        from: dateFrom && YMD.test(dateFrom) ? `${dateFrom} ${META_DAY_STARTS_IST}` : null,
+        to: dateTo && YMD.test(dateTo) ? `${nextDay(dateTo)} ${META_DAY_STARTS_IST}` : null,
+    };
+}
