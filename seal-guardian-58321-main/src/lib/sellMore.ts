@@ -70,6 +70,8 @@ export interface AdminBuyMoreStore {
 export interface AdminBuyMoreDistributor {
     id: string; name: string; city: string | null; stores: number; shown: number; can_add: boolean; stores_active: number; approved_sets: number; waiting_sets: number;
     available_sets: number; ready: number; free_sets: number; invoices_added: number; invoices_by_stores: number;
+    /* Its stores in the scheme, and those of them shown to it (the totals count only these). Missing from an older server. */
+    store_ids?: string[]; shown_ids?: string[];
 }
 export interface AdminBuyMore { products?: string[]; stores: AdminBuyMoreStore[]; invoices: AdminBuyMoreInvoice[]; free_sets: AdminFreeSet[]; distributors?: AdminBuyMoreDistributor[] }
 

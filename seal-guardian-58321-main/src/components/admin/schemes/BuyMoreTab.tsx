@@ -1,6 +1,6 @@
 import { storeMatches } from "@/lib/storeSearch";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn, downloadCSV } from "@/lib/utils";
+import { istDay, rangeKeyOf, rangeOf, type RangeKey } from "@/lib/dateRange";
 import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
 import { REJECTION_REASONS, rejectionLetter } from "@/lib/rejectionReasons";
 import { RejectionNote } from "@/components/fms/RejectionNote";
@@ -121,8 +122,22 @@ function ManageStores({ schemeId, dist, onClose, onSaved }: { schemeId: string; 
 }
 
 /** Distributors ranked by the sets their stores have approved, to compare and to see who has idle stores. */
-function DistributorsRanking({ rows, schemeId, onChanged }: { rows: AdminBuyMoreDistributor[]; schemeId: string; onChanged: () => void }) {
+function DistributorsRanking({ rows, stores, schemeId, onChanged }: { rows: AdminBuyMoreDistributor[]; stores: AdminBuyMoreStore[]; schemeId: string; onChanged: () => void }) {
     const [managing, setManaging] = useState<AdminBuyMoreDistributor | null>(null);
+    const [open, setOpen] = useState<string | null>(null);
+    const storeById = useMemo(() => new Map(stores.map(s => [s.store_id, s])), [stores]);
+    /* A distributor's stores, most approved sets first; those not shown to it last. */
+    const storesOf = (r: AdminBuyMoreDistributor) => (r.store_ids ?? [])
+        .map(id => ({ s: storeById.get(id), shown: (r.shown_ids ?? []).includes(id) }))
+        .filter((x): x is { s: AdminBuyMoreStore; shown: boolean } => Boolean(x.s))
+        .sort((a, b) => Number(b.shown) - Number(a.shown) || total(b.s.approved) - total(a.s.approved) || a.s.store_name.localeCompare(b.s.store_name));
+    const readyText = (e: AdminBuyMoreStore["eligibility"]) => [e.offer1.count && `Offer 1 × ${e.offer1.count}`, e.offer2_count && `Offer 2 × ${e.offer2_count}`].filter(Boolean).join(", ");
+    const exportStores = () => downloadCSV(sorted.flatMap(r => storesOf(r).map(({ s, shown }) => ({
+        "Distributor": r.name, "Store": s.store_name, "Code": s.store_code ?? "", "City": s.city ?? "", "State": s.state ?? "", "Shown to distributor": shown ? "Yes" : "No",
+        ...Object.fromEntries(SET_KINDS.map(k => [`Approved ${k === "other" ? "Any other" : k[0].toUpperCase() + k.slice(1)}`, s.approved[k]])),
+        "Approved sets": total(s.approved), "Used sets": total(s.used), "Available sets": s.eligibility.total, "Waiting sets": s.waiting_sets,
+        "Ready for": readyText(s.eligibility), "Free sets given": s.rewards,
+    }))), "buy_more_distributor_stores.csv");
     const [by, setBy] = useState<"approved_sets" | "waiting_sets" | "ready" | "free_sets">("approved_sets");
     const sorted = useMemo(() => [...rows].sort((a, b) => b[by] - a[by] || a.name.localeCompare(b.name)), [rows, by]);
     const sum = (k: keyof AdminBuyMoreDistributor) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
@@ -142,11 +157,15 @@ function DistributorsRanking({ rows, schemeId, onChanged }: { rows: AdminBuyMore
                 <div><p className="text-xs text-slate-500">Invoices added by distributors</p><p className="text-2xl font-bold tabular-nums">{sum("invoices_added")}</p></div>
                 <div><p className="text-xs text-slate-500">Free sets given</p><p className="text-2xl font-bold tabular-nums">{sum("free_sets")}</p></div>
             </div>
-            <div className="flex justify-end"><Button variant="outline" size="sm" className="h-9" onClick={exportRows} disabled={!rows.length}><Download className="mr-1.5 h-4 w-4" /> Export</Button></div>
+            <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="outline" size="sm" className="h-9" onClick={exportRows} disabled={!rows.length}><Download className="mr-1.5 h-4 w-4" /> Export</Button>
+                <Button variant="outline" size="sm" className="h-9" onClick={exportStores} disabled={!rows.length}><Download className="mr-1.5 h-4 w-4" /> Export store-wise</Button>
+            </div>
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                 <table className="w-full min-w-[900px] text-sm">
                     <thead className="bg-slate-50 text-left text-xs text-slate-500">
                         <tr>
+                            <th className="w-8 px-2 py-2.5" />
                             <th className="w-10 px-3 py-2.5 font-semibold">#</th>
                             <th className="px-3 py-2.5 font-semibold">Distributor</th>
                             <th className="px-3 py-2.5 text-right font-semibold">Stores in scheme</th>
@@ -163,7 +182,13 @@ function DistributorsRanking({ rows, schemeId, onChanged }: { rows: AdminBuyMore
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {sorted.map((r, i) => (
-                            <tr key={r.id} className="hover:bg-orange-50/40">
+                            <Fragment key={r.id}>
+                            <tr className={cn("hover:bg-orange-50/40", open === r.id && "bg-orange-50/60")}>
+                                <td className="px-2 py-2">
+                                    <button type="button" className="rounded p-1 text-slate-400 hover:text-orange-600" aria-expanded={open === r.id} aria-label={`Stores of ${r.name}`} onClick={() => setOpen(o => (o === r.id ? null : r.id))}>
+                                        {open === r.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                    </button>
+                                </td>
                                 <td className="px-3 py-2 font-bold tabular-nums text-slate-500">{i + 1}</td>
                                 <td className="px-3 py-2"><p className="font-semibold text-slate-900">{r.name}</p>{r.city && <p className="text-xs text-slate-500">{r.city}</p>}</td>
                                 <td className="px-3 py-2 text-right tabular-nums">{r.stores}</td>
@@ -177,8 +202,50 @@ function DistributorsRanking({ rows, schemeId, onChanged }: { rows: AdminBuyMore
                                 <td className="px-3 py-2 text-xs text-slate-600">Distributor {r.invoices_added} · Stores {r.invoices_by_stores}</td>
                                 <td className="px-3 py-2 text-right"><Button size="sm" variant="outline" className="h-8" onClick={() => setManaging(r)}>Manage stores</Button></td>
                             </tr>
+                            {open === r.id && (
+                                <tr className="bg-slate-50">
+                                    <td colSpan={13} className="px-4 py-3">
+                                        {r.store_ids ? (
+                                            <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                                                <table className="w-full text-sm">
+                                                    <thead className="bg-slate-100 text-left text-xs text-slate-600">
+                                                        <tr>
+                                                            <th className="px-3 py-2 font-semibold">Store</th>
+                                                            {SET_KINDS.map(k => <th key={k} className="px-2 py-2 text-right font-semibold">{k === "other" ? "Any other" : k[0].toUpperCase() + k.slice(1)}</th>)}
+                                                            <th className="px-3 py-2 text-right font-semibold">Approved</th>
+                                                            <th className="px-3 py-2 text-right font-semibold">Used</th>
+                                                            <th className="px-3 py-2 text-right font-semibold">Available</th>
+                                                            <th className="px-3 py-2 text-right font-semibold">Waiting</th>
+                                                            <th className="px-3 py-2 font-semibold">Ready for</th>
+                                                            <th className="px-3 py-2 text-right font-semibold">Free given</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-100">
+                                                        {storesOf(r).map(({ s, shown }) => (
+                                                            <tr key={s.store_id} className={cn(!shown && "text-slate-400")}>
+                                                                <td className="px-3 py-2">
+                                                                    <p className={cn("font-semibold", shown ? "text-slate-900" : "text-slate-500")}>{s.store_name}</p>
+                                                                    <p className="text-xs text-slate-500">{[s.city, s.state].filter(Boolean).join(", ")}{!shown && " · not shown to this distributor"}</p>
+                                                                </td>
+                                                                {SET_KINDS.map(k => <td key={k} className={cn("px-2 py-2 text-right tabular-nums", !s.approved[k] && "text-slate-300")}>{s.approved[k]}</td>)}
+                                                                <td className="px-3 py-2 text-right font-bold tabular-nums">{total(s.approved)}</td>
+                                                                <td className="px-3 py-2 text-right tabular-nums">{total(s.used)}</td>
+                                                                <td className="px-3 py-2 text-right tabular-nums">{s.eligibility.total}</td>
+                                                                <td className={cn("px-3 py-2 text-right tabular-nums", s.waiting_sets ? "font-semibold text-amber-700" : "text-slate-300")}>{s.waiting_sets}</td>
+                                                                <td className="px-3 py-2 text-xs">{readyText(s.eligibility) ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">{readyText(s.eligibility)}</span> : <span className="text-slate-400">—</span>}</td>
+                                                                <td className="px-3 py-2 text-right tabular-nums">{s.rewards}</td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        ) : <p className="text-sm text-slate-500">Refresh the page to see this distributor's stores.</p>}
+                                    </td>
+                                </tr>
+                            )}
+                            </Fragment>
                         ))}
-                        {!rows.length && <tr><td colSpan={12} className="px-4 py-10 text-center text-sm text-slate-500">No store in the scheme has a distributor yet.</td></tr>}
+                        {!rows.length && <tr><td colSpan={13} className="px-4 py-10 text-center text-sm text-slate-500">No store in the scheme has a distributor yet.</td></tr>}
                     </tbody>
                 </table>
             </div>
@@ -278,37 +345,57 @@ export type Review = (inv: AdminBuyMoreInvoice, status: "approved" | "rejected" 
 /** The invoice being reviewed: the file on one side, the sets and the decision on the other. */
 /* ---------- sorting and a date range for the invoice lists ---------- */
 
-type InvoiceView = { newest: boolean; by: "sent" | "invoice"; from: string; to: string };
+/* What happened to an invoice, and so which of its dates the range and order use. */
+type InvoiceBy = "sent" | "invoice" | "approved" | "rejected" | "reviewed";
+type InvoiceView = { newest: boolean; by: InvoiceBy; from: string; to: string };
 const INVOICE_VIEW: InvoiceView = { newest: true, by: "sent", from: "", to: "" };
-/** The day an invoice was sent (India's date) or the invoice's own date, as YYYY-MM-DD. */
-const dayOf = (inv: AdminBuyMoreInvoice, by: InvoiceView["by"]) =>
-    by === "invoice" ? String(inv.invoice_date ?? "").slice(0, 10) : inv.created_at ? new Date(new Date(inv.created_at).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : "";
+const BY_LABEL: Record<InvoiceBy, string> = { sent: "Sent", approved: "Approved", rejected: "Rejected", reviewed: "Approved or rejected", invoice: "Invoice date" };
+const reviewedBy = (by: InvoiceBy) => by === "approved" || by === "rejected" || by === "reviewed";
+/** The day of the activity (India's date) or the invoice's own date, as YYYY-MM-DD; "" when it hasn't happened. */
+const dayOf = (inv: AdminBuyMoreInvoice, by: InvoiceBy) =>
+    by === "invoice" ? String(inv.invoice_date ?? "").slice(0, 10)
+        : reviewedBy(by) ? (inv.reviewed_at && inv.status !== "pending" ? istDay(inv.reviewed_at) : "")
+            : inv.created_at ? istDay(inv.created_at) : "";
 function arrange(list: AdminBuyMoreInvoice[], v: InvoiceView) {
-    const at = (inv: AdminBuyMoreInvoice) => (v.by === "invoice" ? `${dayOf(inv, "invoice")} ${inv.created_at}` : inv.created_at);
+    const at = (inv: AdminBuyMoreInvoice) => (v.by === "invoice" ? `${dayOf(inv, "invoice")} ${inv.created_at}` : reviewedBy(v.by) ? String(inv.reviewed_at ?? inv.created_at) : inv.created_at);
     return list
+        .filter(inv => (v.by === "approved" ? inv.status === "approved" : v.by === "rejected" ? inv.status === "rejected" : v.by === "reviewed" ? inv.status !== "pending" : true))
         .filter(inv => { const d = dayOf(inv, v.by); return (!v.from || d >= v.from) && (!v.to || d <= v.to); })
         .sort((a, b) => (v.newest ? at(b).localeCompare(at(a)) : at(a).localeCompare(at(b))));
 }
 
-function InvoiceViewBar({ v, onChange, shown, total }: { v: InvoiceView; onChange: (v: InvoiceView) => void; shown: number; total: number }) {
+const RANGES: [RangeKey, string][] = [["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["last_month", "Last month"]];
+
+function InvoiceViewBar({ v, onChange, shown, total, queue = false }: { v: InvoiceView; onChange: (v: InvoiceView) => void; shown: number; total: number; queue?: boolean }) {
     const ranged = Boolean(v.from || v.to);
+    const active = rangeKeyOf(v.from, v.to);
     const field = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm";
+    /* The review queue holds only invoices still waiting, so only their sent and invoice dates apply. */
+    const options: InvoiceBy[] = queue ? ["sent", "invoice"] : ["sent", "approved", "rejected", "reviewed", "invoice"];
     return (
-        <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">Sort</span>
-                <select value={v.newest ? "new" : "old"} onChange={e => onChange({ ...v, newest: e.target.value === "new" })} className={field} aria-label="Sort">
-                    <option value="new">Newest first</option><option value="old">Oldest first</option>
-                </select></label>
-            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">Dates by</span>
-                <select value={v.by} onChange={e => onChange({ ...v, by: e.target.value as InvoiceView["by"] })} className={field} aria-label="Dates by">
-                    <option value="sent">Date sent</option><option value="invoice">Invoice date</option>
-                </select></label>
-            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">From</span>
-                <input type="date" value={v.from} max={v.to || undefined} onChange={e => onChange({ ...v, from: e.target.value })} className={field} aria-label="From date" /></label>
-            <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">To</span>
-                <input type="date" value={v.to} min={v.from || undefined} onChange={e => onChange({ ...v, to: e.target.value })} className={field} aria-label="To date" /></label>
-            {ranged && <Button variant="ghost" size="sm" className="h-9 text-slate-500" onClick={() => onChange({ ...v, from: "", to: "" })}>Clear dates</Button>}
-            <span className="ml-auto self-center text-xs text-slate-500">{ranged ? `${shown} of ${total}` : `${total}`} invoice{total === 1 ? "" : "s"}</span>
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+            <div className="flex flex-wrap items-end gap-2">
+                <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">{queue ? "Dates by" : "Activity"}</span>
+                    <select value={v.by} onChange={e => onChange({ ...v, by: e.target.value as InvoiceBy })} className={field} aria-label={queue ? "Dates by" : "Activity"}>
+                        {options.map(o => <option key={o} value={o}>{o === "invoice" ? "Invoice date" : queue ? "Date sent" : `${BY_LABEL[o]} on`}</option>)}
+                    </select></label>
+                <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">From</span>
+                    <input type="date" value={v.from} max={v.to || undefined} onChange={e => onChange({ ...v, from: e.target.value })} className={field} aria-label="From date" /></label>
+                <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">To</span>
+                    <input type="date" value={v.to} min={v.from || undefined} onChange={e => onChange({ ...v, to: e.target.value })} className={field} aria-label="To date" /></label>
+                <label className="space-y-1"><span className="block text-xs font-semibold text-slate-600">Sort</span>
+                    <select value={v.newest ? "new" : "old"} onChange={e => onChange({ ...v, newest: e.target.value === "new" })} className={field} aria-label="Sort">
+                        <option value="new">Newest first</option><option value="old">Oldest first</option>
+                    </select></label>
+                {ranged && <Button variant="ghost" size="sm" className="h-9 text-slate-500" onClick={() => onChange({ ...v, from: "", to: "" })}>Clear dates</Button>}
+                <span className="ml-auto self-center text-xs text-slate-500">{shown === total ? total : `${shown} of ${total}`} invoice{total === 1 ? "" : "s"}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick dates">
+                {RANGES.map(([k, text]) => (
+                    <button key={k} type="button" aria-pressed={active === k} onClick={() => onChange({ ...v, ...(active === k ? { from: "", to: "" } : rangeOf(k)) })}
+                        className={cn("h-8 rounded-full border px-3 text-xs font-semibold", active === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300")}>{text}</button>
+                ))}
+            </div>
         </div>
     );
 }
@@ -536,6 +623,48 @@ function readyText(s: AdminBuyMoreStore) {
     return <span className="text-xs text-slate-500">{e.offer1.more} sets to Offer 1</span>;
 }
 
+/**
+ * Pick one store by typing part of its name (3 letters or more), spelled
+ * loosely; the matches show with their invoice counts.
+ */
+function StorePicker({ stores, counts, value, onChange }: { stores: AdminBuyMoreStore[]; counts: Map<string, number>; value: string | null; onChange: (id: string | null) => void }) {
+    const [typed, setTyped] = useState("");
+    const [open, setOpen] = useState(false);
+    const chosen = value ? stores.find(s => s.store_id === value) : null;
+    const term = typed.trim();
+    const matches = term.length >= 3
+        ? stores.filter(s => storeMatches(term, [s.store_name, s.store_code, s.city]))
+            .sort((a, b) => (counts.get(b.store_id) ?? 0) - (counts.get(a.store_id) ?? 0) || a.store_name.localeCompare(b.store_name)).slice(0, 8)
+        : [];
+    if (chosen) return (
+        <span className="inline-flex h-9 items-center gap-2 rounded-full border border-orange-300 bg-orange-50 pl-3.5 pr-1 text-sm font-semibold text-orange-900">
+            {chosen.store_name}{chosen.city ? <span className="font-normal text-orange-800/80">· {chosen.city}</span> : null}
+            <button type="button" onClick={() => { onChange(null); setTyped(""); }} aria-label={`Clear store ${chosen.store_name}`} className="rounded-full p-1.5 text-orange-700 hover:bg-orange-100"><X className="h-3.5 w-3.5" /></button>
+        </span>
+    );
+    return (
+        <div className="relative w-64">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+            <Input value={typed} onChange={e => { setTyped(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+                onKeyDown={e => { if (e.key === "Enter" && matches[0]) { onChange(matches[0].store_id); setOpen(false); } if (e.key === "Escape") setOpen(false); }}
+                placeholder="Store name (3 letters)" className="h-9 pl-8" aria-label="Store name" aria-expanded={open && term.length >= 3} aria-controls="store-picker-list" />
+            {open && term.length >= 3 && (
+                <ul id="store-picker-list" className="absolute left-0 right-0 top-10 z-20 max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                    {matches.length ? matches.map(s => (
+                        <li key={s.store_id}>
+                            <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { onChange(s.store_id); setOpen(false); }}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-orange-50">
+                                <span className="min-w-0"><span className="block truncate font-semibold text-slate-900">{s.store_name}</span><span className="block truncate text-xs text-slate-500">{[s.store_code, s.city, s.state].filter(Boolean).join(" · ")}</span></span>
+                                <span className="shrink-0 text-xs tabular-nums text-slate-500">{counts.get(s.store_id) ?? 0} inv.</span>
+                            </button>
+                        </li>
+                    )) : <li className="px-3 py-2 text-sm text-slate-500">No store matches “{term}”.</li>}
+                </ul>
+            )}
+        </div>
+    );
+}
+
 export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refreshKey: number }) {
     const { toast } = useToast();
     const [d, setD] = useState<AdminBuyMore | null>(null);
@@ -550,6 +679,13 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
     /* Sort and date range, shared by the review queue and All invoices. */
     const [invView, setInvView] = useState<InvoiceView>(INVOICE_VIEW);
     const changeView = (v: InvoiceView) => { setInvView(v); setAt(0); };
+    /* All invoices only: status, who added it, and a search. */
+    const [hStatus, setHStatus] = useState<"all" | "pending" | "approved" | "rejected">("all");
+    const [hAdded, setHAdded] = useState<"all" | "store" | "distributor" | "admin">("all");
+    const [hq, setHq] = useState("");
+    const [hStore, setHStore] = useState<string | null>(null);
+    /* The review queue can't use approved/rejected dates; it keeps the sent date then. */
+    const queueView: InvoiceView = reviewedBy(invView.by) ? { ...invView, by: "sent" } : invView;
 
     const load = useCallback(() => api.get(`/schemes/admin/${schemeId}/buy-more`).then(r => setD(r.data))
         .catch(e => toast({ title: "Could not load the invoices", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [schemeId, toast]);
@@ -564,8 +700,23 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
     if (!d) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
 
     const pending = d.invoices.filter(i => i.status === "pending");
-    const queue = arrange(pending, invView);
-    const history = arrange(d.invoices, invView);
+    const queue = arrange(pending, queueView);
+    const addedKind = (i: AdminBuyMoreInvoice) => (i.added_by_admin ? "admin" : i.added_by ? "distributor" : "store");
+    const hTerm = hq.trim().toLowerCase();
+    const dated = arrange(d.invoices, invView);
+    const invoiceCounts = new Map<string, number>();
+    for (const i of d.invoices) invoiceCounts.set(i.store_id, (invoiceCounts.get(i.store_id) ?? 0) + 1);
+    const history = dated.filter(i => (!hStore || i.store_id === hStore) && (hStatus === "all" || i.status === hStatus) && (hAdded === "all" || addedKind(i) === hAdded)
+        && (!hTerm || [i.store_name, i.city, i.invoice_no, i.added_by, i.added_by_admin].some(x => String(x ?? "").toLowerCase().includes(hTerm))));
+    const hSets = history.reduce((n, i) => n + total(i.sets), 0);
+    const statusCount = (st: typeof hStatus) => dated.filter(i => (!hStore || i.store_id === hStore) && (st === "all" || i.status === st)).length;
+    const exportHistory = () => downloadCSV(history.map(i => ({
+        "Sent": stampDay(i.created_at), "Store": i.store_name, "City": i.city ?? "", "Invoice": i.invoice_no, "Invoice date": shortDay(i.invoice_date),
+        "Added by": i.added_by_admin ? `Admin: ${i.added_by_admin}` : i.added_by ? `Distributor: ${i.added_by}` : "Store",
+        ...Object.fromEntries(SET_KINDS.map(k => [label(k), i.sets[k]])), "Total sets": total(i.sets),
+        "Status": i.status === "approved" ? "Approved" : i.status === "rejected" ? "Rejected" : "Waiting",
+        "Approved / rejected on": i.status !== "pending" && i.reviewed_at ? stampDay(i.reviewed_at) : "", "Note": i.review_note ?? "",
+    })), "buy_more_invoices.csv");
     const current = queue[Math.min(at, queue.length - 1)];
     const requests = d.free_sets.filter(c => c.status === "requested");
     const given = d.free_sets.filter(c => c.status === "approved").reduce((n, c) => n + c.pick.offer1 + c.pick.offer2, 0);
@@ -622,7 +773,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
             {viewing && (() => { const vs = d.stores.find(x => x.store_id === viewing.store); return vs ? <StoreInvoices key={viewing.store} store={vs} invoices={d.invoices.filter(i => i.store_id === vs.store_id)} startId={viewing.id} onReview={review} onClose={() => setViewing(null)} /> : null; })()}
 
             {(view === "review" || view === "history") && (
-                <InvoiceViewBar v={invView} onChange={changeView} shown={view === "review" ? queue.length : history.length} total={view === "review" ? pending.length : d.invoices.length} />
+                <InvoiceViewBar v={view === "review" ? queueView : invView} onChange={changeView} queue={view === "review"} shown={view === "review" ? queue.length : history.length} total={view === "review" ? pending.length : d.invoices.length} />
             )}
 
             {view === "review" && (
@@ -651,9 +802,32 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
             )}
 
             {view === "history" && (
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status">
+                        {([["all", "All"], ["approved", "Approved"], ["pending", "Waiting"], ["rejected", "Rejected"]] as const).map(([v, text]) => (
+                            <button key={v} type="button" aria-pressed={hStatus === v} onClick={() => setHStatus(v)}
+                                className={cn("h-9 rounded-full border px-3.5 text-sm font-semibold", hStatus === v ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300")}>
+                                {text} <span className={cn("tabular-nums", hStatus === v ? "text-slate-300" : "text-slate-400")}>{statusCount(v)}</span>
+                            </button>
+                        ))}
+                    </div>
+                    <select value={hAdded} onChange={e => setHAdded(e.target.value as typeof hAdded)} aria-label="Added by" className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm">
+                        <option value="all">Added by anyone</option><option value="store">Added by the store</option><option value="distributor">Added by a distributor</option><option value="admin">Added by admin</option>
+                    </select>
+                    <StorePicker stores={d.stores} counts={invoiceCounts} value={hStore} onChange={setHStore} />
+                    <div className="relative min-w-56 flex-1">
+                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+                        <Input value={hq} onChange={e => setHq(e.target.value)} placeholder="Invoice no., city or distributor" className="h-9 pl-8" aria-label="Search invoices" />
+                    </div>
+                    <span className="text-sm text-slate-600"><span className="font-bold text-slate-900">{history.length}</span> invoices · <span className="font-bold text-slate-900">{hSets}</span> sets</span>
+                    <Button variant="outline" size="sm" className="h-9" onClick={exportHistory} disabled={!history.length}><Download className="mr-1.5 h-4 w-4" /> Export</Button>
+                </div>
+            )}
+
+            {view === "history" && (
                 <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                     <table className="w-full min-w-[720px] text-sm">
-                        <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2.5 font-semibold">Sent</th><th className="px-3 py-2.5 font-semibold">Store</th><th className="px-3 py-2.5 font-semibold">Invoice</th><th className="px-3 py-2.5 font-semibold">Added by</th><th className="px-3 py-2.5 font-semibold">Sets</th><th className="px-3 py-2.5 font-semibold">Status</th><th className="px-3 py-2.5" /></tr></thead>
+                        <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2.5 font-semibold">Sent</th><th className="px-3 py-2.5 font-semibold">Store</th><th className="px-3 py-2.5 font-semibold">Invoice</th><th className="px-3 py-2.5 font-semibold">Added by</th><th className="px-3 py-2.5 font-semibold">Sets</th><th className="px-3 py-2.5 font-semibold">Status</th><th className="px-3 py-2.5 font-semibold">Approved / rejected on</th><th className="px-3 py-2.5" /></tr></thead>
                         <tbody className="divide-y divide-slate-100">
                             {history.map(inv => (
                                 <tr key={inv.id}>
@@ -663,16 +837,17 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                                     <td className="px-3 py-2 text-xs text-slate-600">{inv.added_by_admin ? `Admin: ${inv.added_by_admin}${inv.added_by ? ` · from ${inv.added_by}` : ""}` : inv.added_by ? `Distributor: ${inv.added_by}` : "Store"}</td>
                                     <td className="px-3 py-2 text-slate-700">{setsLine(inv.sets, "Other")}</td>
                                     <td className="whitespace-nowrap px-3 py-2"><span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", inv.status === "approved" ? "bg-emerald-100 text-emerald-800" : inv.status === "rejected" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800")}>{inv.status === "approved" ? "Approved" : inv.status === "rejected" ? "Rejected" : "Waiting"}</span>{inv.review_note && <RejectionNote note={inv.review_note} className="text-xs text-slate-500" />}</td>
+                                    <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{inv.status !== "pending" && inv.reviewed_at ? stampDay(inv.reviewed_at) : "—"}</td>
                                     <td className="px-3 py-2 text-right">{inv.status !== "pending" && <button type="button" className="text-xs text-slate-400 hover:text-orange-600" onClick={() => review(inv, "pending", inv.sets, "")}>Undo</button>}</td>
                                 </tr>
                             ))}
-                            {!history.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">{d.invoices.length ? "No invoices in these dates." : "No invoices yet."}</td></tr>}
+                            {!history.length && <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-500">{d.invoices.length ? "No invoices match these filters." : "No invoices yet."}</td></tr>}
                         </tbody>
                     </table>
                 </section>
             )}
 
-            {view === "distributors" && <DistributorsRanking rows={d.distributors ?? []} schemeId={schemeId} onChanged={load} />}
+            {view === "distributors" && <DistributorsRanking rows={d.distributors ?? []} stores={d.stores} schemeId={schemeId} onChanged={load} />}
 
             {view === "stores" && (
                 <>

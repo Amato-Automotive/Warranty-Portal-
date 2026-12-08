@@ -1633,6 +1633,8 @@ export class SchemeController {
                         const approved = ids.reduce((n, id) => n + setsTotal(balanceOf(id).approved), 0);
                         return {
                             id: r.id, name: r.name, city: r.city, stores: r.stores.size, shown: ids.length, can_add: addBy.get(r.id) ?? true,
+                            /* Its stores in the scheme, for the admin's store-by-store view; the totals count only those shown to it. */
+                            store_ids: [...r.stores], shown_ids: ids,
                             stores_active: ids.filter(id => mine.some((i: any) => i.store_id === id && i.status === 'approved')).length,
                             approved_sets: approved,
                             waiting_sets: mine.filter((i: any) => i.status === 'pending').reduce((n: number, i: any) => n + setsTotal(i.sets), 0),
