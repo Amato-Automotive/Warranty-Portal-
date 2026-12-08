@@ -1,14 +1,16 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, Clock, Download, Loader2, Plus, XCircle } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Loader2, Plus, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { storeMatches } from "@/lib/storeSearch";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn, downloadCSV } from "@/lib/utils";
 import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
-import { SET_LABEL, setsLine, shortDay, stampDay, type DistributorBuyMore as Data } from "@/lib/sellMore";
+import { SET_LABEL, type DistributorBuyMore as Data } from "@/lib/sellMore";
 import { InvoiceForm } from "./BuyMoreView";
-import { RejectionNote } from "./RejectionNote";
+import { BuyMoreInvoices } from "./BuyMoreInvoices";
 import { Banner, terms } from "./SellMoreView";
 
 /**
@@ -24,13 +26,14 @@ type SchemeRow = { id: string; title: string; stores: number };
 /** `children` (the other schemes) show between the stores and the terms, so the terms stay last on the page. */
 export function DistributorBuyMore({ children }: { children?: ReactNode }) {
     const { toast } = useToast();
-    const { tr, locale } = useLanguage();
+    const { tr } = useLanguage();
     const [schemes, setSchemes] = useState<SchemeRow[] | null>(null);
     const [schemeId, setSchemeId] = useState<string | null>(null);
     const [d, setD] = useState<Data | null>(null);
     const [adding, setAdding] = useState<string | null>(null);
     const [pick, setPick] = useState("");
     const [open, setOpen] = useState<string | null>(null);
+    const [find, setFind] = useState("");
 
     useEffect(() => {
         api.get("/schemes/distributor").then(r => {
@@ -60,6 +63,8 @@ export function DistributorBuyMore({ children }: { children?: ReactNode }) {
     if (schemes === null || (schemeId && !d)) return <><div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>{children}</>;
     if (!schemes.length || !d) return <>{children}</>;
     const adder = d.stores.find(s => s.store_id === adding);
+    /* From 3 letters, spelled loosely. */
+    const listed = find.trim().length >= 3 ? d.stores.filter(s => storeMatches(find, [s.store_name, s.store_code, s.city, s.state])) : d.stores;
 
     const readyFor = (s: Data["stores"][number]) => {
         const r = [s.eligibility.offer1.count && `${tr("Offer 1", "ऑफ़र 1")} × ${s.eligibility.offer1.count}`, s.eligibility.offer2_count && `${tr("Offer 2", "ऑफ़र 2")} × ${s.eligibility.offer2_count}`].filter(Boolean).join(", ");
@@ -114,6 +119,10 @@ export function DistributorBuyMore({ children }: { children?: ReactNode }) {
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
                     <h2 className="text-base font-bold text-slate-900">{tr("Your stores in the scheme", "स्कीम में आपके स्टोर")} · {d.stores.length}</h2>
+                    <div className="relative w-64">
+                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+                        <Input value={find} onChange={e => setFind(e.target.value)} placeholder={tr("Store name (3 letters)", "स्टोर का नाम (3 अक्षर)")} className="h-9 pl-8" aria-label={tr("Find a store", "स्टोर खोजें")} />
+                    </div>
                     <Button variant="outline" size="sm" onClick={exportRows} disabled={!d.stores.length}><Download className="mr-1.5 h-4 w-4" />{tr("Export CSV", "CSV निकालें")}</Button>
                 </div>
                 <div className="overflow-x-auto">
@@ -132,7 +141,7 @@ export function DistributorBuyMore({ children }: { children?: ReactNode }) {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                            {d.stores.map(s => (
+                            {listed.map(s => (
                                 <Fragment key={s.store_id}>
                                     <tr className="hover:bg-orange-50/40">
                                         <td className="px-2 py-3">
@@ -154,29 +163,15 @@ export function DistributorBuyMore({ children }: { children?: ReactNode }) {
                                     {open === s.store_id && (
                                         <tr className="bg-slate-50">
                                             <td colSpan={SET_KINDS.length + 8} className="px-5 py-4">
-                                                {s.invoices.length ? (
-                                                    <ul className="divide-y divide-slate-200 rounded-xl bg-white">
-                                                        {s.invoices.map(i => (
-                                                            <li key={i.id} className="space-y-1 px-4 py-3 text-sm">
-                                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                    <span className="font-semibold text-slate-900">{stampDay(i.created_at, locale)} · {tr("Invoice", "इनवॉइस")} {i.invoice_no} · {shortDay(i.invoice_date)}</span>
-                                                                    <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold", i.status === "approved" ? "bg-emerald-100 text-emerald-800" : i.status === "rejected" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800")}>
-                                                                        {i.status === "approved" ? <CheckCircle2 className="h-3.5 w-3.5" /> : i.status === "rejected" ? <XCircle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
-                                                                        {i.status === "approved" ? tr("Approved", "मंज़ूर") : i.status === "rejected" ? tr("Rejected", "अस्वीकृत") : tr("Waiting for approval", "मंज़ूरी बाकी")}
-                                                                    </span>
-                                                                </div>
-                                                                <p className="text-slate-600">{setsLine(i.sets, tr("Other", "अन्य"))}</p>
-                                                                {i.review_note && <RejectionNote note={i.review_note} className="text-rose-700" />}
-                                                                <p className="flex flex-wrap gap-3 text-xs">{i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="font-medium text-orange-700 underline">{f.name}</a>)}</p>
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                ) : <p className="text-sm text-slate-500">{tr("No invoices for this store yet.", "इस स्टोर का अभी कोई इनवॉइस नहीं।")}</p>}
+                                                {s.invoices.length
+                                                    ? <BuyMoreInvoices invoices={s.invoices} />
+                                                    : <p className="text-sm text-slate-500">{tr("No invoices for this store yet.", "इस स्टोर का अभी कोई इनवॉइस नहीं।")}</p>}
                                             </td>
                                         </tr>
                                     )}
                                 </Fragment>
                             ))}
+                            {!listed.length && <tr><td colSpan={SET_KINDS.length + 8} className="px-4 py-8 text-center text-sm text-slate-500">{tr("No store matches this name.", "इस नाम का कोई स्टोर नहीं।")}</td></tr>}
                         </tbody>
                     </table>
                 </div>

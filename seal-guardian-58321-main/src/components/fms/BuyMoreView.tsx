@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RejectionNote } from "./RejectionNote";
+import { BuyMoreInvoices } from "./BuyMoreInvoices";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
@@ -351,6 +352,11 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
                     <div className="mt-auto">{redeemButton("offer2", e.offer2_count)}</div>
                 </section>
             </div>
+
+            <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-5">
+                <h2 className="text-base font-extrabold text-slate-900">{tr("My invoices", "मेरे इनवॉइस")}</h2>
+                <BuyMoreInvoices invoices={data.invoices} onSendAgain={i => { setAgain({ invoice_no: i.invoice_no, invoice_date: i.invoice_date }); setAdding(true); }} />
+            </section>
 
             <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
