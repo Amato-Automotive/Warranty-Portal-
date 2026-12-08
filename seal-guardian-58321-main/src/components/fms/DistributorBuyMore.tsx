@@ -62,7 +62,7 @@ export function DistributorBuyMore({ children }: { children?: ReactNode }) {
     const adder = d.stores.find(s => s.store_id === adding);
 
     const readyFor = (s: Data["stores"][number]) => {
-        const r = [s.eligibility.offer1.ready && tr("Offer 1", "ऑफ़र 1"), s.eligibility.offer2_ready && tr("Offer 2", "ऑफ़र 2")].filter(Boolean).join(", ");
+        const r = [s.eligibility.offer1.count && `${tr("Offer 1", "ऑफ़र 1")} × ${s.eligibility.offer1.count}`, s.eligibility.offer2_count && `${tr("Offer 2", "ऑफ़र 2")} × ${s.eligibility.offer2_count}`].filter(Boolean).join(", ");
         return r ? <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">{r}</span> : <span className="text-xs text-slate-500">{tr("Not yet", "अभी नहीं")}</span>;
     };
     const exportRows = () => downloadCSV(d.stores.map(s => ({

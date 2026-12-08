@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rewardSlab, setsForPoints, earned, eligibility, groupOf, inAudience, invoiceProblems, isSellMore, optionAllowed, readAudience, noSets, optionOf, rateFor, readSets, redeemProblem, SELL_MORE_ID, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, usedProblem, worthOf } from '../sellMoreEarnMore.js';
+import { rewardSlab, setsForPoints, earned, eligibility, groupOf, inAudience, invoiceProblems, isSellMore, optionAllowed, readAudience, noSets, optionOf, rateFor, readSets, redeemProblem, SELL_MORE_ID, seriesInMonth, setsForOffer, setsTotal, offerCount, readCount, pickProblem, setsForPick, pickLimits, bestPick, subtractSets, tierIdForMonth, usedProblem, worthOf } from '../sellMoreEarnMore.js';
 import { periodsOf } from '../schemeTargets.js';
 
 const rule = {
@@ -91,9 +91,59 @@ test('each series shows what it earned in the month', () => {
 const sets = (o: Partial<ReturnType<typeof noSets>>) => ({ ...noSets(), ...o });
 
 test('Offer 1 is ready at any 12 sets and says how many more', () => {
-    assert.deepEqual(eligibility(sets({ other: 11 })).offer1, { have: 11, more: 1, ready: false });
-    assert.deepEqual(eligibility(sets({ other: 7, velora: 5 })).offer1, { have: 12, more: 0, ready: true });
-    assert.deepEqual(eligibility(sets({ other: 30 })).offer1, { have: 12, more: 0, ready: true });
+    assert.deepEqual(eligibility(sets({ other: 11 })).offer1, { have: 11, more: 1, ready: false, count: 0, next_have: 11 });
+    assert.deepEqual(eligibility(sets({ other: 7, velora: 5 })).offer1, { have: 12, more: 0, ready: true, count: 1, next_have: 0 });
+    assert.deepEqual(eligibility(sets({ other: 30 })).offer1, { have: 12, more: 0, ready: true, count: 2, next_have: 6 });
+});
+
+test("Offer 1 counts every 12 sets: 39 sets make 3 free sets and 3 towards the next", () => {
+    const e = eligibility(sets({ velora: 39 }));
+    assert.equal(e.offer1.count, 3);
+    assert.equal(e.offer1.next_have, 3);
+    assert.equal(offerCount(e, "offer1"), 3);
+});
+
+test("Offer 2 counts whole mixes, limited by the scarcest kind", () => {
+    const e = eligibility(sets({ velora: 9, doble: 3, signature: 2, emporio: 5 }));
+    assert.equal(e.offer2_count, 2);
+    assert.equal(offerCount(e, "offer2"), 2);
+    assert.deepEqual(e.offer2.map(r => [r.kind, r.next_have]), [["velora", 1], ["doble", 1], ["signature", 0], ["emporio", 1]]);
+    assert.equal(eligibility(sets({ velora: 60 })).offer2_count, 0);
+});
+
+test("several free sets in one request use that many times the sets", () => {
+    assert.deepEqual(setsForOffer(sets({ velora: 20 }), "offer2", 2), sets({ velora: 8, doble: 2, signature: 2, emporio: 2 }));
+    const used = setsForOffer(sets({ other: 5, velora: 35, signature: 1 }), "offer1", 3);
+    assert.equal(setsTotal(used), 36);
+    assert.equal(used.other, 5);
+    assert.equal(usedProblem(sets({ other: 12 }), sets({ other: 40 }), 24), "These free sets take at least 24 sets");
+    assert.equal(readCount("3"), 3);
+    assert.equal(readCount(-2), 0);
+    assert.equal(readCount("x"), 0);
+});
+
+test("one request can take both offers: the mixes first, Offer 1 from the rest", () => {
+    const have = sets({ velora: 20, doble: 2, signature: 2, emporio: 2, other: 10 });
+    const p = { offer1: 1, offer2: 2 };
+    assert.equal(pickProblem(have, p), null);
+    const used = setsForPick(have, p);
+    assert.equal(setsTotal(used), 26);
+    assert.deepEqual(subtractSets(have, used), sets({ velora: 10 }));
+    assert.deepEqual(pickLimits(have, p), { offer1: 1, offer2: 2 });
+    assert.deepEqual(pickLimits(have, { offer1: 0, offer2: 0 }), { offer1: 3, offer2: 2 });
+});
+
+test("a pick the sets cannot cover says why", () => {
+    const have = sets({ velora: 30, doble: 1, signature: 1, emporio: 1 });
+    assert.equal(pickProblem(have, { offer1: 0, offer2: 0 }), "Choose at least one free set");
+    assert.match(pickProblem(have, { offer1: 0, offer2: 2 })!, /need 2 doble/);
+    assert.match(pickProblem(have, { offer1: 3, offer2: 0 })!, /needs 36 sets; you have 33/);
+    assert.equal(pickProblem(have, { offer1: 2, offer2: 1 }), null);
+});
+
+test("the biggest pick takes mixes first, then Offer 1", () => {
+    assert.deepEqual(bestPick(sets({ velora: 39 })), { offer1: 3, offer2: 0 });
+    assert.deepEqual(bestPick(sets({ velora: 20, doble: 2, signature: 2, emporio: 2, other: 10 })), { offer1: 1, offer2: 2 });
 });
 
 test('Offer 2 is ready at the mix and says what is missing', () => {

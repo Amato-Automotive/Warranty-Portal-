@@ -26,23 +26,42 @@ export const SET_LABEL: Record<SetKind, string> = { velora: "Velora", doble: "Do
 
 export interface BuyEligibility {
     total: number;
-    offer1: { have: number; more: number; ready: boolean };
-    offer2: { kind: Exclude<SetKind, "other">; have: number; need: number; more: number }[];
+    /* have / more / ready: towards the first free set. count: free sets the sets make now; next_have: towards the one after (0–11). */
+    offer1: { have: number; more: number; ready: boolean; count: number; next_have: number };
+    offer2: { kind: Exclude<SetKind, "other">; have: number; need: number; more: number; next_have: number }[];
     offer2_ready: boolean;
+    /* Whole mixes the sets make now. */
+    offer2_count: number;
 }
+/** How many free sets of an offer a store can have now. */
+export const offerCount = (e: BuyEligibility, offer: Offer) => (offer === "offer1" ? e.offer1.count : e.offer2_count);
+/** "3 free sets" / "1 free set". */
+export const freeSets = (n: number) => `${n} free ${n === 1 ? "set" : "sets"}`;
 export type Offer = "offer1" | "offer2";
 export const OFFER_LABEL: Record<Offer, string> = { offer1: "Offer 1: Any 12 + 1 free", offer2: "Offer 2: Premium mix 7 + 1 free" };
 export interface BuyMoreInvoice {
     id: string; invoice_no: string; invoice_date: string; files: { name: string; url: string }[]; sets: Sets; read_sets: Sets | null;
     status: "pending" | "approved" | "rejected"; review_note: string | null; reviewed_at: string | null; created_at: string;
 }
-export interface FreeSet { id: string; offer: Offer; used: Sets | null; status: "requested" | "approved" | "rejected"; note: string | null; requested_at: string; sent_at: string | null }
+/** Free sets of each offer in one request. */
+export interface OfferPick { offer1: number; offer2: number }
+/** "Offer 1 × 2 + Offer 2 × 1", or the offer's full name when it is one of one offer. */
+export function pickLabel(p: OfferPick): string {
+    if (p.offer1 + p.offer2 === 1) return OFFER_LABEL[p.offer1 ? "offer1" : "offer2"];
+    return [p.offer1 && `Offer 1 × ${p.offer1}`, p.offer2 && `Offer 2 × ${p.offer2}`].filter(Boolean).join(" + ");
+}
+/** A request's pick, from its row; a row from before picks gave one of its offer. */
+export const pickOf = (c: { offer: Offer; offer1_qty?: number; offer2_qty?: number }): OfferPick =>
+    c.offer1_qty === undefined && c.offer2_qty === undefined
+        ? { offer1: c.offer === "offer2" ? 0 : 1, offer2: c.offer === "offer2" ? 1 : 0 }
+        : { offer1: Number(c.offer1_qty) || 0, offer2: Number(c.offer2_qty) || 0 };
+export interface FreeSet { id: string; offer: Offer; offer1_qty?: number; offer2_qty?: number; used: Sets | null; status: "requested" | "approved" | "rejected"; note: string | null; requested_at: string; sent_at: string | null }
 export interface StoreBuyMore {
     invoices: BuyMoreInvoice[]; approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number;
     waiting_sets: number; claims: FreeSet[]; products: string[];
 }
 export interface AdminBuyMoreInvoice extends BuyMoreInvoice { store_id: string; store_name: string; city: string | null; added_by?: string | null; added_by_admin?: string | null }
-export interface AdminFreeSet extends FreeSet { store_id: string; store_name: string; city: string | null; used: Sets; available: Sets }
+export interface AdminFreeSet extends FreeSet { store_id: string; store_name: string; city: string | null; used: Sets; available: Sets; pick: OfferPick; limits: OfferPick }
 export interface AdminBuyMoreStore {
     store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string;
     opted_at: string; approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number; waiting_sets: number; requests: number;
@@ -96,7 +115,8 @@ export const setsLine = (s: Sets, other: string) => SET_KINDS.filter(k => s[k]).
 export function readyAfter(available: Sets, add: Sets) {
     const t = Object.fromEntries(SET_KINDS.map(k => [k, available[k] + (add[k] || 0)])) as Sets;
     const total = SET_KINDS.reduce((n, k) => n + t[k], 0);
-    return { total, offer1: total >= 12, offer2: t.velora >= 4 && t.doble >= 1 && t.signature >= 1 && t.emporio >= 1 };
+    /* How many free sets of each offer: 0 is none. */
+    return { total, offer1: Math.floor(total / 12), offer2: Math.min(Math.floor(t.velora / 4), t.doble, t.signature, t.emporio) };
 }
 
 export interface ActivityRow {
@@ -116,7 +136,7 @@ export function buildActivity(invoices: BuyMoreInvoice[], claims: FreeSet[]): Ac
             state: (i.status === "approved" ? "good" : i.status === "rejected" ? "bad" : "waiting") as ActivityRow["state"], note: i.review_note, invoice: i,
         })),
         ...claims.map(c => ({
-            id: c.id, kind: "reward" as const, at: c.sent_at ?? c.requested_at, title: c.offer, sets: c.used, balance: null,
+            id: c.id, kind: "reward" as const, at: c.sent_at ?? c.requested_at, title: pickLabel(pickOf(c)), sets: c.used, balance: null,
             status: c.status === "approved" ? "Reward approved" : c.status === "rejected" ? "Rejected" : "Requested",
             state: (c.status === "approved" ? "good" : c.status === "rejected" ? "bad" : "waiting") as ActivityRow["state"], note: c.note,
         })),

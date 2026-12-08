@@ -16,7 +16,7 @@ import {
     stepsFor, growthTarget, windowPeriods, basisRange, averagePerMonth, pointsByProduct, roundPoints, tierOf,
     type TargetStep, type TargetImportRow, type TargetChange, type StoreTerms, type Period, type AverageBasis,
 } from '../services/schemeTargets.js';
-import { addSets, earned, eligibility, groupOf, inAudience, invoiceProblems, isOffer, isSellMore, noSets, optionAllowed, optionOf, readAudience, readSets, redeemProblem, SELL_MORE_PROGRAM, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, usedProblem, worthOf, rewardSlab, type AssignedOption, type Sets, type WarrantyRow } from '../services/sellMoreEarnMore.js';
+import { addSets, earned, eligibility, groupOf, inAudience, invoiceProblems, isOffer, isSellMore, noSets, offerCount, readPick, pickTotal, pickSize, pickProblem, pickLimits, setsForPick, type Pick, optionAllowed, optionOf, readAudience, readSets, redeemProblem, SELL_MORE_PROGRAM, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, usedProblem, worthOf, rewardSlab, type AssignedOption, type Sets, type WarrantyRow } from '../services/sellMoreEarnMore.js';
 
 /**
  * Offers & Schemes. The admin builds and runs schemes; franchises join them
@@ -706,12 +706,16 @@ async function seatCoverNames(scheme: Scheme) {
     return [...new Set<string>([...rows.map((r: any) => String(r.name).trim()), ...scheme.settings.points.series.flatMap(s => s.products)])];
 }
 
+/** The free sets a request asks for (or gave), of each offer, from its row. */
+const pickOf = (c: { offer1_qty?: unknown; offer2_qty?: unknown }): Pick => readPick({ offer1: c.offer1_qty, offer2: c.offer2_qty });
+
 /** What a store has: sets approved, sets used by approved rewards, what is left, and what it stands at. */
-function buyBalance(invoices: { status: string; sets: Sets }[], claims: { status: string; used?: unknown }[]) {
+function buyBalance(invoices: { status: string; sets: Sets }[], claims: { status: string; used?: unknown; offer1_qty?: unknown; offer2_qty?: unknown }[]) {
     const approved = invoices.filter(i => i.status === 'approved').reduce((t, i) => addSets(t, i.sets), noSets());
     const used = claims.filter(c => c.status === 'approved').reduce((t, c) => addSets(t, readSets(json(c.used, {}))), noSets());
     const available = subtractSets(approved, used);
-    return { approved, used, available, eligibility: eligibility(available), rewards: claims.filter(c => c.status === 'approved').length };
+    /* One request can give several free sets: rewards counts the free sets given, not the requests. */
+    return { approved, used, available, eligibility: eligibility(available), rewards: claims.filter(c => c.status === 'approved').reduce((n, c) => n + pickTotal(pickOf(c)), 0) };
 }
 
 /** A store's Option 2: its invoices, its balance, where it stands on each offer, its rewards. */
@@ -720,7 +724,7 @@ async function buyMoreForStore(scheme: Scheme, storeId: string) {
     const [rows]: any = await db.execute(`SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id = ? AND ${BUY_MORE_ONLY} ORDER BY created_at DESC`, [scheme.id, storeId]);
     const invoices = rows.map(readInvoice);
     const [claimRows]: any = await db.execute(
-        'SELECT id, offer, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ? AND store_id = ? ORDER BY requested_at DESC', [scheme.id, storeId]);
+        'SELECT id, offer, offer1_qty, offer2_qty, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ? AND store_id = ? ORDER BY requested_at DESC', [scheme.id, storeId]);
     return {
         invoices: invoices.map((i: any) => ({ ...i, files: i.files.map(({ sha256: _h, ...f }: any) => f) })),
         ...buyBalance(invoices, claimRows),
@@ -1496,7 +1500,7 @@ export class SchemeController {
                 `SELECT SUM(status = 'pending') AS waiting, MIN(CASE WHEN status = 'pending' THEN created_at END) AS oldest FROM scheme_buy_invoices WHERE scheme_id = ? AND ${BUY_MORE_ONLY}`, [scheme.id]);
             const [approved]: any = await db.execute(`SELECT sets FROM scheme_buy_invoices WHERE scheme_id = ? AND status = 'approved' AND ${BUY_MORE_ONLY}`, [scheme.id]);
             const [[free]]: any = await db.execute(
-                `SELECT SUM(status = 'requested') AS waiting, SUM(status = 'approved') AS given FROM scheme_free_sets WHERE scheme_id = ?`, [scheme.id]);
+                `SELECT SUM(status = 'requested') AS waiting, SUM(CASE WHEN status = 'approved' THEN offer1_qty + offer2_qty ELSE 0 END) AS given FROM scheme_free_sets WHERE scheme_id = ?`, [scheme.id]);
             const [[rewards]]: any = await db.execute(
                 `SELECT SUM(status = 'requested') AS waiting, SUM(status = 'sent') AS sent FROM scheme_reward_requests WHERE scheme_id = ?`, [scheme.id]);
             res.json({
@@ -1580,7 +1584,7 @@ export class SchemeController {
             const names = new Map<string, any>(opted.map((p: any) => [String(p.store_id), p]));
             const [invoiceRows]: any = await db.execute(`SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? AND ${BUY_MORE_ONLY} ORDER BY created_at DESC`, [scheme.id]);
             const invoices = invoiceRows.map(readInvoice);
-            const [claimRows]: any = await db.execute("SELECT id, store_id, offer, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ? ORDER BY status = 'requested' DESC, requested_at DESC", [scheme.id]);
+            const [claimRows]: any = await db.execute("SELECT id, store_id, offer, offer1_qty, offer2_qty, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ? ORDER BY status = 'requested' DESC, requested_at DESC", [scheme.id]);
             const label = (id: string) => ({ store_name: String(names.get(id)?.store_name ?? 'Store').trim(), city: names.get(id)?.city ?? null });
             /* Which distributors each store is mapped to, and who added each invoice. */
             const [maps]: any = await db.execute('SELECT fd.franchise_user_id, d.id, d.name, d.city FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id');
@@ -1642,10 +1646,13 @@ export class SchemeController {
                 })(),
                 free_sets: claimRows.map((c: any) => {
                     const id = String(c.store_id);
-                    const available = balanceOf(id).available;
+                    const b = balanceOf(id);
+                    const pick = pickOf(c);
                     return {
-                        ...c, store_id: id, ...label(id), available,
-                        used: c.used ? readSets(json(c.used, {})) : setsForOffer(available, isOffer(c.offer) ? c.offer : 'offer1'),
+                        ...c, store_id: id, ...label(id), available: b.available, pick,
+                        /* The most of each offer the store's sets make now, taking that offer alone. */
+                        limits: pickLimits(b.available, { offer1: 0, offer2: 0 }),
+                        used: c.used ? readSets(json(c.used, {})) : setsForPick(b.available, pick),
                     };
                 }),
             });
@@ -1837,21 +1844,25 @@ export class SchemeController {
             if (!['approved', 'rejected', 'requested'].includes(status)) return res.status(400).json({ error: 'Pick a status' });
             const note = status === 'requested' ? null : String(req.body?.note ?? '').trim().slice(0, 500) || null;
             if (status === 'rejected' && !note) return res.status(400).json({ error: 'Give a reason; the store sees it' });
-            const [[claim]]: any = await db.execute('SELECT id, store_id, status FROM scheme_free_sets WHERE id = ? AND scheme_id = ?', [req.params.claimId, scheme.id]);
+            const [[claim]]: any = await db.execute('SELECT id, store_id, status, offer, offer1_qty, offer2_qty FROM scheme_free_sets WHERE id = ? AND scheme_id = ?', [req.params.claimId, scheme.id]);
             if (!claim) return res.status(404).json({ error: 'Not found' });
             let used: Sets | null = null;
+            /* The free sets this request gives, of each offer; the admin may change them when approving. */
+            let pick = pickOf(claim);
             if (status === 'approved') {
                 const mine = await buyMoreForStore(scheme, String(claim.store_id));
                 used = readSets(req.body?.used);
-                const problem = usedProblem(used, mine.available);
+                if (req.body?.offer1 !== undefined || req.body?.offer2 !== undefined) pick = readPick(req.body);
+                if (pickTotal(pick) < 1) return res.status(400).json({ error: 'Give at least one free set' });
+                const problem = usedProblem(used, mine.available, pickSize(pick));
                 if (problem) return res.status(400).json({ error: problem });
             }
             const by = (req as any).user?.id ?? null;
             await db.execute(
-                `UPDATE scheme_free_sets SET status = ?, used = ?, note = ?, sent_at = ${status === 'approved' ? 'NOW()' : 'NULL'}, sent_by = ? WHERE id = ?`,
-                [status, used ? JSON.stringify(used) : null, note, status === 'requested' ? null : by, claim.id]
+                `UPDATE scheme_free_sets SET status = ?, used = ?, offer1_qty = ?, offer2_qty = ?, offer = ?, note = ?, sent_at = ${status === 'approved' ? 'NOW()' : 'NULL'}, sent_by = ? WHERE id = ?`,
+                [status, used ? JSON.stringify(used) : null, pick.offer1, pick.offer2, pick.offer1 ? 'offer1' : 'offer2', note, status === 'requested' ? null : by, claim.id]
             );
-            log(req, 'SCHEME_BUY_REWARD_REVIEWED', scheme, { claim_id: claim.id, store_id: String(claim.store_id), status, used, note });
+            log(req, 'SCHEME_BUY_REWARD_REVIEWED', scheme, { claim_id: claim.id, store_id: String(claim.store_id), status, pick, used, note });
             res.json({ success: true });
         } catch (error: any) {
             console.error('[Schemes] buy reward:', error);
@@ -2840,14 +2851,22 @@ export class SchemeController {
             }
             const [[p]]: any = await db.execute('SELECT terms FROM scheme_participants WHERE scheme_id = ? AND store_id = ?', [scheme.id, store.id]);
             if (optionOf(json<any>(p?.terms, {})) !== 'buy_more') return res.status(400).json({ error: 'Choose Buy More Get More first' });
-            const offer = req.body?.offer;
-            if (!isOffer(offer)) return res.status(400).json({ error: 'Choose an offer' });
             const mine = await buyMoreForStore(scheme, store.id);
+            /*
+             * How many free sets of each offer: the store chooses, and can take
+             * both in one request. A screen from before this sends one offer,
+             * which asks for every free set that offer makes.
+             */
+            const legacy = isOffer(req.body?.offer) && req.body?.offer1 === undefined && req.body?.offer2 === undefined;
+            const pick: Pick = legacy
+                ? { offer1: 0, offer2: 0, [req.body.offer]: offerCount(mine.eligibility, req.body.offer) } as Pick
+                : readPick(req.body);
             if (mine.claims.some((c: any) => c.status === 'requested')) return res.status(400).json({ error: 'Your request is already with head office' });
-            const ready = offer === 'offer1' ? mine.eligibility.offer1.ready : mine.eligibility.offer2_ready;
-            if (!ready) return res.status(400).json({ error: "You don't have enough sets for this offer yet" });
-            await db.execute('INSERT INTO scheme_free_sets (id, scheme_id, store_id, offer) VALUES (?, ?, ?, ?)', [uuidv4(), scheme.id, store.id, offer]);
-            res.json({ success: true });
+            const problem = pickProblem(mine.available, pick);
+            if (problem) return res.status(400).json({ error: legacy && !pickTotal(pick) ? "You don't have enough sets for this offer yet" : problem });
+            await db.execute('INSERT INTO scheme_free_sets (id, scheme_id, store_id, offer, offer1_qty, offer2_qty) VALUES (?, ?, ?, ?, ?, ?)',
+                [uuidv4(), scheme.id, store.id, pick.offer1 ? 'offer1' : 'offer2', pick.offer1, pick.offer2]);
+            res.json({ success: true, pick });
         } catch (error: any) {
             console.error('[Schemes] claim free set:', error);
             res.status(500).json({ error: 'Could not send your claim' });
