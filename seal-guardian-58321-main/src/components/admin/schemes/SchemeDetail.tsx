@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { downloadCSV } from "@/lib/utils";
 import { Combobox } from "@/components/ui/combobox";
+import { MultiCombobox } from "@/components/ui/multi-combobox";
 import { ClubBadge } from "@/components/schemes/ClubBadge";
 import { AddEntryDialog } from "./AddEntryDialog";
 import { CorrectEntryDialog } from "./CorrectEntryDialog";
@@ -56,6 +57,13 @@ function FilterBar({ q, onQ, placeholder, children, shown, total, onClear, activ
     );
 }
 
+/* The leaderboard's filters with nothing chosen; stores: none picked means all stores. */
+const LF_DEFAULT = { q: "", stores: [] as string[], state: "all", club: "all", reward: "all", paid: "all", minScore: "", sort: "rank" };
+/* The Stores tab's filters; month: the month entries were sent in, "all" for any. */
+const PF_DEFAULT = { q: "", store: "all", state: "all", entries: "all", month: "all" };
+const monthKey = (at: string) => istDay(at).slice(0, 7);
+const monthLabel = (key: string) => new Date(`${key}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+
 const when = (d: string) => new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = false, version = 0 }: {
@@ -84,8 +92,8 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
     const [openStores, setOpenStores] = useState<Set<string>>(new Set());
     /* An entry sent to the review queue from the table opens there first. */
     const [queueStart, setQueueStart] = useState<string | null>(null);
-    const [lf, setLf] = useState({ q: "", store: "all", state: "all", club: "all", reward: "all", paid: "all", minScore: "", sort: "rank" });
-    const [pf, setPf] = useState({ q: "", store: "all", state: "all", entries: "all" });
+    const [lf, setLf] = useState(LF_DEFAULT);
+    const [pf, setPf] = useState(PF_DEFAULT);
 
     const load = useCallback(() => {
         return api.get(`/schemes/admin/${id}`)
@@ -139,7 +147,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
     const boardMonths = useMemo(() => [...new Set((data?.leaderboard ?? []).flatMap(r => r.months.map(m => m.month)))].sort(), [data]);
     const board = useMemo(() => {
         const rows = (data?.leaderboard ?? []).filter(r => {
-            if (lf.store !== "all" && r.store_id !== lf.store) return false;
+            if (lf.stores.length && !lf.stores.includes(r.store_id)) return false;
             if (lf.club !== "all" && (r.club?.id ?? "none") !== lf.club) return false;
             if (!matches(lf.q, r.store_name, r.city, r.state)) return false;
             if (lf.state !== "all" && stateKey(r.state) !== lf.state) return false;
@@ -155,11 +163,14 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
         return rows;
     }, [data, lf]);
 
+    /* Entries per store, in the chosen month or in all. */
     const entryCount = useMemo(() => {
         const m = new Map<string, number>();
-        for (const e of data?.entries ?? []) m.set(e.store_id, (m.get(e.store_id) ?? 0) + 1);
+        for (const e of data?.entries ?? []) if (pf.month === "all" || monthKey(e.created_at) === pf.month) m.set(e.store_id, (m.get(e.store_id) ?? 0) + 1);
         return m;
-    }, [data]);
+    }, [data, pf.month]);
+    /* Every month an entry was sent in, newest first. */
+    const entryMonths = useMemo(() => [...new Set((data?.entries ?? []).map(e => monthKey(e.created_at)))].sort().reverse(), [data]);
     const joined = useMemo(() => (data?.participants ?? []).filter(p => {
         if (pf.store !== "all" && p.store_id !== pf.store) return false;
         if (!matches(pf.q, p.store_name, p.city, p.state)) return false;
@@ -167,6 +178,8 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
         const n = entryCount.get(p.store_id) ?? 0;
         if (pf.entries === "with" && !n) return false;
         if (pf.entries === "without" && n) return false;
+        /* A month on its own shows the stores that sent something in it. */
+        if (pf.month !== "all" && pf.entries === "all" && !n) return false;
         return true;
     }), [data, pf, entryCount]);
     /* Entries by the IST day they were sent, newest day first — a store can send
@@ -579,8 +592,8 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                     </div>
                     <FilterBar q={lf.q} onQ={q => setLf(f => ({ ...f, q }))} placeholder="Search store or city"
                         shown={board.length} total={data.leaderboard.length}
-                        active={JSON.stringify(lf) !== JSON.stringify({ q: "", store: "all", state: "all", club: "all", reward: "all", paid: "all", minScore: "", sort: "rank" })} onClear={() => setLf({ q: "", store: "all", state: "all", club: "all", reward: "all", paid: "all", minScore: "", sort: "rank" })}>
-                        <Combobox options={storeOptions} value={lf.store} onChange={v => setLf(f => ({ ...f, store: v || "all" }))}
+                        active={JSON.stringify(lf) !== JSON.stringify(LF_DEFAULT)} onClear={() => setLf(LF_DEFAULT)}>
+                        <MultiCombobox options={storeOptions} value={lf.stores} onChange={v => setLf(f => ({ ...f, stores: v }))} noun="stores"
                             placeholder="All stores" searchPlaceholder="Type a store or city…" emptyMessage="No store matches."
                             className="h-9 w-[240px] font-normal text-sm" />
                                                     <Select value={lf.state} onValueChange={v => setLf(f => ({ ...f, state: v }))}>
@@ -717,7 +730,14 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                     <div className="space-y-3">
                         <FilterBar q={pf.q} onQ={q => setPf(f => ({ ...f, q }))} placeholder="Search store or city"
                             shown={joined.length} total={data.participants.length}
-                            active={JSON.stringify(pf) !== JSON.stringify({ q: "", store: "all", state: "all", entries: "all" })} onClear={() => setPf({ q: "", store: "all", state: "all", entries: "all" })}>
+                            active={JSON.stringify(pf) !== JSON.stringify(PF_DEFAULT)} onClear={() => setPf(PF_DEFAULT)}>
+                            <Select value={pf.month} onValueChange={v => setPf(f => ({ ...f, month: v }))}>
+                                <SelectTrigger className={cn("h-9 w-[180px]", pf.month !== "all" && "border-orange-300 bg-orange-50")} aria-label="Month"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All months</SelectItem>
+                                    {entryMonths.map(m => <SelectItem key={m} value={m}>Entries in {monthLabel(m)}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
                             <Combobox options={storeOptions} value={pf.store} onChange={v => setPf(f => ({ ...f, store: v || "all" }))}
                             placeholder="All stores" searchPlaceholder="Type a store or city…" emptyMessage="No store matches."
                             className="h-9 w-[240px] font-normal text-sm" />
@@ -733,7 +753,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                                 <SelectContent>
                                     <SelectItem value="all">With or without entries</SelectItem>
                                     <SelectItem value="with">Sent entries</SelectItem>
-                                    <SelectItem value="without">Joined, nothing sent yet</SelectItem>
+                                    <SelectItem value="without">{pf.month === "all" ? "Joined, nothing sent yet" : `Nothing sent in ${monthLabel(pf.month)}`}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </FilterBar>
@@ -743,7 +763,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                                     <span className="font-semibold text-slate-800">{p.store_name}
                                         <span className="ml-2 text-xs font-normal text-slate-400">{[p.city, p.state].filter(Boolean).join(", ")}</span></span>
                                     <span className="text-xs text-slate-500">
-                                        {entryCount.get(p.store_id) ?? 0} entr{(entryCount.get(p.store_id) ?? 0) === 1 ? "y" : "ies"} · joined {when(p.joined_at)}
+                                        {entryCount.get(p.store_id) ?? 0} entr{(entryCount.get(p.store_id) ?? 0) === 1 ? "y" : "ies"}{pf.month !== "all" ? ` in ${monthLabel(pf.month)}` : ""} · joined {when(p.joined_at)}
                                     </span>
                                 </div>
                             ))}
