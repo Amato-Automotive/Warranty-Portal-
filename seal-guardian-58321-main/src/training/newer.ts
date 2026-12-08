@@ -199,7 +199,7 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
         const available = subtractSets(approved, used);
         return {
             store_id: s.id, store_name: s.store_name, store_code: s.store_code, city: s.city, state: "Madhya Pradesh",
-            approved, used, available, eligibility: eligibility(available), rewards: b.freeSets.length,
+            approved, used, available, eligibility: eligibility(available), rewards: b.freeSets.reduce((n: number, c: any) => n + (c.offer1_qty ?? 0) + (c.offer2_qty ?? 0), 0),
             waiting_sets: b.invoices.filter((i: any) => i.status === "pending").reduce((n: number, i: any) => n + setsTotal(i.sets), 0),
             invoices: b.invoices,
         };

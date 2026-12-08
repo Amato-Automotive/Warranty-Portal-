@@ -247,42 +247,75 @@ export const subtractSets = (a: Sets, b: Sets): Sets => Object.fromEntries(SET_K
 
 export interface Eligibility {
     total: number;
-    /* Sets towards Offer 1, of 12. */
-    offer1: { have: number; more: number; ready: boolean };
-    /* Each premium kind towards Offer 2's mix. */
-    offer2: { kind: Exclude<SetKind, 'other'>; have: number; need: number; more: number }[];
+    /*
+     * Offer 1: `have`, `more` and `ready` are towards the first free set, of 12.
+     * `count` is how many free sets the store's sets make now, and `next_have`
+     * the sets towards the one after them (0 to 11).
+     */
+    offer1: { have: number; more: number; ready: boolean; count: number; next_have: number };
+    /* Each premium kind towards Offer 2's mix; `next_have` towards the mix after the ones counted. */
+    offer2: { kind: Exclude<SetKind, 'other'>; have: number; need: number; more: number; next_have: number }[];
     offer2_ready: boolean;
+    /* How many whole mixes the store's sets make now. */
+    offer2_count: number;
 }
 
 /**
  * Where a store stands, from the sets it has available: approved, less what
  * rewards already used. Sets left over carry forward until the program ends.
+ *
+ * Both counts are worked out from the same sets: redeeming one offer uses sets
+ * the other was counting, so after an approval both are worked out again.
  */
 export function eligibility(available: Sets): Eligibility {
     const kinds = Object.keys(PREMIUM_MIX) as (keyof typeof PREMIUM_MIX)[];
     const total = setsTotal(available);
+    const offer2_count = Math.min(...kinds.map(k => Math.floor(available[k] / PREMIUM_MIX[k])));
     const offer2 = kinds.map(kind => {
         const need = PREMIUM_MIX[kind];
         const have = Math.min(need, available[kind]);
-        return { kind, have, need, more: need - have };
+        return { kind, have, need, more: need - have, next_have: Math.min(need, available[kind] - offer2_count * need) };
     });
+    const count = Math.floor(total / ANY_SIZE);
     return {
         total,
-        offer1: { have: Math.min(total, ANY_SIZE), more: Math.max(0, ANY_SIZE - total), ready: total >= ANY_SIZE },
-        offer2, offer2_ready: offer2.every(r => r.more === 0),
+        offer1: { have: Math.min(total, ANY_SIZE), more: Math.max(0, ANY_SIZE - total), ready: total >= ANY_SIZE, count, next_have: total - count * ANY_SIZE },
+        offer2, offer2_ready: offer2.every(r => r.more === 0), offer2_count,
     };
 }
 
+/** How many free sets of an offer the store can have now, taking that offer alone. */
+export const offerCount = (e: Eligibility, offer: Offer) => (offer === 'offer1' ? e.offer1.count : e.offer2_count);
+
 /**
- * The sets an offer uses up, which the admin may change when approving. Offer 2
- * uses its mix. Offer 1 uses other sets first, then whichever premium kind has
- * the most to spare, so as many mixes as possible stay within reach.
+ * What a store asks for in one request: how many free sets of each offer. A
+ * store can take both in one go — 2 of Offer 1 and 1 of Offer 2 — and chooses
+ * how to spend its sets, since the two offers draw on the same sets.
  */
-export function setsForOffer(available: Sets, offer: Offer): Sets {
-    if (offer === 'offer2') return { ...noSets(), ...PREMIUM_MIX };
+export interface Pick { offer1: number; offer2: number }
+
+/** A count of free sets: a whole number from 0 to 100; anything else is 0. */
+export function readCount(raw: unknown): number {
+    const n = Math.floor(Number(raw));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 100) : 0;
+}
+
+export const readPick = (raw: any): Pick => ({ offer1: readCount(raw?.offer1), offer2: readCount(raw?.offer2) });
+export const pickTotal = (p: Pick) => p.offer1 + p.offer2;
+/** Sets a pick takes: 12 for each Offer 1, 7 for each Offer 2. */
+export const pickSize = (p: Pick) => p.offer1 * ANY_SIZE + p.offer2 * MIX_SIZE;
+
+/**
+ * The sets `qty` free sets of an offer use up. Offer 2 uses its mix, `qty`
+ * times. Offer 1 uses other sets first, then whichever premium kind has the
+ * most to spare, so as many mixes as possible stay within reach.
+ */
+export function setsForOffer(available: Sets, offer: Offer, qty = 1): Sets {
+    const times = readCount(qty);
+    if (offer === 'offer2') return { ...noSets(), ...Object.fromEntries(Object.entries(PREMIUM_MIX).map(([k, n]) => [k, n * times])) };
     const used = noSets();
     const left = { ...available };
-    let need = ANY_SIZE;
+    let need = ANY_SIZE * times;
     const take = (k: SetKind, n: number) => { used[k] += n; left[k] -= n; need -= n; };
     take('other', Math.min(left.other, need));
     const kinds = Object.keys(PREMIUM_MIX) as (keyof typeof PREMIUM_MIX)[];
@@ -294,9 +327,47 @@ export function setsForOffer(available: Sets, offer: Offer): Sets {
     return used;
 }
 
-/** Why the admin can't use these sets, or null: some must be used, and no more of a kind than the store has. */
-export function usedProblem(used: Sets, available: Sets): string | null {
+/** The sets a pick uses: Offer 2's mixes first, since they need set kinds; Offer 1 from what is left. */
+export function setsForPick(available: Sets, p: Pick): Sets {
+    const mixes = setsForOffer(available, 'offer2', p.offer2);
+    return addSets(mixes, setsForOffer(subtractSets(available, mixes), 'offer1', p.offer1));
+}
+
+/** The most of each offer a store can still add to a pick, given the rest of it. */
+export function pickLimits(available: Sets, p: Pick): Pick {
+    const kinds = Object.keys(PREMIUM_MIX) as (keyof typeof PREMIUM_MIX)[];
+    const total = setsTotal(available);
+    const mixesFit = Math.min(...kinds.map(k => Math.floor(available[k] / PREMIUM_MIX[k])));
+    return {
+        offer1: Math.max(0, Math.floor((total - p.offer2 * MIX_SIZE) / ANY_SIZE)),
+        offer2: Math.max(0, Math.min(mixesFit, Math.floor((total - p.offer1 * ANY_SIZE) / MIX_SIZE))),
+    };
+}
+
+/** Why a store can't ask for this pick, in words, or null. */
+export function pickProblem(available: Sets, p: Pick): string | null {
+    if (pickTotal(p) < 1) return 'Choose at least one free set';
+    const kinds = Object.keys(PREMIUM_MIX) as (keyof typeof PREMIUM_MIX)[];
+    const short = kinds.find(k => available[k] < PREMIUM_MIX[k] * p.offer2);
+    if (short) return `${p.offer2} of Offer 2 need ${PREMIUM_MIX[short] * p.offer2} ${short} sets; you have ${available[short]}`;
+    if (setsTotal(available) < pickSize(p)) return `This needs ${pickSize(p)} sets; you have ${setsTotal(available)}`;
+    return null;
+}
+
+/** The biggest pick: as many Offer 2 mixes as fit (7 sets a free set), then Offer 1 from the rest. */
+export function bestPick(available: Sets): Pick {
+    const offer2 = pickLimits(available, { offer1: 0, offer2: 0 }).offer2;
+    return { offer2, offer1: pickLimits(available, { offer1: 0, offer2 }).offer1 };
+}
+
+/**
+ * Why the admin can't use these sets, or null: some must be used, no more of a
+ * kind than the store has, and at least `minTotal` — what the free sets being
+ * given take (3 of Offer 1 take 36).
+ */
+export function usedProblem(used: Sets, available: Sets, minTotal = 0): string | null {
     if (setsTotal(used) <= 0) return 'Enter the sets this reward uses';
+    if (setsTotal(used) < minTotal) return `These free sets take at least ${minTotal} sets`;
     const over = SET_KINDS.find(k => used[k] > available[k]);
     return over ? `The store has only ${available[over]} ${over} available` : null;
 }

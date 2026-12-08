@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- stand-ins for the API's JSON, which the screens read untyped */
 import {
-    SELL_MORE_ID, SELL_MORE_PROGRAM, rewardSlab, eligibility, setsForOffer, subtractSets, addSets, setsTotal, noSets, readSets, invoiceProblems, isOffer,
+    SELL_MORE_ID, SELL_MORE_PROGRAM, rewardSlab, eligibility, subtractSets, addSets, setsTotal, noSets, readSets, invoiceProblems, readPick, pickProblem, setsForPick,
     type Sets,
 } from "../../../server/src/services/sellMoreEarnMore";
 import { istDay, iso } from "./seed";
@@ -61,7 +61,7 @@ function buyMore(s: SellMoreState) {
     const available = subtractSets(approvedSets, used);
     return {
         invoices: s.invoices, approved: approvedSets, used, available, eligibility: eligibility(available),
-        rewards: s.freeSets.filter(c => c.status === "approved").length,
+        rewards: s.freeSets.filter(c => c.status === "approved").reduce((n, c) => n + (c.offer1_qty ?? 0) + (c.offer2_qty ?? 0), 0),
         waiting_sets: s.invoices.filter(i => i.status === "pending").reduce((n, i) => n + setsTotal(i.sets), 0),
         claims: s.freeSets, products: PRODUCTS,
     };
@@ -190,12 +190,13 @@ export function registerSellMoreRoutes(on: On, S: any, d: Deps) {
         check(p[0]);
         const s = mine();
         if (s.option !== "buy_more") d.fail(400, "Only stores on Buy More Get More can redeem free sets.");
-        if (!isOffer(body.offer)) d.fail(400, "Choose an offer");
         if (s.freeSets.some(c => c.status === "requested")) d.fail(400, "You already have a request waiting for head office.");
         const bm = buyMore(s);
-        const ok = body.offer === "offer1" ? bm.eligibility.offer1.ready : bm.eligibility.offer2_ready;
-        if (!ok) d.fail(400, "You don't have the sets for this offer yet.");
-        s.freeSets.unshift({ id: `fs-${d.nextId()}`, offer: body.offer, used: setsForOffer(bm.available, body.offer), status: "requested", note: null, requested_at: iso(d.now()), sent_at: null });
+        /* How many of each offer the store chose; both can be in one request, as in the live portal. */
+        const pick = readPick(body);
+        const problem = pickProblem(bm.available, pick);
+        if (problem) d.fail(400, problem);
+        s.freeSets.unshift({ id: `fs-${d.nextId()}`, offer: pick.offer1 ? "offer1" : "offer2", offer1_qty: pick.offer1, offer2_qty: pick.offer2, used: setsForPick(bm.available, pick), status: "requested", note: null, requested_at: iso(d.now()), sent_at: null });
         return { success: true };
     });
 }

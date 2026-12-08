@@ -12,7 +12,8 @@ import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
 import { REJECTION_REASONS, rejectionLetter } from "@/lib/rejectionReasons";
 import { RejectionNote } from "@/components/fms/RejectionNote";
 import { InvoiceForm } from "@/components/fms/BuyMoreView";
-import { buildActivity, OFFER_LABEL, readyAfter, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreDistributor, type AdminBuyMoreInvoice, type AdminBuyMoreStore, type AdminFreeSet } from "@/lib/sellMore";
+import { pickLimits, setsForPick } from "../../../../../server/src/services/sellMoreEarnMore";
+import { buildActivity, freeSets, pickLabel, pickOf, readyAfter, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreDistributor, type AdminBuyMoreInvoice, type AdminBuyMoreStore, type AdminFreeSet, type OfferPick } from "@/lib/sellMore";
 
 /**
  * Option 2, Buy More Get More, for the admin: invoices reviewed one at a time,
@@ -355,7 +356,7 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
                         <tr><td className="py-1.5 font-bold">Total</td><td /><td className="py-1.5 text-right font-semibold tabular-nums">{total(inv.sets)}</td><td className="py-1.5 text-right font-bold tabular-nums">{total(sets)}</td></tr>
                     </tbody>
                 </table>
-                {after && <p className="text-sm text-slate-600">After approval this store has <b className="tabular-nums">{after.total}</b> available{after.offer1 || after.offer2 ? ` and can redeem ${[after.offer1 && "Offer 1", after.offer2 && "Offer 2"].filter(Boolean).join(" or ")}` : ""}.</p>}
+                {after && <p className="text-sm text-slate-600">After approval this store has <b className="tabular-nums">{after.total}</b> available{after.offer1 || after.offer2 ? ` and can redeem ${[after.offer1 && `Offer 1 × ${after.offer1}`, after.offer2 && `Offer 2 × ${after.offer2}`].filter(Boolean).join(" or ")}` : ""}.</p>}
                 {rejecting ? (
                     <div className="space-y-2">
                         <select value={reason} onChange={e => setReason(e.target.value)} aria-label="Rejection reason" className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm">
@@ -459,19 +460,27 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose }: {
     );
 }
 
-function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, status: "approved" | "rejected" | "requested", used: Sets, note: string) => Promise<unknown> }) {
+function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, status: "approved" | "rejected" | "requested", used: Sets, note: string, pick: OfferPick) => Promise<unknown> }) {
     const [used, setUsed] = useState<Sets>(c.used);
+    /* The free sets of each offer this request gives, as the store chose; the sets to use follow them. */
+    const [pick, setPick] = useState<OfferPick>(c.pick ?? pickOf(c));
+    const size = pick.offer1 * 12 + pick.offer2 * 7;
+    const limits = pickLimits(c.available, pick);
+    const changePick = (offer: keyof OfferPick, v: string) => {
+        const next = { ...pick, [offer]: Math.max(0, Math.min(limits[offer], Math.floor(Number(v) || 0))) };
+        setPick(next); setUsed(setsForPick(c.available, next));
+    };
     const [note, setNote] = useState("");
     const [rejecting, setRejecting] = useState(false);
     const [busy, setBusy] = useState(false);
-    const go = async (status: "approved" | "rejected" | "requested") => { setBusy(true); try { await onSet(c, status, used, note); } finally { setBusy(false); } };
+    const go = async (status: "approved" | "rejected" | "requested") => { setBusy(true); try { await onSet(c, status, used, note, pick); } finally { setBusy(false); } };
     const left = Object.fromEntries(SET_KINDS.map(k => [k, Math.max(0, c.available[k] - (used[k] || 0))])) as Sets;
     return (
         <li className="space-y-3 px-4 py-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 text-sm">
                     <p className="font-semibold text-slate-900">{c.store_name}{c.city ? ` · ${c.city}` : ""}</p>
-                    <p className="text-xs text-slate-500">{OFFER_LABEL[c.offer]} · asked {stampDay(c.requested_at)}{c.sent_at ? ` · approved ${stampDay(c.sent_at)}` : ""}</p>
+                    <p className="text-xs text-slate-500">{pickLabel(c.status === "requested" ? pick : c.pick)} · {freeSets(c.status === "requested" ? pick.offer1 + pick.offer2 : c.pick.offer1 + c.pick.offer2)} · asked {stampDay(c.requested_at)}{c.sent_at ? ` · approved ${stampDay(c.sent_at)}` : ""}</p>
                 </div>
                 <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-bold", c.status === "approved" ? "bg-emerald-100 text-emerald-800" : c.status === "rejected" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800")}>
                     {c.status === "approved" ? "Approved" : c.status === "rejected" ? "Rejected" : "Waiting"}
@@ -479,8 +488,13 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
             </div>
             {c.status === "requested" ? (
                 <>
-                    <p className="text-xs text-slate-500">Available: {setsLine(c.available, "Other") || "none"}</p>
+                    <p className="text-xs text-slate-500">Available: {setsLine(c.available, "Other") || "none"} · makes up to Offer 1 × {c.limits.offer1} or Offer 2 × {c.limits.offer2}</p>
                     <div className="flex flex-wrap items-end gap-2">
+                        {(["offer1", "offer2"] as const).map(o => (
+                            <label key={o} className="space-y-1"><span className="block text-xs font-semibold text-slate-700">{o === "offer1" ? "Offer 1 free" : "Offer 2 free"}</span>
+                                <Input type="number" min={0} max={limits[o]} value={pick[o]} className="h-9 w-20 text-right font-bold" aria-label={`${o === "offer1" ? "Offer 1" : "Offer 2"} free sets to give ${c.store_name}`}
+                                    onChange={e => changePick(o, e.target.value)} /></label>
+                        ))}
                         {SET_KINDS.map(k => (
                             <label key={k} className="space-y-1"><span className="block text-xs text-slate-500">Use {label(k)}</span>
                                 <Input type="number" min={0} max={500} value={used[k] || ""} placeholder="0" className="h-9 w-20 text-right" aria-label={`${label(k)} sets to use for ${c.store_name}`}
@@ -498,7 +512,7 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
                             </>
                         ) : (
                             <>
-                                <Button size="sm" className="h-9 shrink-0 bg-emerald-600 hover:bg-emerald-700" disabled={busy || total(used) <= 0} onClick={() => go("approved")}>Approve</Button>
+                                <Button size="sm" className="h-9 shrink-0 bg-emerald-600 hover:bg-emerald-700" disabled={busy || pick.offer1 + pick.offer2 < 1 || total(used) < size} onClick={() => go("approved")}>Approve {freeSets(pick.offer1 + pick.offer2)}</Button>
                                 <Button size="sm" variant="outline" className="h-9 shrink-0 text-rose-600" disabled={busy} onClick={() => setRejecting(true)}>Reject</Button>
                             </>
                         )}
@@ -506,7 +520,7 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
                 </>
             ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span className="text-slate-700">{c.status === "approved" ? `Used: ${setsLine(c.used, "Other")}` : ""}{c.note ? `${c.status === "approved" ? " · " : ""}${c.note}` : ""}</span>
+                    <span className="text-slate-700">{c.status === "approved" ? `${freeSets(c.pick.offer1 + c.pick.offer2)} · Used: ${setsLine(c.used, "Other")}` : ""}{c.note ? `${c.status === "approved" ? " · " : ""}${c.note}` : ""}</span>
                     <button type="button" className="text-xs text-slate-400 hover:text-orange-600" disabled={busy} onClick={() => go("requested")}>Undo</button>
                 </div>
             )}
@@ -517,7 +531,7 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
 /** What a store still needs for its closest offer, for the table. */
 function readyText(s: AdminBuyMoreStore) {
     const e = s.eligibility;
-    const ready = [e.offer1.ready && "Offer 1", e.offer2_ready && "Offer 2"].filter(Boolean).join(", ");
+    const ready = [e.offer1.count && `Offer 1 × ${e.offer1.count}`, e.offer2_count && `Offer 2 × ${e.offer2_count}`].filter(Boolean).join(", ");
     if (ready) return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">{ready}</span>;
     return <span className="text-xs text-slate-500">{e.offer1.more} sets to Offer 1</span>;
 }
@@ -554,7 +568,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
     const history = arrange(d.invoices, invView);
     const current = queue[Math.min(at, queue.length - 1)];
     const requests = d.free_sets.filter(c => c.status === "requested");
-    const given = d.free_sets.filter(c => c.status === "approved").length;
+    const given = d.free_sets.filter(c => c.status === "approved").reduce((n, c) => n + c.pick.offer1 + c.pick.offer2, 0);
 
     const review: Review = async (inv, status, sets, note) => {
         try {
@@ -567,9 +581,9 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
             return false;
         }
     };
-    const setRedeem = async (c: AdminFreeSet, status: "approved" | "rejected" | "requested", used: Sets, note: string) => {
+    const setRedeem = async (c: AdminFreeSet, status: "approved" | "rejected" | "requested", used: Sets, note: string, pick: OfferPick) => {
         try {
-            await api.put(`/schemes/admin/${schemeId}/buy-more/free-sets/${c.id}`, { status, used, note });
+            await api.put(`/schemes/admin/${schemeId}/buy-more/free-sets/${c.id}`, { status, used, note, offer1: pick.offer1, offer2: pick.offer2 });
             await load();
             toast({ title: status === "approved" ? "Approved. The sets are used." : status === "rejected" ? "Rejected" : "Undone" });
         } catch (e) {
@@ -581,7 +595,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
         "Store": s.store_name, "Code": s.store_code ?? "", "City": s.city ?? "", "State": s.state ?? "", "Brand": s.brand, "Distributor": (s.distributors ?? []).join(", "), "Opted on": stampDay(s.opted_at),
         ...Object.fromEntries(SET_KINDS.map(k => [`${label(k)} available`, s.available[k]])),
         "Approved sets": total(s.approved), "Used sets": total(s.used), "Available sets": s.eligibility.total, "Waiting sets": s.waiting_sets,
-        "Offer 1 ready": s.eligibility.offer1.ready ? "Yes" : "No", "Offer 2 ready": s.eligibility.offer2_ready ? "Yes" : "No", "Free sets given": s.rewards,
+        "Offer 1 free sets ready": s.eligibility.offer1.count, "Offer 2 free sets ready": s.eligibility.offer2_count, "Free sets given": s.rewards,
     })), "buy_more_get_more.csv");
 
     const tabs = [["review", `Invoices to review (${pending.length})`], ["redeem", `Redeem requests (${requests.length})`], ["stores", `Stores (${d.stores.length})`], ["distributors", `Distributors (${(d.distributors ?? []).length})`], ["history", "All invoices"]] as const;
@@ -729,7 +743,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                                                                     <li key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
                                                                         <span className="w-24 shrink-0 text-slate-500">{stampDay(a.at)}</span>
                                                                         <span className="min-w-[140px] flex-1">
-                                                                            <span className="block font-semibold text-slate-800">{a.kind === "invoice" ? `Invoice ${a.title}` : OFFER_LABEL[a.title as keyof typeof OFFER_LABEL]}</span>
+                                                                            <span className="block font-semibold text-slate-800">{a.kind === "invoice" ? `Invoice ${a.title}` : a.title}</span>
                                                                             <span className="block text-slate-600">{a.sets ? `${a.kind === "invoice" ? "+" : "−"} ${setsLine(a.sets, "Other")}` : "—"}{a.balance !== null ? ` · balance ${a.balance}` : ""}</span>
                                                                         </span>
                                                                         <span className={cn("rounded-full px-2 py-0.5 font-bold", a.state === "good" ? "bg-emerald-100 text-emerald-800" : a.state === "bad" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800")}>{a.status}</span>

@@ -534,6 +534,12 @@ async function runMigrations() {
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     const [sfsOffer]: any = await pool.query("SHOW COLUMNS FROM scheme_free_sets LIKE 'offer'");
     if (!sfsOffer.length) await pool.query("ALTER TABLE scheme_free_sets ADD COLUMN offer VARCHAR(10) NOT NULL DEFAULT 'offer1', ADD COLUMN used JSON NULL");
+    /* Buy More Get More (8 Dec): one request can give several free sets of either offer, or both. A request before this gave one of its offer. */
+    const [sfsQty]: any = await pool.query("SHOW COLUMNS FROM scheme_free_sets LIKE 'offer1_qty'");
+    if (!sfsQty.length) {
+      await pool.query("ALTER TABLE scheme_free_sets ADD COLUMN offer1_qty INT NOT NULL DEFAULT 0 AFTER offer, ADD COLUMN offer2_qty INT NOT NULL DEFAULT 0 AFTER offer1_qty");
+      await pool.query("UPDATE scheme_free_sets SET offer1_qty = IF(offer = 'offer2', 0, 1), offer2_qty = IF(offer = 'offer2', 1, 0)");
+    }
     /* Seven admin screens now have their own Admin Access switch; each admin keeps the access they had through the screen it shared. */
     {
       const [permRows]: any = await pool.query('SELECT admin_id, permissions FROM admin_permissions WHERE is_super_admin = 0');

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { CheckCircle2, Clock, FileText, Gift, Loader2, Plus, Upload, X, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, FileText, Gift, Loader2, Minus, Plus, Upload, X, XCircle } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { readInvoiceFiles } from "@/lib/invoiceOcr";
 import { noSets, readSets, SET_KINDS, type SetKind, type Sets } from "@/lib/buyMoreReader";
-import { buildActivity, OFFER_LABEL, shortDay, stampDay, SET_LABEL, type ActivityRow, type Offer, type StoreBuyMore } from "@/lib/sellMore";
+import { buildActivity, shortDay, stampDay, SET_LABEL, type ActivityRow, type Offer, type OfferPick, type StoreBuyMore } from "@/lib/sellMore";
+import { eligibility, pickLimits, pickProblem, setsForPick, subtractSets } from "../../../../server/src/services/sellMoreEarnMore";
 
 /**
  * Option 2, Buy More Get More, for a franchise: its sets available, where it
@@ -171,6 +172,55 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
     );
 }
 
+/**
+ * How many free sets of each offer, in one request: a + and − for each, held to
+ * what the store's sets cover alongside the other offer, and what the choice
+ * uses and leaves behind, worked out as the store changes it.
+ */
+function RedeemChooser({ available, pick, onChange }: { available: Sets; pick: OfferPick; onChange: (p: OfferPick) => void }) {
+    const { tr } = useLanguage();
+    const limits = pickLimits(available, pick);
+    const used = setsForPick(available, pick);
+    const left = subtractSets(available, used);
+    const after = eligibility(left);
+    const usedTotal = SET_KINDS.reduce((n, k) => n + used[k], 0);
+    const stillFor = [after.offer1.count && `${tr("Offer 1", "ऑफ़र 1")} × ${after.offer1.count}`, after.offer2_count && `${tr("Offer 2", "ऑफ़र 2")} × ${after.offer2_count}`].filter(Boolean).join(tr(" or ", " या "));
+    const row = (offer: Offer, title: string, each: string) => (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 p-3">
+            <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900">{title}</p>
+                <p className="text-xs text-slate-500">{each} · {tr(`up to ${limits[offer]}`, `अधिकतम ${limits[offer]}`)}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+                <Button type="button" variant="outline" size="icon" className="h-9 w-9" disabled={pick[offer] <= 0} aria-label={tr(`One less of ${title}`, `${title} एक कम`)}
+                    onClick={() => onChange({ ...pick, [offer]: pick[offer] - 1 })}><Minus className="h-4 w-4" /></Button>
+                <span className="w-8 text-center text-xl font-black tabular-nums">{pick[offer]}</span>
+                <Button type="button" variant="outline" size="icon" className="h-9 w-9" disabled={pick[offer] >= limits[offer]} aria-label={tr(`One more of ${title}`, `${title} एक और`)}
+                    onClick={() => onChange({ ...pick, [offer]: pick[offer] + 1 })}><Plus className="h-4 w-4" /></Button>
+            </div>
+        </div>
+    );
+    return (
+        <div className="space-y-3">
+            {row("offer1", tr("Offer 1: Any 12 + 1 free", "ऑफ़र 1: कोई भी 12 + 1 मुफ़्त"), tr("12 sets each", "हर एक में 12 सेट"))}
+            {row("offer2", tr("Offer 2: Premium mix 7 + 1 free", "ऑफ़र 2: प्रीमियम मिक्स 7 + 1 मुफ़्त"), tr("4 Velora, 1 Doble, 1 Signature, 1 Emporio each", "हर एक में 4 Velora, 1 Doble, 1 Signature, 1 Emporio"))}
+            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200 text-center [&>div]:bg-white [&>div]:p-3">
+                <div><p className="text-xs text-slate-500">{tr("You get", "आपको मिलेंगे")}</p><p className="text-2xl font-black tabular-nums text-emerald-700">{pick.offer1 + pick.offer2}</p><p className="text-xs text-slate-500">{tr("free sets", "मुफ़्त सेट")}</p></div>
+                <div><p className="text-xs text-slate-500">{tr("Uses", "इस्तेमाल")}</p><p className="text-2xl font-black tabular-nums text-slate-900">{usedTotal}</p><p className="text-xs text-slate-500">{tr("sets", "सेट")}</p></div>
+                <div><p className="text-xs text-slate-500">{tr("Left after", "बाद में बचेंगे")}</p><p className="text-2xl font-black tabular-nums text-orange-700">{after.total}</p><p className="text-xs text-slate-500">{tr("sets", "सेट")}</p></div>
+            </div>
+            {after.total > 0 && <p className="text-sm text-slate-700"><span className="font-semibold">{tr("Left", "बचेंगे")}:</span> {setsText(left, tr("Any other", "कोई और"))}</p>}
+            {stillFor && <p className="text-sm font-semibold text-emerald-700">{tr(`What is left still makes ${stillFor}`, `बचे सेट से अभी भी ${stillFor}`)}</p>}
+        </div>
+    );
+}
+
+/** How many free sets an offer is ready for now. */
+function ReadyCount({ n }: { n: number }) {
+    const { tr } = useLanguage();
+    return <p className="text-2xl font-black text-emerald-700">{n === 1 ? tr("1 free set ready", "1 मुफ़्त सेट तैयार") : tr(`${n} free sets ready`, `${n} मुफ़्त सेट तैयार`)}</p>;
+}
+
 function Progress({ have, need }: { have: number; need: number }) {
     return (
         <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
@@ -185,12 +235,15 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
     const { toast } = useToast();
     const { t, tr, locale } = useLanguage();
     const [adding, setAdding] = useState(false);
-    const [redeeming, setRedeeming] = useState<Offer | null>(null);
+    /* The free sets of each offer the store is choosing; null while the chooser is closed. */
+    const [redeeming, setRedeeming] = useState<OfferPick | null>(null);
     const [sending, setSending] = useState(false);
     const [show, setShow] = useState<"all" | "invoice" | "reward">("all");
     const [month, setMonth] = useState("all");
     const [again, setAgain] = useState<{ invoice_no: string; invoice_date: string } | null>(null);
     const e = data.eligibility;
+    const redeemingCount = redeeming ? redeeming.offer1 + redeeming.offer2 : 0;
+    const redeemingProblem = redeeming ? pickProblem(data.available, redeeming) : null;
     const open = data.claims.some(c => c.status === "requested");
     const usedTotal = SET_KINDS.reduce((n, k) => n + data.used[k], 0);
     const approvedTotal = SET_KINDS.reduce((n, k) => n + data.approved[k], 0);
@@ -216,7 +269,7 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
     const redeem = async () => {
         setSending(true);
         try {
-            await api.post(`/schemes/${schemeId}/claims`, { offer: redeeming });
+            await api.post(`/schemes/${schemeId}/claims`, { offer1: redeeming?.offer1 ?? 0, offer2: redeeming?.offer2 ?? 0 });
             setRedeeming(null);
             toast({ title: tr("Request sent", "रिक्वेस्ट भेज दी गई") });
             await reload();
@@ -225,10 +278,14 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
         } finally { setSending(false); }
     };
 
-    const redeemButton = (offer: Offer, ready: boolean) => ready && (
+    /*
+     * Opens the chooser at every free set this offer makes; there the store can
+     * change the number and add the other offer, in one request.
+     */
+    const redeemButton = (offer: Offer, count: number) => count > 0 && (
         open
             ? <p className="flex items-center gap-1.5 text-sm font-semibold text-amber-700"><Clock className="h-4 w-4" />{tr("Your request is with head office", "आपकी रिक्वेस्ट हेड ऑफिस के पास है")}</p>
-            : <Button className="h-11 w-full bg-orange-500 font-bold hover:bg-orange-600" onClick={() => setRedeeming(offer)}><Gift className="mr-2 h-4 w-4" />{tr("Redeem my free set", "मुफ़्त सेट रिडीम करें")}</Button>
+            : <Button className="h-11 w-full bg-orange-500 font-bold hover:bg-orange-600" onClick={() => setRedeeming({ offer1: 0, offer2: 0, [offer]: count })}><Gift className="mr-2 h-4 w-4" />{tr("Redeem free sets", "मुफ़्त सेट रिडीम करें")}</Button>
     );
 
     return (
@@ -259,12 +316,13 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
                         <h2 className="text-lg font-black text-slate-900">{tr("Any 12 + 1 free", "कोई भी 12 + 1 मुफ़्त")}</h2>
                         <p className="text-sm text-slate-600">{tr("Buy any 12 seat cover sets, get 1 set of 2-row Amaze free.", "कोई भी 12 सीट कवर सेट खरीदें, 1 सेट 2-रो Amaze मुफ़्त।")}</p>
                     </div>
-                    <p className="text-sm font-semibold text-slate-900">{e.offer1.have} / 12 {tr("sets", "सेट")}</p>
-                    <Progress have={e.offer1.have} need={12} />
-                    {e.offer1.ready
-                        ? <p className="text-sm font-bold text-emerald-700">{tr("You have enough sets for this offer", "इस ऑफ़र के लिए आपके पास पूरे सेट हैं")}</p>
-                        : <p className="text-sm font-bold text-orange-700">{tr(`${e.offer1.more} more sets needed`, `${e.offer1.more} सेट और चाहिए`)}</p>}
-                    <div className="mt-auto">{redeemButton("offer1", e.offer1.ready)}</div>
+                    {e.offer1.count > 0 && <ReadyCount n={e.offer1.count} />}
+                    <p className="text-sm font-semibold text-slate-900">
+                        {e.offer1.count > 0 ? tr(`${e.offer1.next_have} / 12 sets towards the next`, `अगले के लिए ${e.offer1.next_have} / 12 सेट`) : `${e.offer1.have} / 12 ${tr("sets", "सेट")}`}
+                    </p>
+                    <Progress have={e.offer1.count > 0 ? e.offer1.next_have : e.offer1.have} need={12} />
+                    {e.offer1.count === 0 && <p className="text-sm font-bold text-orange-700">{tr(`${e.offer1.more} more sets needed`, `${e.offer1.more} सेट और चाहिए`)}</p>}
+                    <div className="mt-auto">{redeemButton("offer1", e.offer1.count)}</div>
                 </section>
 
                 <section className="flex flex-col gap-3 rounded-3xl border border-slate-200 bg-white p-5">
@@ -273,21 +331,24 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
                         <h2 className="text-lg font-black text-slate-900">{tr("Premium mix 7 + 1 free", "प्रीमियम मिक्स 7 + 1 मुफ़्त")}</h2>
                         <p className="text-sm text-slate-600">{tr("Buy this mix of 7 sets, get 1 set of 2-row Amaze free.", "7 सेट का यह मिक्स खरीदें, 1 सेट 2-रो Amaze मुफ़्त।")}</p>
                     </div>
+                    {e.offer2_count > 0 && <ReadyCount n={e.offer2_count} />}
+                    {e.offer2_count > 0 && <p className="text-sm font-semibold text-slate-900">{tr("Towards the next", "अगले के लिए")}</p>}
                     <ul className="space-y-2">
-                        {e.offer2.map(row => (
-                            <li key={row.kind} className="space-y-1">
-                                <p className="flex items-center justify-between text-sm">
-                                    <span className="font-semibold text-slate-800">{SET_LABEL[row.kind]}</span>
-                                    <span className={cn("font-bold tabular-nums", row.more ? "text-slate-700" : "text-emerald-700")}>{row.have} / {row.need}{!row.more && " ✓"}</span>
-                                </p>
-                                <Progress have={row.have} need={row.need} />
-                            </li>
-                        ))}
+                        {e.offer2.map(row => {
+                            const have = e.offer2_count > 0 ? row.next_have : row.have;
+                            return (
+                                <li key={row.kind} className="space-y-1">
+                                    <p className="flex items-center justify-between text-sm">
+                                        <span className="font-semibold text-slate-800">{SET_LABEL[row.kind]}</span>
+                                        <span className={cn("font-bold tabular-nums", have < row.need ? "text-slate-700" : "text-emerald-700")}>{have} / {row.need}{have >= row.need && " ✓"}</span>
+                                    </p>
+                                    <Progress have={have} need={row.need} />
+                                </li>
+                            );
+                        })}
                     </ul>
-                    {e.offer2_ready
-                        ? <p className="text-sm font-bold text-emerald-700">{tr("You have enough sets for this offer", "इस ऑफ़र के लिए आपके पास पूरे सेट हैं")}</p>
-                        : <p className="text-sm font-bold text-orange-700">{tr("Still needed: ", "अभी चाहिए: ")}{e.offer2.filter(r => r.more).map(r => `${r.more} ${SET_LABEL[r.kind]}`).join(", ")}</p>}
-                    <div className="mt-auto">{redeemButton("offer2", e.offer2_ready)}</div>
+                    {e.offer2_count === 0 && <p className="text-sm font-bold text-orange-700">{tr("Still needed: ", "अभी चाहिए: ")}{e.offer2.filter(r => r.more).map(r => `${r.more} ${SET_LABEL[r.kind]}`).join(", ")}</p>}
+                    <div className="mt-auto">{redeemButton("offer2", e.offer2_count)}</div>
                 </section>
             </div>
 
@@ -313,7 +374,7 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
                             {rows.map(a => (
                                 <li key={a.id} className="space-y-1 py-3 text-sm">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="font-semibold text-slate-900">{stampDay(a.at, locale)} · {a.kind === "invoice" ? `${tr("Invoice", "इनवॉइस")} ${a.title}` : OFFER_LABEL[a.title as Offer]}</span>
+                                        <span className="font-semibold text-slate-900">{stampDay(a.at, locale)} · {a.kind === "invoice" ? `${tr("Invoice", "इनवॉइस")} ${a.title}` : a.title}</span>
                                         <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold", a.state === "good" ? "bg-emerald-100 text-emerald-800" : a.state === "bad" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800")}>
                                             {a.state === "good" ? <CheckCircle2 className="h-3.5 w-3.5" /> : a.state === "bad" ? <XCircle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
                                             {a.status === "Approved" ? tr("Approved", "मंज़ूर") : a.status === "Rejected" ? tr("Rejected", "अस्वीकृत") : a.status === "Waiting" ? tr("Waiting for approval", "मंज़ूरी बाकी") : a.status === "Requested" ? tr("Requested", "रिक्वेस्ट की गई") : tr("Reward approved", "रिवॉर्ड मंज़ूर")}
@@ -341,13 +402,14 @@ export function BuyMoreView({ schemeId, data, reload }: { schemeId: string; data
             <Dialog open={redeeming !== null} onOpenChange={v => { if (!v && !sending) setRedeeming(null); }}>
                 <DialogContent className="max-w-[calc(100%-2rem)] rounded-2xl sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle className="text-xl font-black">{tr("Redeem your free set?", "मुफ़्त सेट रिडीम करें?")}</DialogTitle>
-                        <DialogDescription>{redeeming ? OFFER_LABEL[redeeming] : ""}. {tr("When head office approves, these sets are used and the rest carry forward.", "हेड ऑफिस की मंज़ूरी पर ये सेट इस्तेमाल हो जाएँगे और बाकी आगे जुड़ेंगे।")}</DialogDescription>
+                        <DialogTitle className="text-xl font-black">{tr("Redeem free sets", "मुफ़्त सेट रिडीम करें")}</DialogTitle>
+                        <DialogDescription>{tr("Choose how many of each offer. When head office approves, these sets are used and the rest carry forward.", "हर ऑफ़र से कितने चाहिए, चुनें। हेड ऑफिस की मंज़ूरी पर ये सेट इस्तेमाल हो जाएँगे और बाकी आगे जुड़ेंगे।")}</DialogDescription>
                     </DialogHeader>
+                    {redeeming && <RedeemChooser available={data.available} pick={redeeming} onChange={setRedeeming} />}
                     <DialogFooter className="gap-2">
                         <Button variant="outline" disabled={sending} onClick={() => setRedeeming(null)}>{t("Cancel")}</Button>
-                        <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={sending} onClick={redeem}>
-                            {sending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{tr("Send request", "रिक्वेस्ट भेजें")}
+                        <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={sending || Boolean(redeemingProblem)} onClick={redeem}>
+                            {sending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{redeemingCount > 1 ? tr(`Ask for ${redeemingCount} free sets`, `${redeemingCount} मुफ़्त सेट माँगें`) : tr("Send request", "रिक्वेस्ट भेजें")}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
