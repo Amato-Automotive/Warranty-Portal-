@@ -776,8 +776,11 @@ async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, store
     if (files.length > 10) return res.status(400).json({ error: 'Up to 10 files' });
     const invoice_no = String(req.body?.invoice_no ?? '').trim().slice(0, 60);
     const invoice_date = String(req.body?.invoice_date ?? '').trim();
-    const sets = readSets(req.body?.sets);
-    const problems = invoiceProblems({ invoice_no, invoice_date, sets, files: files.length }, scheme.starts_on, scheme.ends_on, dayOf(new Date()));
+    /* A Thailand scheme invoice is counted as Sportz series and any other series sets, not the Buy More kinds (9 Dec 2026). */
+    const thaiSets = admin?.thailand ? readThailandSets(req.body?.thailand_sets) ?? { sportz: 0, any: 0 } : null;
+    const sets = thaiSets ? readSets({}) : readSets(req.body?.sets);
+    const problems = invoiceProblems({ invoice_no, invoice_date, sets: thaiSets ? { ...sets, other: thaiSets.sportz + thaiSets.any } : sets, files: files.length }, scheme.starts_on, scheme.ends_on, dayOf(new Date()))
+        .map(p => thaiSets && p === 'Enter the sets on this invoice' ? 'Enter the Sportz series and any other series sets' : p);
     if (problems.length) return res.status(400).json({ error: problems[0] });
 
     /* One invoice counts once: the same file or number again is refused, unless it was rejected. */
@@ -794,13 +797,14 @@ async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, store
     /* Head office adding a Thailand scheme invoice: it goes straight to the Thailand scheme, never into Buy More (7 Dec 2026). */
     const thailand = Boolean(admin?.thailand);
     await db.execute(
-        `INSERT INTO scheme_buy_invoices (id, scheme_id, store_id, invoice_no, invoice_date, files, sets, read_sets, added_by_distributor_id, added_by_admin_id, added_by_admin_name, status, reviewed_by, reviewed_at, track, track_note, track_by_name, track_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${approved ? 'NOW()' : 'NULL'}, ?, ?, ?, ${thailand ? 'NOW()' : 'NULL'})`,
+        `INSERT INTO scheme_buy_invoices (id, scheme_id, store_id, invoice_no, invoice_date, files, sets, read_sets, added_by_distributor_id, added_by_admin_id, added_by_admin_name, status, reviewed_by, reviewed_at, track, track_note, track_by_name, track_at, thailand_sets, thailand_sets_by, thailand_sets_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${approved ? 'NOW()' : 'NULL'}, ?, ?, ?, ${thailand ? 'NOW()' : 'NULL'}, ?, ?, ${thaiSets ? 'NOW()' : 'NULL'})`,
         [id, scheme.id, storeId, invoice_no, invoice_date, JSON.stringify(files), JSON.stringify(sets), req.body?.read_sets ? JSON.stringify(readSets(req.body.read_sets)) : null, addedBy,
             admin ? (user?.id ?? null) : null, admin ? String(user?.name ?? '').slice(0, 120) || null : null, approved ? 'approved' : 'pending', approved ? (user?.id ?? null) : null,
-            thailand ? 'thailand' : null, thailand ? 'Added to the Thailand scheme by head office' : null, thailand ? (String(user?.name ?? '').slice(0, 120) || null) : null]
+            thailand ? 'thailand' : null, thailand ? 'Added to the Thailand scheme by head office' : null, thailand ? (String(user?.name ?? '').slice(0, 120) || null) : null,
+            thaiSets ? JSON.stringify(thaiSets) : null, thaiSets ? (String(user?.name ?? '').slice(0, 120) || null) : null]
     );
-    if (admin) log(req, 'SCHEME_BUY_INVOICE_ADDED_BY_ADMIN', scheme, { invoice_id: id, store_id: storeId, invoice_no, invoice_date, sets, distributor_id: addedBy, approved, thailand });
+    if (admin) log(req, 'SCHEME_BUY_INVOICE_ADDED_BY_ADMIN', scheme, { invoice_id: id, store_id: storeId, invoice_no, invoice_date, sets: thaiSets ?? sets, distributor_id: addedBy, approved, thailand });
     res.json({ success: true, id, status: approved ? 'approved' : 'pending' });
 }
 
@@ -1739,31 +1743,6 @@ export class SchemeController {
         }
     }
 
-    /** Head office enters what it counted on a Thailand invoice: Sportz series sets and any other series sets; `clear` empties them. */
-    static async adminThailandQuantities(req: Request, res: Response) {
-        try {
-            const scheme = await loadScheme(req.params.id);
-            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
-            const [[inv]]: any = await db.execute('SELECT id, store_id, invoice_no, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
-            if (!inv) return res.status(404).json({ error: 'Invoice not found' });
-            if (inv.track !== 'thailand') return res.status(400).json({ error: 'Move the invoice to the Thailand scheme first' });
-            const clear = req.body?.clear === true;
-            const valid = (x: unknown) => x !== undefined && x !== null && x !== '' && Number.isInteger(Number(x)) && Number(x) >= 0 && Number(x) <= 2000;
-            if (!clear && (!valid(req.body?.sportz) || !valid(req.body?.any))) return res.status(400).json({ error: 'Enter whole numbers for both: Sportz series and any other series' });
-            const sets = clear ? null : { sportz: Number(req.body.sportz), any: Number(req.body.any) };
-            const user = (req as any).user;
-            await db.execute(
-                `UPDATE scheme_buy_invoices SET thailand_sets = ?, thailand_sets_by = ?, thailand_sets_at = ${clear ? 'NULL' : 'NOW()'} WHERE id = ?`,
-                [sets ? JSON.stringify(sets) : null, clear ? null : (String(user?.name ?? '').slice(0, 120) || null), inv.id]
-            );
-            log(req, 'SCHEME_THAILAND_QUANTITIES', scheme, { invoice_id: inv.id, store_id: inv.store_id, invoice_no: inv.invoice_no, was: readThailandSets(inv.thailand_sets), now: sets });
-            res.json({ success: true, thailand_sets: sets });
-        } catch (error: any) {
-            console.error('[Schemes] thailand quantities:', error);
-            res.status(500).json({ error: 'Could not save the quantities' });
-        }
-    }
-
     /** Approve an invoice (with the sets corrected if need be), reject it with a reason, or put it back to waiting. */
     static async adminBuyMoreInvoice(req: Request, res: Response) {
         try {
@@ -1773,8 +1752,20 @@ export class SchemeController {
             if (!['approved', 'rejected', 'pending'].includes(status)) return res.status(400).json({ error: 'Pick a status' });
             const note = String(req.body?.note ?? '').trim().slice(0, 3000) || null; // room for head office's standard rejection messages
             if (status === 'rejected' && !note) return res.status(400).json({ error: 'Give a reason; the store sees it' });
-            const [[inv]]: any = await db.execute('SELECT id, sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
+            const [[inv]]: any = await db.execute('SELECT id, sets, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
             if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+            /* A Thailand scheme invoice: head office approves it with the Sportz series and any other series sets it counted (9 Dec 2026). */
+            if (inv.track === 'thailand') {
+                const thai = status === 'approved' ? readThailandSets(req.body?.thailand_sets) : null;
+                if (status === 'approved' && (!thai || thai.sportz + thai.any <= 0)) return res.status(400).json({ error: 'Enter the Sportz series and any other series sets' });
+                const name = String((req as any).user?.name ?? '').slice(0, 120) || null;
+                await db.execute(
+                    `UPDATE scheme_buy_invoices SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ${status === 'pending' ? 'NULL' : 'NOW()'}${thai ? ', thailand_sets = ?, thailand_sets_by = ?, thailand_sets_at = NOW()' : ''} WHERE id = ?`,
+                    [status, status === 'rejected' ? note : null, status === 'pending' ? null : ((req as any).user?.id ?? null), ...(thai ? [JSON.stringify(thai), name] : []), inv.id]
+                );
+                log(req, 'SCHEME_BUY_INVOICE_REVIEWED', scheme, { invoice_id: inv.id, status, thailand_sets: thai, was: readThailandSets(inv.thailand_sets), note, track: 'thailand' });
+                return res.json({ success: true });
+            }
             const sets = status === 'approved' ? readSets(req.body?.sets) : readSets(json(inv.sets, {}));
             if (status === 'approved' && setsTotal(sets) <= 0) return res.status(400).json({ error: 'Enter the sets on this invoice' });
             const by = (req as any).user?.id ?? null;

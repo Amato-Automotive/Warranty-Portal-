@@ -32,9 +32,11 @@ const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
  * admin uses it too, with its own fields on top (`extra`), its own
  * `submit` and button text; stores and distributors use the defaults.
  */
-export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, forStore, title, extra, extraReady = true, submit, sendLabel, onSent }: {
+export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, forStore, title, extra, extraReady = true, submit, sendLabel, onSent, thailand = false }: {
     open: boolean; schemeId: string; products: string[]; forStore?: { id: string; name: string }; again: { invoice_no: string; invoice_date: string } | null; onClose: () => void; onDone: () => Promise<unknown>;
     title?: string; extra?: ReactNode; extraReady?: boolean; submit?: (form: FormData) => Promise<string>; sendLabel?: string; onSent?: () => void;
+    /** A Thailand scheme invoice (head office): Sportz series and any other series sets, no reader. */
+    thailand?: boolean;
 }) {
     const { toast } = useToast();
     const { t, tr } = useLanguage();
@@ -49,15 +51,17 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
     const [readError, setReadError] = useState<string | null>(null);
     const [missed, setMissed] = useState(0);
     const [sending, setSending] = useState(false);
+    const [thai, setThai] = useState({ sportz: 0, any: 0 });
 
     /* Sending a rejected invoice again: its number and date are already known. */
     useEffect(() => {
         if (open && again) { setInvoiceNo(again.invoice_no); setInvoiceDate(again.invoice_date); }
     }, [open, again]);
 
-    const reset = () => { setFiles([]); setInvoiceNo(""); setInvoiceDate(""); setSets(noSets()); setCheck([]); setRead(null); setReading(null); setNote(null); setReadError(null); setMissed(0); };
+    const reset = () => { setThai({ sportz: 0, any: 0 }); setFiles([]); setInvoiceNo(""); setInvoiceDate(""); setSets(noSets()); setCheck([]); setRead(null); setReading(null); setNote(null); setReadError(null); setMissed(0); };
 
     const readThem = async (list: File[]) => {
+        if (thailand) return; // head office counts a Thailand invoice itself
         if (!list.length) { setSets(noSets()); setCheck([]); setRead(null); setNote(null); return; }
         setReading(tr("Reading the invoice…", "इनवॉइस पढ़ा जा रहा है…"));
         setNote(null); setReadError(null); setMissed(0);
@@ -85,7 +89,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
     };
     const remove = (i: number) => { const next = files.filter((_, j) => j !== i); setFiles(next); readThem(next); };
 
-    const total = SET_KINDS.reduce((n, k) => n + (sets[k] || 0), 0);
+    const total = thailand ? thai.sportz + thai.any : SET_KINDS.reduce((n, k) => n + (sets[k] || 0), 0);
     const ready = files.length > 0 && invoiceNo.trim() && invoiceDate && total > 0 && !reading && extraReady;
 
     const send = async () => {
@@ -95,8 +99,11 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
             files.forEach(f => form.append("invoice", f));
             form.append("invoice_no", invoiceNo.trim());
             form.append("invoice_date", invoiceDate);
-            form.append("sets", JSON.stringify(sets));
-            if (read) form.append("read_sets", JSON.stringify(read));
+            if (thailand) form.append("thailand_sets", JSON.stringify(thai));
+            else {
+                form.append("sets", JSON.stringify(sets));
+                if (read) form.append("read_sets", JSON.stringify(read));
+            }
             if (submit) toast({ title: await submit(form) });
             else {
                 if (forStore) form.append("store_id", forStore.id);
@@ -148,6 +155,20 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
                         <label className="min-w-0 space-y-1"><span className="block text-sm font-semibold text-slate-800">{tr("Invoice date", "इनवॉइस की तारीख")}</span>
                             <Input type="date" value={invoiceDate} min="2026-11-01" max={istToday()} onChange={e => setInvoiceDate(e.target.value)} className="h-11 w-full min-w-0 appearance-none" /></label>
                     </div>
+                    {thailand ? (
+                        <div className="space-y-2">
+                            <p className="text-sm font-semibold text-slate-800">Sets on this invoice</p>
+                            {([["sportz", "Sportz series"], ["any", "Any other series"]] as const).map(([k, l]) => (
+                                <label key={k} className="flex items-center justify-between gap-3">
+                                    <span className="min-w-0 flex-1 text-sm text-slate-700">{l}</span>
+                                    <Input type="number" inputMode="numeric" min={0} max={2000} value={thai[k] || ""} placeholder="0"
+                                        onChange={e => setThai(s => ({ ...s, [k]: Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0))) }))}
+                                        className="h-10 w-20 shrink-0 text-right sm:w-24" aria-label={l} />
+                                </label>
+                            ))}
+                            <p className="text-right text-sm font-bold text-slate-900">Total: {total}</p>
+                        </div>
+                    ) : (
                     <div className="space-y-2">
                         <p className="text-sm font-semibold text-slate-800">{tr("Sets on this invoice", "इस इनवॉइस में सेट")}</p>
                         {SET_KINDS.map(k => (
@@ -161,6 +182,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
                         ))}
                         <p className="text-right text-sm font-bold text-slate-900">{tr("Total", "कुल")}: {total}</p>
                     </div>
+                    )}
                 </div>
                 <DialogFooter className="gap-2 sm:gap-0">
                     <Button variant="outline" className="w-full sm:w-auto" disabled={sending} onClick={onClose}>{t("Cancel")}</Button>
