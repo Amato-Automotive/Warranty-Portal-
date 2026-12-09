@@ -1,4 +1,5 @@
 import { storeMatches } from "@/lib/storeSearch";
+import { DistributorTag } from "@/components/ui/DistributorTag";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
@@ -190,7 +191,7 @@ function DistributorsRanking({ rows, stores, schemeId, onChanged }: { rows: Admi
                                     </button>
                                 </td>
                                 <td className="px-3 py-2 font-bold tabular-nums text-slate-500">{i + 1}</td>
-                                <td className="px-3 py-2"><p className="font-semibold text-slate-900">{r.name}</p>{r.city && <p className="text-xs text-slate-500">{r.city}</p>}</td>
+                                <td className="px-3 py-2"><p className="font-semibold text-slate-900">{r.name}</p><DistributorTag alsoFranchise={Boolean(r.also_franchise)} className="mt-0.5 text-[9px]" />{r.city && <p className="text-xs text-slate-500">{r.city}</p>}</td>
                                 <td className="px-3 py-2 text-right tabular-nums">{r.stores}</td>
                                 <td className={cn("px-3 py-2 text-right tabular-nums", !r.shown && "text-slate-300")}>{r.shown}</td>
                                 <td className="px-3 py-2 text-right tabular-nums">{r.stores_active}<span className="text-xs text-slate-400"> / {r.stores}</span></td>

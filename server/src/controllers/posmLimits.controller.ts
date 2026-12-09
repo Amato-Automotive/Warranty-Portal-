@@ -64,12 +64,12 @@ registerApplier('limit_raise', async (r: ApprovalRow, values, decider) => {
     return `Raise in force: ${item.name} ${limitText(now)}${raise.ends_on ? ` until ${raise.ends_on}` : ''}`;
 });
 
-/** A franchise store (not a distributor) that is approved on the portal. */
+/** A franchise store that is approved on the portal; one that is also a distributor counts as its franchise (9 Dec 2026). */
 async function franchiseStore(id: string) {
     const [[s]]: any = await db.execute(
         `SELECT vd.id, vd.user_id, vd.store_name, vd.store_code, vd.city, COALESCE(vd.allowed_brands, 'AF') AS brand
            FROM vendor_details vd
-          WHERE (vd.id = ? OR vd.user_id = ?) AND COALESCE(vd.is_franchise, 1) = 1 AND COALESCE(vd.is_distributor, 0) = 0
+          WHERE (vd.id = ? OR vd.user_id = ?) AND COALESCE(vd.is_franchise, 1) = 1
           ORDER BY vd.id = ? DESC LIMIT 1`, [id, id, id]);
     return s ?? null;
 }
@@ -99,7 +99,7 @@ export class POSMLimitsController {
                         (SELECT COUNT(*) FROM posm_limit_raises r WHERE r.store_id = vd.id AND (r.ends_on IS NULL OR r.ends_on >= ?)) AS raises
                    FROM vendor_details vd
                    JOIN vendor_verification vv ON vv.user_id = vd.user_id
-                  WHERE COALESCE(vd.is_franchise, 1) = 1 AND COALESCE(vd.is_distributor, 0) = 0
+                  WHERE COALESCE(vd.is_franchise, 1) = 1
                     AND vv.is_verified = 1 AND COALESCE(vv.is_active, 1) = 1 AND vd.store_name IS NOT NULL
                   ORDER BY vd.store_name`, [todayIst()]);
             return res.json({ success: true, data: rows.map((r: any) => ({ ...r, raises: Number(r.raises) || 0 })) });

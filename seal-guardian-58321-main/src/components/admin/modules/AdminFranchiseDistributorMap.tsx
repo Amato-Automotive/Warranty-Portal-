@@ -513,11 +513,6 @@ export const AdminFranchiseDistributorMap = () => {
                                                 {f.store_code && (
                                                     <span className="text-[10px] font-mono text-slate-400">{f.store_code}</span>
                                                 )}
-                                                {f.is_distributor && (
-                                                    <Badge variant="secondary" className="bg-violet-50 text-violet-600 border-none text-[10px]">
-                                                        Also a distributor
-                                                    </Badge>
-                                                )}
                                             </div>
                                             <p className="text-[11px] text-slate-400 mt-0.5">
                                                 {[f.city, f.state].filter(Boolean).join(", ") || "—"}

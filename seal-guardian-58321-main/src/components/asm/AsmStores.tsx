@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { distributorText } from "@/components/ui/DistributorTag";
 import api, { getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -74,7 +75,7 @@ const StoreRow = ({ s, onOpen, showCity }: { s: AsmStoreSummary; onOpen: () => v
                     </p>
                     <div className="flex items-center gap-3 mt-1">
                         <p className="text-xs text-slate-400 truncate">
-                            {[showCity ? s.city?.trim() : null, s.is_distributor ? "Distributor" : null, note, s.store_code].filter(Boolean).join(" · ")}
+                            {[showCity ? s.city?.trim() : null, s.is_distributor ? distributorText(Boolean(s.is_franchise)) : null, note, s.store_code].filter(Boolean).join(" · ")}
                         </p>
                         {/* Phones: the pulse rides under the name so the name keeps the width */}
                         <StorePulse weekly={s.weekly} muted={!isLive(s)} className="sm:hidden !h-4 w-16 shrink-0 ml-auto" />
@@ -125,7 +126,7 @@ export const AsmStores = () => {
         return stores.filter(s =>
             (!q || [s.store_name, s.store_code, s.city, s.state, s.contact_name, s.phone_number].some(v => (v || "").toLowerCase().includes(q)))
             && (status === "all" || statusOf(s) === status)
-            && (kind === "all" || (kind === "distributor" ? s.is_distributor : !s.is_distributor))
+            && (kind === "all" || (kind === "distributor" ? s.is_distributor : s.is_franchise))
             && (activity === "all" || ACTIVITY_TEST[activity](s))
             && (state === "all" || s.state?.trim() === state)
             && (city === "all" || s.city?.trim() === city)
@@ -339,7 +340,7 @@ export const AsmStores = () => {
                                 <SelectTrigger className={TRIGGER}><SelectValue /></SelectTrigger>
                                 <SelectContent className={CONTENT}>
                                     <SelectItem value="all" className={ITEM}>All store types</SelectItem>
-                                    <SelectItem value="franchise" className={ITEM}>Franchises ({count(x => !x.is_distributor)})</SelectItem>
+                                    <SelectItem value="franchise" className={ITEM}>Franchises ({count(x => x.is_franchise)})</SelectItem>
                                     <SelectItem value="distributor" className={ITEM}>Distributors ({count(x => x.is_distributor)})</SelectItem>
                                 </SelectContent>
                             </Select>
