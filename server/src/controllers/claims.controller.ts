@@ -13,7 +13,7 @@ import path from 'path';
 import { APP_URL, UPLOADS_BASE_DIR, urlToDiskPath } from '../config/localUpload.js';
 import {
     applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, stepText, waitingOn, readVehicle, readProblem, asksAirbags, parseMaterials, readMaterial, readComponent, readPerforation, DEFAULT_PERFORATIONS, parseComponentGroups,
-    STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED, REQUEST_TYPES, PAUSED_REQUEST_TYPES, readRequestType,
+    STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED, REQUEST_TYPES, PAUSED_REQUEST_TYPES, needsBill, readRequestType,
     type Actor, type ChargeAgreed, type RequestType, type ClaimAction, type ClaimStatus, type FlowClaim, type PlantRight, type Who,
 } from '../services/claimFlow.js';
 
@@ -593,7 +593,7 @@ const REQUEST_WORDS: Record<RequestType, string> = { warranty: 'a claim', charge
 /**
  * What a store's form (or head office's, for a store) sends, read and
  * checked: the kind of request, the warranty or the customer's details, the
- * claim's fields, the bill photo (needed on every request) and the problem's
+ * claim's fields, the bill photo (only with no registered warranty) and the problem's
  * photos, and for a chargeable request the customer's agreement to pay.
  */
 async function readRequest(req: AuthRequest, store: { id: string; store_name: string | null }, b: any, who: 'store' | 'admin' | 'asm') {
@@ -613,8 +613,8 @@ async function readRequest(req: AuthRequest, store: { id: string; store_name: st
     if (w.__cover_unknown) b.remarks = ['Old portal warranty, cover not recorded: please confirm the cover.', String(b.remarks ?? '').trim()].filter(Boolean).join(' ');
     const fields = readNew(w, b, await claimMaterials(), await claimComponents(), await claimPerforations(), type !== 'warranty');
     if ('error' in fields) return fields;
-    const billPhoto = filesOf(req, 'bill').find(isPhoto);
-    if (!billPhoto) return { error: 'Add the photo of the bill / invoice' };
+    const billPhoto = needsBill(type) ? filesOf(req, 'bill').find(isPhoto) : undefined;
+    if (needsBill(type) && !billPhoto) return { error: 'Add the photo of the bill / invoice' };
     const media = filesOf(req, 'media');
     if (!media.some(isPhoto)) return { error: 'Add at least one photo of the problem' };
     const vehiclePhoto = filesOf(req, 'vehicle_photo').find(isPhoto);
@@ -626,7 +626,7 @@ async function readRequest(req: AuthRequest, store: { id: string; store_name: st
         chargeAgreed = { at: new Date().toISOString(), by: (req.user as any)?.name ?? null };
     }
     const kindText = type === 'warranty' ? '' : ` · ${REQUEST_TYPES[type]}`;
-    return { type, w, fields, media, bill: { photo: billPhoto, number: w.__bill_no ?? null }, chargeAgreed, kindText };
+    return { type, w, fields, media, bill: billPhoto ? { photo: billPhoto, number: w.__bill_no ?? null } : null, chargeAgreed, kindText };
 }
 
 /** A store head office raises a claim for: an active franchise store. */

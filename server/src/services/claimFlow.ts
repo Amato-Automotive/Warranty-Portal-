@@ -111,6 +111,8 @@ export const REQUEST_TYPES: Record<RequestType, string> = { warranty: 'Warranty 
  * Empty this list to bring them back.
  */
 export const PAUSED_REQUEST_TYPES: RequestType[] = ['chargeable', 'unregistered'];
+/** The bill photo is asked only where it is the proof: no warranty on the portal (9 Dec 2026). */
+export const needsBill = (t: RequestType) => t === 'unregistered';
 export const readRequestType = (v: unknown): RequestType | null => (typeof v === 'string' && v in REQUEST_TYPES ? v as RequestType : null);
 /** The customer agreed to pay when the store raised a chargeable request. */
 export interface ChargeAgreed { at: string; by: string | null }
