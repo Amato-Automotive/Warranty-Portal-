@@ -9,7 +9,7 @@ import api, { getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { productsForBrand } from "@/lib/brand";
-import { decisionText, day, guessMaterial, NEEDS_DESCRIPTION, PROBLEMS, REQUEST_TYPES, useClaimMaterials, useClaimComponents, type Claim, type ClaimStatus, type ClaimWarranty, type RequestType } from "@/lib/claims";
+import { decisionText, day, guessMaterial, NEEDS_DESCRIPTION, PROBLEMS, REQUEST_TYPES, PAUSED_REQUEST_TYPES, useClaimMaterials, useClaimComponents, type Claim, type ClaimStatus, type ClaimWarranty, type RequestType } from "@/lib/claims";
 import {
     ChipRow, ClaimStatusPill, ClaimTimeline, ConsentBox, FormStep, VehiclePhoto, EMPTY_VEHICLE, FilePicker, MediaGrid,
     MaterialPicker, MobileActionBar, ProblemPicker, STEP_ID, StepJump, VehicleFields, WarrantySections, claimForm, missingForRequest, vehicleValueOf, type VehicleValue,
@@ -357,6 +357,8 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
     const [picked, setW] = useState<ClaimWarranty | null>(preset ?? null);
     // What the store asks for (7 Dec 2026): a warranty claim, a chargeable request, or a customer with no warranty on the portal.
     const [type, setType] = useState<RequestType>('warranty');
+    // Head office raises every kind; the store and the ASM only those not paused.
+    const kinds = (Object.keys(REQUEST_TYPES) as RequestType[]).filter(k => forStore?.by === 'admin' || !PAUSED_REQUEST_TYPES.includes(k));
     const [unreg, setUnreg] = useState(EMPTY_UNREG);
     const [bill, setBill] = useState<File[]>([]);
     const [agreed, setAgreed] = useState(false);
@@ -469,11 +471,11 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
                 <p className="text-sm text-gray-500">Warranty claim / alteration{forStore ? ` · raised by ${forStore.by === 'asm' ? 'you' : 'head office'}, verified by the store` : ''}</p>
             </div>
 
-            {/* Mobile first: the three kinds in one row with icons; the chosen one's meaning shows under them. */}
-            <section className="space-y-2.5 rounded-2xl border border-gray-200 bg-white p-3 sm:space-y-3 sm:p-5">
+            {/* Mobile first: the kinds in one row with icons; the chosen one's meaning shows under them. Hidden when only one kind is open. */}
+            {kinds.length > 1 && <section className="space-y-2.5 rounded-2xl border border-gray-200 bg-white p-3 sm:space-y-3 sm:p-5">
                 <h2 className="px-1 text-base font-extrabold text-gray-900">What kind of request?</h2>
-                <div role="radiogroup" aria-label="What kind of request?" className="grid grid-cols-3 gap-2">
-                    {(Object.keys(REQUEST_TYPES) as RequestType[]).map(k => {
+                <div role="radiogroup" aria-label="What kind of request?" className={cn("grid gap-2", kinds.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
+                    {kinds.map(k => {
                         const Icon = KIND_ICON[k];
                         const on = type === k;
                         return (
@@ -489,7 +491,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
                     })}
                 </div>
                 <p className="px-1 text-[13px] text-gray-600">{REQUEST_TYPES[type].hint}</p>
-            </section>
+            </section>}
 
             {type === 'unregistered' ? (
                 <FormStep n={1} title="Customer and product" done={!missingUnregistered(unreg)}>
