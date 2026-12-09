@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { DistributorOffDialog } from "./DistributorOffDialog";
 import { DistributorTag } from "@/components/ui/DistributorTag";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import api, { getErrorMessage } from "@/lib/api";
@@ -281,6 +282,8 @@ export const AdminDistributors = () => {
         }
     };
 
+    // Switching Distributor off asks first: it unmaps the stores that buy from it.
+    const [turningOff, setTurningOff] = useState<{ id: string; name: string } | null>(null);
     const handleToggleDistributor = async (vendorId: string, isDistributor: boolean) => {
         setProcessingVendor(vendorId);
         try {
@@ -408,6 +411,7 @@ export const AdminDistributors = () => {
 
     return (
         <div className="space-y-6">
+            <DistributorOffDialog store={turningOff} onCancel={() => setTurningOff(null)} onConfirm={id => { setTurningOff(null); handleToggleDistributor(id, false); }} />
             {/* Controls — tabs on top, search + actions on the line below */}
             <div className="flex flex-col gap-4 items-stretch">
                 <Tabs value={filter} onValueChange={setFilter} className="w-full md:w-auto">
@@ -591,7 +595,7 @@ export const AdminDistributors = () => {
                                                         <span className="text-[9px] font-bold text-slate-400">Distributor</span>
                                                         <Switch
                                                             checked={vendor.is_distributor}
-                                                            onCheckedChange={(checked) => handleToggleDistributor(vendor.id, checked)}
+                                                            onCheckedChange={(checked) => checked ? handleToggleDistributor(vendor.id, true) : setTurningOff({ id: vendor.id, name: vendor.store_name })}
                                                             disabled={processingVendor === vendor.id}
                                                             className="data-[state=checked]:bg-orange-500 data-[state=unchecked]:bg-slate-300"
                                                         />
@@ -786,7 +790,7 @@ export const AdminDistributors = () => {
                                                             <span className="text-xs font-bold text-slate-500">Distributor</span>
                                                             <Switch
                                                                 checked={vendor.is_distributor}
-                                                                onCheckedChange={(checked) => handleToggleDistributor(vendor.id, checked)}
+                                                                onCheckedChange={(checked) => checked ? handleToggleDistributor(vendor.id, true) : setTurningOff({ id: vendor.id, name: vendor.store_name })}
                                                                 disabled={processingVendor === vendor.id}
                                                                 className="data-[state=checked]:bg-orange-500 data-[state=unchecked]:bg-slate-300"
                                                             />
