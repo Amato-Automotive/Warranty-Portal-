@@ -34,6 +34,13 @@ export const REQUEST_TYPES: Record<RequestType, { label: string; hint: string; t
     unregistered: { label: 'Not registered', hint: 'No warranty on the portal. The bill is the proof', tag: 'bg-amber-100 text-amber-800' },
 };
 
+/**
+ * Kinds the store and the ASM may not raise for now (paused 9 Dec 2026).
+ * Head office still raises every kind, and claims already raised keep theirs.
+ * Mirrors the server; empty both lists to bring them back.
+ */
+export const PAUSED_REQUEST_TYPES: RequestType[] = ['chargeable', 'unregistered'];
+
 export interface Claim {
     id: number;
     claim_no: string;

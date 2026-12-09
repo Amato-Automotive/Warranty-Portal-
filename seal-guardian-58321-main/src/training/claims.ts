@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- stand-ins for the API's JSON, which the screens read untyped */
 import {
     applyClaimAction, actionsFor, waitingOn, stepText, coverage, problemsFor, asksAirbags, kindOf, readProblem, readVehicle,
-    PROBLEMS, STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, type FlowClaim, type Who,
+    PAUSED_REQUEST_TYPES, PROBLEMS, STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, type FlowClaim, type Who,
 } from "../../../server/src/services/claimFlow";
 import { PLANT_VEHICLES } from "../../../server/src/services/plantVehicles";
 import { oldAsWarranty, oldCard } from "./newer";
@@ -212,6 +212,7 @@ export function registerClaimRoutes(on: On, S: any, d: Deps) {
     on("POST", "/claims/store", ({ body, form }: any) => {
         /* The three kinds of request, as the server reads them (7 Dec 2026). */
         const type = ["warranty", "chargeable", "unregistered"].includes(body.request_type) ? body.request_type : "warranty";
+        if (PAUSED_REQUEST_TYPES.includes(type)) d.fail(400, "Only warranty claims can be raised for now");
         const w: any = type === "unregistered"
             ? {
                 uid: `NR-WC-${String(d.nextId()).padStart(4, "0")}`, status: "validated", warranty_type: null, purchase_date: body.purchase_date, created_at: body.purchase_date,

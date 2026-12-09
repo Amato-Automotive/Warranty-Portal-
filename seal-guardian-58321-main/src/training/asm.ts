@@ -5,7 +5,7 @@ import { usageFrom } from "../../../server/src/services/posmCatalog";
 import { PERIOD_IDS, customPeriod, last12, periodOf, storeStat, totals, type PeriodId, type StoreCount } from "../../../server/src/services/asmWarrantyStats";
 import { parseQuarter, quarterOf, shiftQuarter, summariseBudget } from "../../../server/src/services/asmExpenseBudget";
 import { SELL_MORE_PROGRAM, addSets, eligibility, noSets, setsTotal, subtractSets } from "../../../server/src/services/sellMoreEarnMore";
-import { PROBLEMS, STATUS_TEXT } from "../../../server/src/services/claimFlow";
+import { PAUSED_REQUEST_TYPES, PROBLEMS, STATUS_TEXT } from "../../../server/src/services/claimFlow";
 import { FIRST_NAMES, LAST_NAMES, STORE_DETAILS_ID, iso, istDay } from "./seed";
 import { LIVE_POSM_CATALOG } from "./posmCatalog";
 import { seedOldWarranties, oldCard, coverOf } from "./newer";
@@ -712,6 +712,7 @@ export function registerAsmRoutes(on: On, S: any, d: Deps) {
     on("POST", "/asm-portal/claims/raise", ({ body, form }: any) => {
         const s = raiseStore(body.store_id);
         const type = ["warranty", "chargeable", "unregistered"].includes(body.request_type) ? body.request_type : "warranty";
+        if (PAUSED_REQUEST_TYPES.includes(type)) d.fail(400, "Only warranty claims can be raised for now");
         if (type !== "unregistered" && !body.warranty_uid) d.fail(400, "Pick the customer's warranty");
         if (!body.problem) d.fail(400, "Pick the problem");
         if (type === "chargeable" && body.customer_agreed !== "yes") d.fail(400, "Tick that the customer has agreed to pay");

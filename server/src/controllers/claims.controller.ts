@@ -13,7 +13,7 @@ import path from 'path';
 import { APP_URL, UPLOADS_BASE_DIR, urlToDiskPath } from '../config/localUpload.js';
 import {
     applyClaimAction, actionsFor, coverage, warrantyYears, problemsFor, kindOf, stepText, waitingOn, readVehicle, readProblem, asksAirbags, parseMaterials, readMaterial, readComponent, readPerforation, DEFAULT_PERFORATIONS, parseComponentGroups,
-    STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED, REQUEST_TYPES, readRequestType,
+    STATUS_TEXT, REJECT_REASONS, HOLD_REASONS, PROBLEMS, PLANT_RIGHTS, OLD_PART_ENABLED, REQUEST_TYPES, PAUSED_REQUEST_TYPES, readRequestType,
     type Actor, type ChargeAgreed, type RequestType, type ClaimAction, type ClaimStatus, type FlowClaim, type PlantRight, type Who,
 } from '../services/claimFlow.js';
 
@@ -596,9 +596,10 @@ const REQUEST_WORDS: Record<RequestType, string> = { warranty: 'a claim', charge
  * claim's fields, the bill photo (needed on every request) and the problem's
  * photos, and for a chargeable request the customer's agreement to pay.
  */
-async function readRequest(req: AuthRequest, store: { id: string; store_name: string | null }, b: any) {
+async function readRequest(req: AuthRequest, store: { id: string; store_name: string | null }, b: any, who: 'store' | 'admin' | 'asm') {
     const type = readRequestType(b.request_type ?? 'warranty');
     if (!type) return { error: 'Choose the kind of request' };
+    if (who !== 'admin' && PAUSED_REQUEST_TYPES.includes(type)) return { error: 'Only warranty claims can be raised for now' };
     let w: any;
     if (type === 'unregistered') {
         const u = await unregisteredWarranty(store.id, String(store.store_name ?? '').trim() || null, b);
@@ -831,7 +832,7 @@ export default class ClaimsController {
             const v = await storeOf(req.user!.id);
             if (!v) return bad(res, 'Store not found', 404);
             const b = req.body ?? {};
-            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b);
+            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b, 'store');
             if ('error' in r) return bad(res, r.error!, (r as any).status ?? 400);
             const { type, w, fields, media, bill, chargeAgreed, kindText } = r;
 
@@ -905,7 +906,7 @@ export default class ClaimsController {
             const b = req.body ?? {};
             const v = await storeById(b.store_id);
             if (!v) return bad(res, 'Choose the store', 404);
-            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b);
+            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b, 'admin');
             if ('error' in r) return bad(res, r.error!, (r as any).status ?? 400);
             const { type, w, fields, media, bill, chargeAgreed, kindText } = r;
 
@@ -982,7 +983,7 @@ export default class ClaimsController {
             const b = req.body ?? {};
             const v = await asmStoreOf(req, b.store_id);
             if (!v) return bad(res, 'Choose one of your stores', 404);
-            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b);
+            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b, 'asm');
             if ('error' in r) return bad(res, r.error!, (r as any).status ?? 400);
             const { type, w, fields, media, bill, chargeAgreed, kindText } = r;
 
