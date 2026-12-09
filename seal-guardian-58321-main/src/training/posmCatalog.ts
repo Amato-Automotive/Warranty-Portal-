@@ -1,34 +1,7 @@
 /* eslint-disable */
-/** The live POSM items as head office set them up (copied 28 Nov 2026), so the training store asks for the same things. Item definitions only; no store or customer data. */
+/** The live POSM items as head office set them up (copied 9 Dec 2026), so the training store asks for the same things. Item definitions only; no store or customer data. */
 export const LIVE_POSM_CATALOG: any = {
  "items": [
-  {
-   "id": "tshirt",
-   "name": "T-shirt",
-   "description": "Pick the sizes",
-   "clipart": "tshirt",
-   "image": "https://api.autoformindia.co.in/uploads/posm_requests/2026-10/image_Grey_Autoform_Polo_Shirt_Mocku_1792130979026.png",
-   "enabled": true,
-   "qty_mode": "number",
-   "limits": {
-    "min": 2,
-    "max_request": 2,
-    "max_month": null,
-    "max_year": 2
-   },
-   "fields": [
-    {
-     "id": "sizes",
-     "label": "Sizes",
-     "type": "sizes",
-     "required": true,
-     "options": [
-      "M",
-      "L"
-     ]
-    }
-   ]
-  },
   {
    "id": "vcard",
    "name": "Visiting cards",
@@ -44,6 +17,13 @@ export const LIVE_POSM_CATALOG: any = {
     "max_year": 1
    },
    "fields": [
+    {
+     "id": "brand",
+     "label": "Brand",
+     "type": "brand",
+     "required": true,
+     "multiple": false
+    },
     {
      "id": "name",
      "label": "Name",
@@ -80,6 +60,12 @@ export const LIVE_POSM_CATALOG: any = {
      "type": "files",
      "required": false,
      "max_files": 2
+    },
+    {
+     "id": "f_4cmvt1",
+     "label": "Store Name",
+     "type": "text",
+     "required": true
     }
    ]
   },
@@ -339,6 +325,13 @@ export const LIVE_POSM_CATALOG: any = {
    },
    "fields": [
     {
+     "id": "brand",
+     "label": "Brand",
+     "type": "brand",
+     "required": true,
+     "multiple": false
+    },
+    {
      "id": "dispatch_to",
      "label": "Dispatch to",
      "type": "select",
@@ -365,6 +358,13 @@ export const LIVE_POSM_CATALOG: any = {
     "max_year": null
    },
    "fields": [
+    {
+     "id": "brand",
+     "label": "Brand",
+     "type": "brand",
+     "required": true,
+     "multiple": false
+    },
     {
      "id": "what",
      "label": "What is the art work?",

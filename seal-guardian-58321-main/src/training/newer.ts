@@ -63,7 +63,7 @@ export function oldCard(o: any, warrantyCard: (w: any) => any) {
     return card;
 }
 
-const coverOf = (o: any) => (!warrantyYears(o.warranty_type) ? "not_recorded" : coverage({ status: "validated", warranty_type: o.warranty_type, purchase_date: o.purchase_date, created_at: o.created_at }).covered ? "covered" : "over");
+export const coverOf = (o: any) => (!warrantyYears(o.warranty_type) ? "not_recorded" : coverage({ status: "validated", warranty_type: o.warranty_type, purchase_date: o.purchase_date, created_at: o.created_at }).covered ? "covered" : "over");
 
 /* ---------- POSM received (the store's dispatch history) ---------- */
 

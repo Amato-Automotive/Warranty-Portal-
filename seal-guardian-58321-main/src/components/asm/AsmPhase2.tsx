@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ClipboardCheck, Loader2, Search } from "lucide-react";
+import { ChevronDown, ClipboardCheck, Loader2, Plus, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { RaiseForStore } from "@/components/admin/claims/RaiseForStore";
+import { REQUEST_TYPES, type RequestType } from "@/lib/claims";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
@@ -9,7 +12,8 @@ import { AUDIT_QUESTIONS, BAND_META, auditLabel, scoreAudit } from "@/lib/auditQ
 import { AsmStoreDetail } from "./AsmStoreDetail";
 
 /**
- * The ASM's stores' audits and warranty claims (read-only). Store names open
+ * The ASM's stores' audits and warranty claims; the ASM can raise a claim
+ * for one of their stores (9 Dec 2026). Store names open
  * the store's page in place of the list.
  */
 
@@ -155,7 +159,7 @@ export function AsmStoreAudit({ storeId }: { storeId: string }) {
 /* ---------------- Warranty claims ---------------- */
 
 type ClaimRow = {
-    id: number; claim_no: string; kind: "warranty" | "alteration"; status: string; status_text: string; problem_text: string; waiting_on?: string | null;
+    id: number; claim_no: string; kind: "warranty" | "alteration"; request_type?: RequestType | null; raised_via?: string; status: string; status_text: string; problem_text: string; waiting_on?: string | null;
     created_at: string; store_id: string; store_name: string; vehicle?: { make?: string; model?: string } | null;
 };
 const DONE = new Set(["closed", "rejected", "declined"]);
@@ -164,24 +168,36 @@ export function AsmClaims() {
     const { toast } = useToast();
     const [d, setD] = useState<{ live: boolean; claims: ClaimRow[] } | null>(null);
     const [only, setOnly] = useState<"open" | "all">("open");
+    const [type, setType] = useState<"" | RequestType>("");
     const [q, setQ] = useState("");
+    const [raising, setRaising] = useState(false);
+    const [reload, setReload] = useState(0);
     const { open, page } = useStoreOpener();
     useEffect(() => {
         api.get("/asm-portal/claims").then(r => setD({ live: r.data.live !== false, claims: r.data.claims ?? [] }))
             .catch(e => { setD({ live: true, claims: [] }); toast({ title: "Could not load the claims", description: getErrorMessage(e, "Try again"), variant: "destructive" }); });
-    }, [toast]);
-    const list = useMemo(() => (d?.claims ?? []).filter(c => (only === "all" || !DONE.has(c.status))
-        && (!q.trim() || `${c.claim_no} ${c.store_name}`.toLowerCase().includes(q.trim().toLowerCase()))), [d, only, q]);
+    }, [toast, reload]);
+    const typeOf = (c: ClaimRow): RequestType => c.request_type ?? "warranty";
+    const list = useMemo(() => (d?.claims ?? []).filter(c => (only === "all" || !DONE.has(c.status)) && (!type || typeOf(c) === type)
+        && (!q.trim() || `${c.claim_no} ${c.store_name}`.toLowerCase().includes(q.trim().toLowerCase()))), [d, only, type, q]);
+    if (raising) return <RaiseForStore by="asm" onBack={() => setRaising(false)} onDone={() => { setRaising(false); setReload(n => n + 1); }} />;
     if (page) return page;
     if (!d) return <Loading />;
     if (!d.live) return <p className="rounded-2xl border border-slate-100 bg-white px-4 py-10 text-center text-sm text-slate-500">Warranty claims are not switched on for stores yet.</p>;
     const openCount = d.claims.filter(c => !DONE.has(c.status)).length;
     return (
         <div className="space-y-4">
-            <p className="text-sm text-slate-500">Warranty and alteration claims of your stores. Head office and the plant work on them; this keeps you informed.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-slate-500">Warranty claims, chargeable requests and customers not registered, of your stores.</p>
+                <Button size="sm" onClick={() => setRaising(true)} className="rounded-full bg-orange-500 hover:bg-orange-600"><Plus className="mr-1 h-4 w-4" />Raise for a store</Button>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
                 <Chip on={only === "open"} onClick={() => setOnly("open")}>Open ({openCount})</Chip>
                 <Chip on={only === "all"} onClick={() => setOnly("all")}>All ({d.claims.length})</Chip>
+                <select value={type} onChange={e => setType(e.target.value as "" | RequestType)} aria-label="Kind of request" className="h-9 rounded-full border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700">
+                    <option value="">Every kind</option>
+                    {(Object.keys(REQUEST_TYPES) as RequestType[]).map(k => <option key={k} value={k}>{REQUEST_TYPES[k].label} ({d.claims.filter(c => typeOf(c) === k).length})</option>)}
+                </select>
                 <div className="relative ml-auto w-full sm:w-64"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search claim no. or store" className="h-9 pl-8" aria-label="Search claim number or store" /></div>
             </div>
             <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
@@ -190,7 +206,7 @@ export function AsmClaims() {
                     <tbody className="divide-y divide-slate-100">
                         {list.map(c => (
                             <tr key={c.id}>
-                                <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold text-slate-900">{c.claim_no}<span className="block font-sans font-normal text-slate-400">{c.kind === "alteration" ? "Alteration" : "Warranty"}</span></td>
+                                <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold text-slate-900">{c.claim_no}<span className={cn("mt-0.5 block w-fit rounded px-1.5 py-0.5 font-sans text-[10px] font-bold", REQUEST_TYPES[typeOf(c)].tag)}>{REQUEST_TYPES[typeOf(c)].label}</span>{c.raised_via === "asm" && <span className="block font-sans font-normal text-slate-400">Raised by the ASM</span>}</td>
                                 <td className="px-3 py-2.5"><StoreLink id={c.store_id} name={c.store_name} onOpen={open} /></td>
                                 <td className="px-3 py-2.5 text-xs text-slate-700">{c.problem_text}{c.vehicle?.make && <span className="block text-slate-400">{[c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ")}</span>}</td>
                                 <td className="px-3 py-2.5 text-xs"><span className="font-semibold text-slate-800">{c.status_text}</span>{c.waiting_on && <span className="block text-slate-400">Waiting on {c.waiting_on}</span>}</td>

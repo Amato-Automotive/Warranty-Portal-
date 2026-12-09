@@ -6,6 +6,10 @@ import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { displayName } from "@/lib/asmStores";
+import { storeMatches } from "@/lib/storeSearch";
+import { istDay, rangeKeyOf, rangeOf, type RangeKey } from "@/lib/dateRange";
+import { ClubBadge } from "@/components/schemes/ClubBadge";
+import type { Club } from "@/lib/schemes";
 import { AsmStoreDetail } from "./AsmStoreDetail";
 
 /**
@@ -104,9 +108,130 @@ export function AsmAlerts() {
 /* ---------------- Schemes ---------------- */
 
 type SellRow = { store_id: string; store_name: string; city: string | null; target: number | null; points: number; warranties: number; due_sets: number; reward: string | null; reward_sets: number | null; history: { key: string; label: string; target: number | null; points: number; reward: string | null }[] };
-type BuyRow = { store_id: string; store_name: string; city: string | null; distributors: string[]; approved_sets: number; available_sets: number; offer1: { have: number; more: number; ready: boolean } | null; offer2_ready: boolean; ready: boolean; free_sets: number; waiting_sets: number; requests: number };
-type Invoice = { id: string; store_id: string; store_name: string; invoice_no: string | null; invoice_date: string | null; sets: number; status: "pending" | "approved" | "rejected"; review_note: string | null; added: string | null; added_by: string };
-type Schemes = { program: { title: string; live: boolean; starts_on: string | null; ends_on: string | null } | null; month: { key: string; label: string } | null; sell_more: SellRow[]; buy_more: BuyRow[]; invoices: Invoice[] };
+type Pick = { offer1: number; offer2: number };
+type BuyRow = { store_id: string; store_name: string; city: string | null; distributors: string[]; approved_sets: number; available_sets: number; offer1: { have: number; more: number; ready: boolean; next_have?: number } | null; offer2_ready: boolean; ready: boolean; offer1_count?: number; offer2_count?: number; asked?: Pick | null; free_sets: number; waiting_sets: number; requests: number };
+type Kinds = { velora: number; doble: number; signature: number; emporio: number; other: number };
+type Invoice = { id: string; store_id: string; store_name: string; city?: string | null; invoice_no: string | null; invoice_date: string | null; sets: number; kinds?: Kinds; status: "pending" | "approved" | "rejected"; review_note: string | null; added: string | null; reviewed?: string | null; added_by: string; added_kind?: "store" | "distributor" | "admin" };
+type OtherRow = { store_id: string; store_name: string; city: string | null; rank: number; score: number; approved: number; club: Club | null; reward: string | null; paid: boolean; delivery: "dispatched" | "delivered" | null; waiting: number; months: { month: string; points: number }[] };
+type OtherScheme = { id: string; title: string; status: "published" | "ended"; starts_on: string | null; ends_on: string | null; stores_ranked: number; joined: number; entries_waiting: number; rows: OtherRow[]; not_started: { store_id: string; store_name: string; city: string | null }[] };
+type Schemes = { program: { title: string; live: boolean; starts_on: string | null; ends_on: string | null } | null; month: { key: string; label: string } | null; sell_more: SellRow[]; buy_more: BuyRow[]; invoices: Invoice[]; others?: OtherScheme[] };
+
+/** "Offer 1 × 2 · Offer 2 × 1". */
+const pickText = (p: Pick) => [p.offer1 && `Offer 1 × ${p.offer1}`, p.offer2 && `Offer 2 × ${p.offer2}`].filter(Boolean).join(" · ");
+const KIND_LABEL: Record<keyof Kinds, string> = { velora: "Velora", doble: "Doble", signature: "Signature", emporio: "Emporio", other: "Any other" };
+const kindsText = (k: Kinds) => (Object.keys(KIND_LABEL) as (keyof Kinds)[]).filter(x => k[x]).map(x => `${KIND_LABEL[x]} × ${k[x]}`).join(", ");
+
+/* ---- Buy More invoices with filters: status, activity and dates, series, who added it ---- */
+
+type InvBy = "sent" | "approved" | "rejected" | "invoice";
+const RANGES: [RangeKey, string][] = [["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["last_month", "Last month"]];
+const chip = (on: boolean) => cn("h-8 rounded-full border px-3 text-xs font-semibold", on ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300");
+
+function AsmInvoices({ list, onOpen }: { list: Invoice[]; onOpen: (id: string) => void }) {
+    const [status, setStatus] = useState<"all" | Invoice["status"]>("all");
+    const [by, setBy] = useState<InvBy>("sent");
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
+    const [kind, setKind] = useState<"" | keyof Kinds>("");
+    const [addedBy, setAddedBy] = useState<"all" | "store" | "distributor" | "admin">("all");
+    const dayOf = (i: Invoice) => (by === "invoice" ? (i.invoice_date ?? "").slice(0, 10) : by === "sent" ? i.added ?? "" : i.reviewed ?? "");
+    const dated = list.filter(i => (by === "approved" ? i.status === "approved" : by === "rejected" ? i.status === "rejected" : true)
+        && (!from || dayOf(i) >= from) && (!to || dayOf(i) <= to)
+        && (!kind || (i.kinds?.[kind] ?? 0) > 0) && (addedBy === "all" || (i.added_kind ?? "store") === addedBy))
+        .sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
+    const shown = dated.filter(i => status === "all" || i.status === status);
+    const active = rangeKeyOf(from, to);
+    const sets = shown.reduce((n, i) => n + i.sets, 0);
+    const field = "h-8 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700";
+    return (
+        <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Status">
+                {([["all", "All"], ["approved", "Approved"], ["pending", "Waiting"], ["rejected", "Rejected"]] as const).map(([v, l]) => (
+                    <button key={v} type="button" aria-pressed={status === v} onClick={() => setStatus(v)} className={chip(status === v)}>
+                        {l} <span className="tabular-nums opacity-60">{dated.filter(i => v === "all" || i.status === v).length}</span>
+                    </button>
+                ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+                <select value={by} onChange={e => setBy(e.target.value as InvBy)} aria-label="Activity" className={field}>
+                    <option value="sent">Sent on</option><option value="approved">Approved on</option><option value="rejected">Rejected on</option><option value="invoice">Invoice date</option>
+                </select>
+                {RANGES.map(([k, l]) => (
+                    <button key={k} type="button" aria-pressed={active === k} onClick={() => { const r = active === k ? { from: "", to: "" } : rangeOf(k); setFrom(r.from); setTo(r.to); }} className={chip(active === k)}>{l}</button>
+                ))}
+                <label className="flex items-center gap-1 text-xs text-slate-500">From<input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={field} aria-label="From date" /></label>
+                <label className="flex items-center gap-1 text-xs text-slate-500">To<input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={field} aria-label="To date" /></label>
+                <select value={kind} onChange={e => setKind(e.target.value as "" | keyof Kinds)} aria-label="Series" className={field}>
+                    <option value="">All series</option>{(Object.keys(KIND_LABEL) as (keyof Kinds)[]).map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                </select>
+                <select value={addedBy} onChange={e => setAddedBy(e.target.value as typeof addedBy)} aria-label="Added by" className={field}>
+                    <option value="all">Added by anyone</option><option value="store">By the store</option><option value="distributor">By a distributor</option><option value="admin">By head office</option>
+                </select>
+                {(from || to || kind || addedBy !== "all") && <button type="button" onClick={() => { setFrom(""); setTo(""); setKind(""); setAddedBy("all"); }} className="text-xs font-semibold text-orange-700 underline">Clear</button>}
+            </div>
+            <p className="text-xs text-slate-500"><span className="font-bold text-slate-800">{fmt(shown.length)}</span> invoices · <span className="font-bold text-slate-800">{fmt(sets)}</span> sets</p>
+            <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
+                <table className="w-full text-sm">
+                    <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-4 py-2">Store</th><th className="px-3 py-2">Invoice</th><th className="px-3 py-2 text-right">Sets</th><th className="px-3 py-2">Added by</th><th className="px-3 py-2">Status</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                        {shown.map(i => (
+                            <tr key={i.id}>
+                                <td className="px-4 py-2.5"><StoreLink id={i.store_id} name={i.store_name} onOpen={onOpen} />{i.city && <span className="block text-xs text-slate-400">{i.city}</span>}</td>
+                                <td className="px-3 py-2.5 text-xs">{i.invoice_no || "—"}<span className="block text-slate-400">{dateText(i.invoice_date)}</span></td>
+                                <td className="px-3 py-2.5 text-right tabular-nums">{i.sets}{i.kinds && <span className="block text-[11px] text-slate-400">{kindsText(i.kinds)}</span>}</td>
+                                <td className="px-3 py-2.5 text-xs">{i.added_by}<span className="block text-slate-400">{dateText(i.added)}</span></td>
+                                <td className="px-3 py-2.5 text-xs"><span className={cn("rounded px-1.5 py-0.5 font-bold", INV[i.status])}>{INV_LABEL[i.status]}</span>{i.reviewed && <span className="mt-0.5 block text-slate-400">{dateText(i.reviewed)}</span>}{i.status === "rejected" && i.review_note && <span className="mt-0.5 block text-slate-500">{i.review_note}</span>}</td>
+                            </tr>
+                        ))}
+                        {!shown.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">{list.length ? "No invoice matches these filters." : "No invoices yet."}</td></tr>}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+/* ---- Another scheme (Plan Karo Save Karo and the like): its leaderboard for the ASM's stores ---- */
+
+const REWARD_STEP = (r: OtherRow) => (r.delivery === "delivered" ? "Delivered" : r.delivery === "dispatched" ? "Dispatched" : r.paid ? "Paid" : r.reward ? "Earned" : null);
+
+function AsmOtherScheme({ s, q, onOpen }: { s: OtherScheme; q: string; onOpen: (id: string) => void }) {
+    const rows = s.rows.filter(r => storeMatches(q.trim().length >= 3 ? q : "", [r.store_name, r.city]));
+    const idle = s.not_started.filter(r => storeMatches(q.trim().length >= 3 ? q : "", [r.store_name, r.city]));
+    return (
+        <div className="space-y-3">
+            <div className="rounded-2xl border border-slate-100 bg-white px-4 py-3 shadow-sm">
+                <p className="text-sm font-black text-slate-900">{s.title}</p>
+                <p className="text-xs text-slate-500">{dateText(s.starts_on)} to {dateText(s.ends_on)} · {s.status === "ended" ? "Ended" : "Running"} · {fmt(s.rows.length)} of your stores on the board, out of {fmt(s.stores_ranked)} ranked · {fmt(s.joined)} joined{s.entries_waiting ? ` · ${fmt(s.entries_waiting)} entries waiting for head office` : ""}</p>
+            </div>
+            <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
+                <table className="w-full text-sm">
+                    <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-4 py-2 text-right">Rank</th><th className="px-3 py-2">Store</th><th className="px-3 py-2">Club</th><th className="px-3 py-2 text-right">Points</th><th className="px-3 py-2 text-right">Approved</th><th className="px-3 py-2 text-right">Waiting</th><th className="px-3 py-2">Reward</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                        {rows.map(r => (
+                            <tr key={r.store_id}>
+                                <td className="px-4 py-2.5 text-right font-black tabular-nums text-slate-500">#{r.rank}</td>
+                                <td className="px-3 py-2.5"><StoreLink id={r.store_id} name={r.store_name} onOpen={onOpen} />{r.city && <span className="block text-xs text-slate-400">{r.city}</span>}</td>
+                                <td className="px-3 py-2.5">{r.club ? <ClubBadge club={r.club} /> : <span className="text-xs text-slate-400">—</span>}</td>
+                                <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmt(r.score)}</td>
+                                <td className="px-3 py-2.5 text-right tabular-nums">{fmt(r.approved)}</td>
+                                <td className={cn("px-3 py-2.5 text-right tabular-nums", r.waiting ? "font-semibold text-amber-700" : "text-slate-300")}>{r.waiting || "—"}</td>
+                                <td className="px-3 py-2.5 text-xs">{r.reward ? <><span className="font-semibold text-slate-800">{r.reward}</span><span className="block text-slate-400">{REWARD_STEP(r)}</span></> : <span className="text-slate-400">—</span>}</td>
+                            </tr>
+                        ))}
+                        {!rows.length && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">None of your stores are on the board yet.</td></tr>}
+                    </tbody>
+                </table>
+            </div>
+            {idle.length > 0 && (
+                <div className="rounded-2xl border border-amber-100 bg-amber-50/60 px-4 py-3">
+                    <p className="text-sm font-bold text-amber-900">Joined, nothing approved yet · {idle.length}</p>
+                    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">{idle.map(r => <span key={r.store_id}><StoreLink id={r.store_id} name={r.store_name} onOpen={onOpen} />{r.city && <span className="ml-1 text-xs text-slate-500">{r.city}</span>}</span>)}</p>
+                </div>
+            )}
+        </div>
+    );
+}
 
 const REWARD: Record<string, string> = { requested: "Asked for", approved: "Approved", sent: "Sent", delivered: "Delivered", rejected: "Declined" };
 const INV: Record<Invoice["status"], string> = { pending: "bg-amber-50 text-amber-800", approved: "bg-emerald-50 text-emerald-800", rejected: "bg-red-50 text-red-700" };
@@ -115,34 +240,39 @@ const INV_LABEL: Record<Invoice["status"], string> = { pending: "Waiting", appro
 export function AsmSchemes() {
     const { toast } = useToast();
     const [d, setD] = useState<Schemes | null>(null);
-    const [tab, setTab] = useState<"sell" | "buy" | "invoices">("buy");
+    /* "sell", "buy", "invoices", or another scheme's id. */
+    const [tab, setTab] = useState<string>("buy");
     const [q, setQ] = useState("");
     const { open, page } = useStoreOpener();
     useEffect(() => {
         api.get("/asm-portal/schemes").then(r => {
             setD(r.data);
             if (r.data.sell_more?.length) setTab("sell");
-        }).catch(e => { toast({ title: "Could not load the schemes", description: getErrorMessage(e, "Try again"), variant: "destructive" }); setD({ program: null, month: null, sell_more: [], buy_more: [], invoices: [] }); });
+        }).catch(e => { toast({ title: "Could not load the schemes", description: getErrorMessage(e, "Try again"), variant: "destructive" }); setD({ program: null, month: null, sell_more: [], buy_more: [], invoices: [], others: [] }); });
     }, [toast]);
-    const match = (name: string, city: string | null) => !q.trim() || `${name} ${city ?? ""}`.toLowerCase().includes(q.trim().toLowerCase());
+    /* From 3 letters, spelled loosely, like everywhere else. */
+    const match = (name: string, city: string | null) => q.trim().length < 3 || storeMatches(q, [name, city]);
     const sell = useMemo(() => (d?.sell_more ?? []).filter(s => match(s.store_name, s.city)), [d, q]); // eslint-disable-line react-hooks/exhaustive-deps
     const buy = useMemo(() => (d?.buy_more ?? []).filter(s => match(s.store_name, s.city)).sort((a, b) => b.approved_sets - a.approved_sets || b.waiting_sets - a.waiting_sets || Number(b.ready) - Number(a.ready)), [d, q]); // eslint-disable-line react-hooks/exhaustive-deps
     const inv = useMemo(() => (d?.invoices ?? []).filter(s => match(s.store_name, null)), [d, q]); // eslint-disable-line react-hooks/exhaustive-deps
     if (page) return page;
     if (!d) return <Loading />;
-    if (!d.program) return <p className="rounded-2xl border border-slate-100 bg-white px-4 py-10 text-center text-sm text-slate-500">No scheme is running for your stores.</p>;
+    const others = d.others ?? [];
+    const other = others.find(o => o.id === tab) ?? null;
+    if (!d.program && !others.length) return <p className="rounded-2xl border border-slate-100 bg-white px-4 py-10 text-center text-sm text-slate-500">No scheme is running for your stores.</p>;
+    const program = d.program ?? { title: "Sell More Earn More", live: false, starts_on: null, ends_on: null };
     const reached = d.sell_more.filter(s => s.target && s.points >= s.target).length;
     const tiles = [
         { label: "Sell More stores", value: d.sell_more.length, sub: d.month ? `${reached} reached the ${d.month.label} target` : "" },
         { label: "Buy More stores", value: d.buy_more.length, sub: `${d.buy_more.filter(b => b.approved_sets > 0).length} with approved invoices` },
         { label: "Invoices waiting", value: d.invoices.filter(i => i.status === "pending").length, sub: "for head office to check" },
-        { label: "Rewards ready", value: d.sell_more.filter(s => s.due_sets > 0).length + d.buy_more.filter(b => b.ready && !b.requests).length, sub: "not yet asked for" },
+        { label: "Free sets ready", value: d.sell_more.reduce((n, s) => n + s.due_sets, 0) + d.buy_more.filter(b => !b.requests).reduce((n, b) => n + (b.offer1_count ?? 0) + (b.offer2_count ?? 0), 0), sub: "not yet asked for" },
     ];
     return (
         <div className="space-y-5">
             <div className="rounded-2xl border border-orange-100 bg-gradient-to-r from-orange-50 to-white px-4 py-3">
-                <p className="text-sm font-black text-slate-900">{d.program.title}</p>
-                <p className="text-xs text-slate-500">{dateText(d.program.starts_on)} to {dateText(d.program.ends_on)} · {d.program.live ? "Running" : "Paused by head office"}</p>
+                <p className="text-sm font-black text-slate-900">{program.title}</p>
+                <p className="text-xs text-slate-500">{dateText(program.starts_on)} to {dateText(program.ends_on)} · {program.live ? "Running" : "Paused by head office"}</p>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 {tiles.map(t => (
@@ -154,10 +284,10 @@ export function AsmSchemes() {
                 ))}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-                {([["sell", `Sell More (${d.sell_more.length})`], ["buy", `Buy More (${d.buy_more.length})`], ["invoices", `Invoices (${d.invoices.length})`]] as const).map(([k, l]) => (
+                {([["sell", `Sell More (${d.sell_more.length})`], ["buy", `Buy More (${d.buy_more.length})`], ["invoices", `Invoices (${d.invoices.length})`], ...others.map(o => [o.id, `${o.title} (${o.rows.length})`] as const)] as const).map(([k, l]) => (
                     <button key={k} type="button" onClick={() => setTab(k)} className={cn("rounded-full px-3 py-1.5 text-sm font-semibold", tab === k ? "bg-orange-500 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-orange-50")}>{l}</button>
                 ))}
-                <div className="relative ml-auto w-full sm:w-64"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search store or city" className="h-9 pl-8" aria-label="Search store or city" /></div>
+                <div className="relative ml-auto w-full sm:w-64"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store or city (3 letters)" className="h-9 pl-8" aria-label="Search store or city" /></div>
             </div>
 
             {tab === "sell" && (
@@ -193,44 +323,34 @@ export function AsmSchemes() {
 
             {tab === "buy" && (
                 <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
-                    <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">Option 2: seat-cover sets bought (approved invoices) count towards free sets. Offer 1 needs 12 sets.</p>
+                    <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">Option 2: seat-cover sets bought (approved invoices) count towards free sets. Offer 1: any 12 sets. Offer 2: 4 Velora, 1 Doble, 1 Signature, 1 Emporio.</p>
                     <table className="w-full text-sm">
-                        <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-4 py-2">Store</th><th className="px-3 py-2 text-right">Sets approved</th><th className="px-3 py-2 text-right">Waiting</th><th className="px-3 py-2">Towards Offer 1</th><th className="px-3 py-2 text-right">Free sets got</th></tr></thead>
+                        <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-4 py-2">Store</th><th className="px-3 py-2 text-right">Sets approved</th><th className="px-3 py-2 text-right">Available</th><th className="px-3 py-2 text-right">Waiting</th><th className="px-3 py-2">Free sets ready</th><th className="px-3 py-2 text-right">Free sets got</th></tr></thead>
                         <tbody className="divide-y divide-slate-100">
                             {buy.map(s => (
                                 <tr key={s.store_id}>
                                     <td className="px-4 py-2.5"><StoreLink id={s.store_id} name={s.store_name} onOpen={open} /><span className="block text-xs text-slate-400">{[s.city, s.distributors.join(", ")].filter(Boolean).join(" · ")}</span></td>
                                     <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmt(s.approved_sets)}</td>
+                                    <td className="px-3 py-2.5 text-right tabular-nums">{fmt(s.available_sets)}</td>
                                     <td className="px-3 py-2.5 text-right tabular-nums">{s.waiting_sets ? fmt(s.waiting_sets) : "—"}</td>
-                                    <td className="px-3 py-2.5 text-xs">{s.ready ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-800">{s.requests ? "Free set asked for" : "Free set ready"}</span> : s.offer1 ? `${s.offer1.have} of 12 · ${s.offer1.more} more` : "—"}</td>
+                                    <td className="px-3 py-2.5 text-xs">
+                                        {s.asked ? <span className="rounded bg-amber-50 px-1.5 py-0.5 font-bold text-amber-800">Asked for {pickText(s.asked)}</span>
+                                            : (s.offer1_count || s.offer2_count) ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-800">{pickText({ offer1: s.offer1_count ?? 0, offer2: s.offer2_count ?? 0 })}</span>
+                                                : s.ready ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-800">{s.requests ? "Free set asked for" : "Free set ready"}</span>
+                                                    : s.offer1 ? `${s.offer1.have} of 12 · ${s.offer1.more} more` : "—"}
+                                    </td>
                                     <td className="px-3 py-2.5 text-right tabular-nums">{s.free_sets || "—"}</td>
                                 </tr>
                             ))}
-                            {!buy.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">None of your stores are in Buy More.</td></tr>}
+                            {!buy.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">None of your stores are in Buy More.</td></tr>}
                         </tbody>
                     </table>
                 </div>
             )}
 
-            {tab === "invoices" && (
-                <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
-                    <table className="w-full text-sm">
-                        <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-4 py-2">Store</th><th className="px-3 py-2">Invoice</th><th className="px-3 py-2 text-right">Sets</th><th className="px-3 py-2">Added by</th><th className="px-3 py-2">Status</th></tr></thead>
-                        <tbody className="divide-y divide-slate-100">
-                            {inv.map(i => (
-                                <tr key={i.id}>
-                                    <td className="px-4 py-2.5"><StoreLink id={i.store_id} name={i.store_name} onOpen={open} /></td>
-                                    <td className="px-3 py-2.5 text-xs">{i.invoice_no || "—"}<span className="block text-slate-400">{dateText(i.invoice_date)}</span></td>
-                                    <td className="px-3 py-2.5 text-right tabular-nums">{i.sets}</td>
-                                    <td className="px-3 py-2.5 text-xs">{i.added_by}<span className="block text-slate-400">{dateText(i.added)}</span></td>
-                                    <td className="px-3 py-2.5 text-xs"><span className={cn("rounded px-1.5 py-0.5 font-bold", INV[i.status])}>{INV_LABEL[i.status]}</span>{i.status === "rejected" && i.review_note && <span className="mt-0.5 block text-slate-500">{i.review_note}</span>}</td>
-                                </tr>
-                            ))}
-                            {!inv.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No invoices yet.</td></tr>}
-                        </tbody>
-                    </table>
-                </div>
-            )}
+            {tab === "invoices" && <AsmInvoices list={inv} onOpen={open} />}
+
+            {other && <AsmOtherScheme s={other} q={q} onOpen={open} />}
         </div>
     );
 }

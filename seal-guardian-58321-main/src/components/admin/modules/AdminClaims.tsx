@@ -942,7 +942,7 @@ const AdminClaim = ({ id, onClose }: { id: number; onClose: () => void }) => {
                                 // What: the product (or design), the vehicle, the plant's numbers.
                                 ...(c.plan?.alteration_no ? [['Alteration no.', c.plan.alteration_no] as [string, string]] : []),
                                 ...(c.snapshot?.mode ? [['Mode', c.snapshot.mode] as [string, string]] : []),
-                                ['Requested', `${c.raised_via === 'sheet' ? 'From the sheet' : c.raised_by_role === 'customer' ? 'By the customer' : c.raised_by_role === 'vendor' ? 'By the store' : c.raised_via === 'admin' ? 'By head office for the store' : 'By the plant'} · ${day(c.created_at)}`],
+                                ['Requested', `${c.raised_via === 'sheet' ? 'From the sheet' : c.raised_by_role === 'customer' ? 'By the customer' : c.raised_by_role === 'vendor' ? 'By the store' : c.raised_via === 'admin' ? 'By head office for the store' : c.raised_via === 'asm' ? 'By the ASM for the store' : 'By the plant'} · ${day(c.created_at)}`],
                                 ['Waiting for', c.waiting_on],
                             ] as [string, React.ReactNode][]).map(([k, v]) => (
                                 <div key={k} className="min-w-0 bg-white px-3 py-2">
