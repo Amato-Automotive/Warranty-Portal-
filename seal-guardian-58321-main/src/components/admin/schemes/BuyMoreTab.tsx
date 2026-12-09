@@ -335,13 +335,15 @@ export function AdminAddInvoice({ schemeId, stores, products, preset, onClose, o
     );
 
     return (
-        <InvoiceForm open schemeId={schemeId} products={products} again={null} onClose={onClose} onDone={onDone}
+        <InvoiceForm open schemeId={schemeId} products={products} again={null} onClose={onClose} onDone={onDone} thailand={thailand}
             title={thailand ? (store ? `Add a Thailand scheme invoice for ${store.store_name}` : "Add a Thailand scheme invoice") : store ? `Add an invoice for ${store.store_name}` : "Add an invoice for a store"}
             extra={extra} extraReady={Boolean(store)} submit={submit} sendLabel={approve ? "Add and approve" : "Add to review"} />
     );
 }
 
-export type Review = (inv: AdminBuyMoreInvoice, status: "approved" | "rejected" | "pending", sets: Sets, note: string) => Promise<boolean>;
+/** `thai`: a Thailand scheme invoice approved with the Sportz series and any other series sets head office counted. */
+export type ThaiSets = { sportz: number; any: number };
+export type Review = (inv: AdminBuyMoreInvoice, status: "approved" | "rejected" | "pending", sets: Sets, note: string, thai?: ThaiSets) => Promise<boolean>;
 
 /** The invoice being reviewed: the file on one side, the sets and the decision on the other. */
 /* ---------- sorting and a date range for the invoice lists ---------- */
@@ -401,8 +403,9 @@ function InvoiceViewBar({ v, onChange, shown, total, queue = false }: { v: Invoi
     );
 }
 
-function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store: AdminBuyMoreStore | undefined; onReview: Review }) {
+function ReviewPanel({ inv, store, onReview, thailand = false }: { inv: AdminBuyMoreInvoice; store: AdminBuyMoreStore | undefined; onReview: Review; thailand?: boolean }) {
     const [sets, setSets] = useState<Sets>(inv.sets);
+    const [thai, setThai] = useState<ThaiSets>(inv.thailand_sets ?? { sportz: 0, any: 0 });
     const [note, setNote] = useState("");
     const [reason, setReason] = useState<string>(""); // "" nothing yet, "0".."3" a standard reason, "other" written by hand
     const [rejecting, setRejecting] = useState(false);
@@ -410,7 +413,7 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
     const rejectNote = reason === "other" ? note.trim() : reason === "" ? "" : rejectionLetter(Number(reason));
     const go = async (status: "approved" | "rejected") => {
         setBusy(true);
-        try { await onReview(inv, status, sets, status === "rejected" ? rejectNote : ""); } finally { setBusy(false); }
+        try { await onReview(inv, status, sets, status === "rejected" ? rejectNote : "", thailand ? thai : undefined); } finally { setBusy(false); }
     };
     const changed = inv.read_sets && SET_KINDS.filter(k => inv.read_sets![k] !== inv.sets[k]);
     const who = inv.added_by_admin ? "The admin" : inv.added_by ? "The distributor" : "The store";
@@ -423,6 +426,19 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
                     <p className="font-semibold text-slate-900">{inv.store_name}{inv.city ? ` · ${inv.city}` : ""}</p>
                     <p className="text-xs text-slate-500">Invoice {inv.invoice_no} · dated {shortDay(inv.invoice_date)} · sent {stampDay(inv.created_at)}{inv.added_by_admin ? ` · added by ${inv.added_by_admin} (admin)${inv.added_by ? `, from distributor ${inv.added_by}` : ""}` : inv.added_by ? ` · added by distributor ${inv.added_by}` : ""}</p>
                 </div>
+                {thailand ? (
+                    <div className="space-y-2 rounded-xl border border-orange-100 bg-orange-50/40 p-3">
+                        <p className="text-sm font-semibold text-slate-800">Count the seat covers on this invoice</p>
+                        {([["sportz", "Sportz series"], ["any", "Any other series"]] as const).map(([k, l]) => (
+                            <label key={k} className="flex items-center justify-between gap-3">
+                                <span className="text-sm text-slate-700">{l}</span>
+                                <Input type="number" min={0} max={2000} value={thai[k] || ""} placeholder="0" className="h-9 w-24 text-right" aria-label={l}
+                                    onChange={e => setThai(s => ({ ...s, [k]: Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0))) }))} />
+                            </label>
+                        ))}
+                        <p className="text-right text-sm font-bold text-slate-900">Total: {thai.sportz + thai.any}</p>
+                    </div>
+                ) : (<>
                 {inv.read_sets === null && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">{who} filled these in by hand. The reader didn't read this invoice.</p>}
                 {changed && changed.length > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">{who} changed what the reader found: {changed.map(k => `${label(k)} ${inv.read_sets![k]} to ${inv.sets[k]}`).join(", ")}.</p>}
                 <table className="w-full text-sm">
@@ -444,7 +460,8 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
                         <tr><td className="py-1.5 font-bold">Total</td><td /><td className="py-1.5 text-right font-semibold tabular-nums">{total(inv.sets)}</td><td className="py-1.5 text-right font-bold tabular-nums">{total(sets)}</td></tr>
                     </tbody>
                 </table>
-                {after && <p className="text-sm text-slate-600">After approval this store has <b className="tabular-nums">{after.total}</b> available{after.offer1 || after.offer2 ? ` and can redeem ${[after.offer1 && `Offer 1 × ${after.offer1}`, after.offer2 && `Offer 2 × ${after.offer2}`].filter(Boolean).join(" or ")}` : ""}.</p>}
+                </>)}
+                {after && !thailand && <p className="text-sm text-slate-600">After approval this store has <b className="tabular-nums">{after.total}</b> available{after.offer1 || after.offer2 ? ` and can redeem ${[after.offer1 && `Offer 1 × ${after.offer1}`, after.offer2 && `Offer 2 × ${after.offer2}`].filter(Boolean).join(" or ")}` : ""}.</p>}
                 {rejecting ? (
                     <div className="space-y-2">
                         <select value={reason} onChange={e => setReason(e.target.value)} aria-label="Rejection reason" className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm">
@@ -461,7 +478,7 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
                     </div>
                 ) : (
                     <div className="flex flex-wrap gap-2">
-                        <Button className="bg-emerald-600 font-bold hover:bg-emerald-700" disabled={busy || total(sets) <= 0} onClick={() => go("approved")}>{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Approve and next</Button>
+                        <Button className="bg-emerald-600 font-bold hover:bg-emerald-700" disabled={busy || (thailand ? thai.sportz + thai.any <= 0 : total(sets) <= 0)} onClick={() => go("approved")}>{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Approve and next</Button>
                         <Button variant="outline" className="text-rose-600" disabled={busy} onClick={() => setRejecting(true)}>Reject with reason</Button>
                     </div>
                 )}
@@ -477,7 +494,7 @@ function ReviewPanel({ inv, store, onReview }: { inv: AdminBuyMoreInvoice; store
  */
 /** The store in the window's heading; a Buy More store also shows its balance (the Thailand tab has none). */
 type StoreHead = Pick<AdminBuyMoreStore, "store_name" | "store_code" | "city"> & Partial<AdminBuyMoreStore>;
-export function StoreInvoices({ store, invoices, startId, onReview, onClose }: { store: StoreHead; invoices: AdminBuyMoreInvoice[]; startId: string | null; onReview: Review; onClose: () => void }) {
+export function StoreInvoices({ store, invoices, startId, onReview, onClose, thailand = false }: { store: StoreHead; invoices: AdminBuyMoreInvoice[]; startId: string | null; onReview: Review; onClose: () => void; thailand?: boolean }) {
     const order = useMemo(() => [
         ...invoices.filter(i => i.status === "pending").sort((a, b) => a.created_at.localeCompare(b.created_at)),
         ...invoices.filter(i => i.status !== "pending").sort((a, b) => b.created_at.localeCompare(a.created_at)),
@@ -489,8 +506,8 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose }: {
     const waiting = order.filter(i => i.status === "pending").length;
 
     /* After a decision, go to the next waiting invoice; if none is left, stay on this one. */
-    const decide: Review = async (i, status, sets, note) => {
-        const ok = await onReview(i, status, sets, note);
+    const decide: Review = async (i, status, sets, note, thai) => {
+        const ok = await onReview(i, status, sets, note, thai);
         if (ok && status !== "pending") {
             const next = order.find(x => x.id !== i.id && x.status === "pending");
             if (next) setCurId(next.id);
@@ -517,7 +534,7 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose }: {
                                 <Button variant="outline" size="icon" className="h-8 w-8" disabled={at >= order.length - 1} aria-label="Next invoice" onClick={() => setCurId(order[at + 1].id)}><ChevronRight className="h-4 w-4" /></Button>
                             </span>
                         </div>
-                        {inv.status === "pending" ? <ReviewPanel key={inv.id} inv={inv} store={store.available ? store as AdminBuyMoreStore : undefined} onReview={decide} /> : (
+                        {inv.status === "pending" ? <ReviewPanel key={inv.id} inv={inv} store={store.available ? store as AdminBuyMoreStore : undefined} onReview={decide} thailand={thailand} /> : (
                             <div className="grid gap-4 lg:grid-cols-2">
                                 <Preview key={inv.id} files={inv.files} />
                                 <div className="space-y-3">
@@ -527,6 +544,13 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose }: {
                                             {inv.added_by_admin ? ` · added by ${inv.added_by_admin} (admin)` : inv.added_by ? ` · added by distributor ${inv.added_by}` : ""}</p>
                                     </div>
                                     <span className={cn("inline-block rounded-full px-2.5 py-0.5 text-xs font-bold", inv.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800")}>{inv.status === "approved" ? "Approved" : "Rejected"}</span>
+                                    {thailand && inv.status === "approved" ? <ThaiCount key={inv.id} inv={inv} onSave={thai => onReview(inv, "approved", inv.sets, "", thai)} /> : thailand ? (
+                                        <table className="w-full text-sm"><tbody className="divide-y divide-slate-100">
+                                            <tr><td className="py-1.5 font-medium text-slate-800">Sportz series</td><td className="py-1.5 text-right tabular-nums">{inv.thailand_sets ? inv.thailand_sets.sportz : "—"}</td></tr>
+                                            <tr><td className="py-1.5 font-medium text-slate-800">Any other series</td><td className="py-1.5 text-right tabular-nums">{inv.thailand_sets ? inv.thailand_sets.any : "—"}</td></tr>
+                                            <tr><td className="py-1.5 font-bold">Total</td><td className="py-1.5 text-right font-bold tabular-nums">{inv.thailand_sets ? inv.thailand_sets.sportz + inv.thailand_sets.any : "—"}</td></tr>
+                                        </tbody></table>
+                                    ) : (
                                     <table className="w-full text-sm">
                                         <thead className="text-left text-xs text-slate-500"><tr><th className="py-1.5 font-semibold">Kind</th><th className="py-1.5 text-right font-semibold">Reader found</th><th className="py-1.5 text-right font-semibold">{inv.status === "approved" ? "Approved" : "Sent as"}</th></tr></thead>
                                         <tbody className="divide-y divide-slate-100">
@@ -536,6 +560,7 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose }: {
                                             <tr><td className="py-1.5 font-bold">Total</td><td /><td className="py-1.5 text-right font-bold tabular-nums">{total(inv.sets)}</td></tr>
                                         </tbody>
                                     </table>
+                                    )}
                                     {inv.review_note && <RejectionNote note={inv.review_note} className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800" />}
                                     <Button variant="outline" disabled={busy} onClick={undo}>{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Undo, move back to waiting</Button>
                                 </div>
@@ -545,6 +570,32 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose }: {
                 )}
             </DialogContent>
         </Dialog>
+    );
+}
+
+/** An approved Thailand invoice: head office enters or corrects the Sportz series and any other series sets; it stays approved. */
+function ThaiCount({ inv, onSave }: { inv: AdminBuyMoreInvoice; onSave: (thai: ThaiSets) => Promise<boolean> }) {
+    const [thai, setThai] = useState<ThaiSets>(inv.thailand_sets ?? { sportz: 0, any: 0 });
+    const [busy, setBusy] = useState(false);
+    const same = inv.thailand_sets && inv.thailand_sets.sportz === thai.sportz && inv.thailand_sets.any === thai.any;
+    return (
+        <div className="space-y-2 rounded-xl border border-orange-100 bg-orange-50/40 p-3">
+            <p className="text-sm font-semibold text-slate-800">{inv.thailand_sets ? "Seat covers counted" : "Count the seat covers on this invoice"}</p>
+            {([["sportz", "Sportz series"], ["any", "Any other series"]] as const).map(([k, l]) => (
+                <label key={k} className="flex items-center justify-between gap-3">
+                    <span className="text-sm text-slate-700">{l}</span>
+                    <Input type="number" min={0} max={2000} value={thai[k] || ""} placeholder="0" className="h-9 w-24 text-right" aria-label={l}
+                        onChange={e => setThai(s => ({ ...s, [k]: Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0))) }))} />
+                </label>
+            ))}
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-bold text-slate-900">Total: {thai.sportz + thai.any}</p>
+                <Button size="sm" className="bg-orange-500 font-bold hover:bg-orange-600" disabled={busy || same || thai.sportz + thai.any <= 0}
+                    onClick={async () => { setBusy(true); try { await onSave(thai); } finally { setBusy(false); } }}>
+                    {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save
+                </Button>
+            </div>
+        </div>
     );
 }
 

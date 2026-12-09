@@ -65,8 +65,6 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     const [bm, setBm] = useState<AdminBuyMore | null>(null);
     /* One store's invoices open to check, at this invoice (null: its oldest waiting one). */
     const [checking, setChecking] = useState<{ store: string; id: string | null } | null>(null);
-    /* The invoice whose Sportz / any series quantities are being entered. */
-    const [qty, setQty] = useState<ThailandInvoice | null>(null);
 
     const load = useCallback(() => {
         return api.get(`/schemes/admin/${schemeId}/thailand`).then(r => setD(r.data))
@@ -91,9 +89,9 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
         if (!bm) api.get(`/schemes/admin/${schemeId}/buy-more`).then(r => setBm(r.data))
             .catch(e => { setAdding(false); toast({ title: "Could not load the stores", description: getErrorMessage(e, "Try again"), variant: "destructive" }); });
     };
-    const review: Review = async (inv, st, sets, note) => {
+    const review: Review = async (inv, st, sets, note, thai) => {
         try {
-            await api.put(`/schemes/admin/${schemeId}/buy-more/invoices/${inv.id}`, { status: st, sets, note });
+            await api.put(`/schemes/admin/${schemeId}/buy-more/invoices/${inv.id}`, { status: st, sets, note, ...(thai ? { thailand_sets: thai } : {}) });
             await load();
             toast({ title: st === "approved" ? "Approved" : st === "rejected" ? "Rejected" : "Moved back to waiting" });
             return true;
@@ -110,7 +108,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     const thailand = d.invoices.filter(i => i.track === "thailand");
     const inBuyMore = d.invoices.filter(i => i.track === "buy_more");
     const storesIn = (list: ThailandInvoice[]) => new Set(list.map(i => i.store_id)).size;
-    const approvedSets = sum(thailand.filter(i => i.status === "approved"));
+    const thaiApproved = counted(thailand);
 
     const doMove = async () => {
         if (!move) return;
@@ -142,7 +140,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                     { label: "24 Nov invoices", value: d.invoices.length, sub: `${storesIn(d.invoices)} stores` },
                     { label: "Still in Buy More", value: inBuyMore.length, sub: `${storesIn(inBuyMore)} stores` },
                     { label: "Moved to Thailand", value: thailand.length, sub: `${storesIn(thailand)} stores` },
-                    { label: "Approved sets moved", value: total(approvedSets), sub: setsLine(approvedSets, "Other") || undefined },
+                    { label: "Approved sets (counted)", value: thaiApproved.sportz + thaiApproved.any, sub: `Sportz ${thaiApproved.sportz} · Any ${thaiApproved.any}` },
                 ].map(t => (
                     <div key={t.label} className="rounded-2xl border border-slate-100 bg-white p-3.5">
                         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{t.label}</p>
@@ -187,13 +185,13 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                                 <p className="font-semibold text-slate-800">{s.store_name}<span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">{s.brand}</span></p>
                                 <p className="text-xs text-slate-500">{[s.store_code, s.city, s.state].filter(Boolean).join(" · ")}</p>
                             </div>
-                            <p className="text-xs text-slate-600">{list.length} invoice{list.length === 1 ? "" : "s"} · {total(storeSets)} sets · {setsLine(storeSets, "Other")}</p>
+                            {view === "buy_more" && <p className="text-xs text-slate-600">{list.length} invoice{list.length === 1 ? "" : "s"} · {total(storeSets)} sets · {setsLine(storeSets, "Other")}</p>}
                             {view === "thailand" && (() => {
                                 const c = counted(list), qf = qualify(c);
                                 const notCounted = list.filter(i => i.status !== "rejected" && !i.thailand_sets).length;
                                 return (
                                     <p className="text-xs">
-                                        <span className="font-semibold text-slate-800">Counted: Sportz {c.sportz} · Any {c.any}</span>
+                                        <span className="font-semibold text-slate-800">{list.length} invoice{list.length === 1 ? "" : "s"} · Approved: Sportz {c.sportz} · Any {c.any}</span>
                                         <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 font-semibold text-orange-700">Option 1 × {qf.option1} · Option 2 × {qf.option2}</span>
                                         {notCounted > 0 && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">{notCounted} not counted yet</span>}
                                     </p>
@@ -214,7 +212,6 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-400">
                                 <th className="px-4 py-2 font-semibold">Invoice</th><th className="px-3 py-2 font-semibold">Sets</th>
-                                {view === "thailand" && <th className="px-3 py-2 font-semibold">Sportz / Any</th>}
                                 <th className="px-3 py-2 font-semibold">Status</th><th className="px-3 py-2 font-semibold">Sent</th><th className="px-3 py-2" />
                             </tr></thead>
                             <tbody>{list.map(i => (
@@ -223,18 +220,12 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                                         <span className="font-medium text-slate-800">{i.invoice_no}</span>
                                         <span className="block text-xs text-slate-500">{shortDay(i.invoice_date)} · {i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="mr-2 text-orange-700 underline">{f.name}</a>)}</span>
                                     </td>
-                                    <td className="px-3 py-2"><span className="font-semibold tabular-nums">{total(i.sets)}</span><span className="block text-xs text-slate-500">{setsLine(i.sets, "Other")}</span></td>
-                                    {view === "thailand" && (
-                                        <td className="px-3 py-2">
-                                            {i.thailand_sets ? (
-                                                <button type="button" onClick={() => setQty(i)} className="text-left hover:underline" title="Change the quantities">
-                                                    <span className="font-semibold tabular-nums text-slate-800">{i.thailand_sets.sportz} / {i.thailand_sets.any}</span>
-                                                    <span className="block text-xs text-slate-500">{i.thailand_sets.sportz + i.thailand_sets.any} sets{i.thailand_sets_by ? ` · ${i.thailand_sets_by}` : ""}</span>
-                                                </button>
-                                            ) : (
-                                                <Button size="sm" variant="outline" className="h-7 border-orange-200 text-xs text-orange-700" onClick={() => setQty(i)}>Enter quantities</Button>
-                                            )}
-                                        </td>
+                                    {view === "thailand" ? (
+                                        <td className="px-3 py-2">{i.thailand_sets
+                                            ? <><span className="font-semibold tabular-nums">{i.thailand_sets.sportz + i.thailand_sets.any}</span><span className="block text-xs text-slate-500">Sportz {i.thailand_sets.sportz} · Any {i.thailand_sets.any}</span></>
+                                            : <span className="text-xs font-semibold text-amber-700">Not counted yet</span>}</td>
+                                    ) : (
+                                        <td className="px-3 py-2"><span className="font-semibold tabular-nums">{total(i.sets)}</span><span className="block text-xs text-slate-500">{setsLine(i.sets, "Other")}</span></td>
                                     )}
                                     <td className="px-3 py-2">
                                         <button type="button" onClick={() => setChecking({ store: s.store_id, id: i.id })} title={i.status === "pending" ? "Check this invoice" : "Open this invoice"}
@@ -260,14 +251,12 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
             {checking && (() => {
                 const list = d.invoices.filter(i => i.store_id === checking.store && i.track === view);
                 if (!list.length) return null;
-                return <StoreInvoices key={checking.store} store={list[0]} invoices={list.map(asReview)} startId={checking.id} onReview={review} onClose={() => setChecking(null)} />;
+                return <StoreInvoices key={checking.store} store={list[0]} invoices={list.map(asReview)} startId={checking.id} onReview={review} onClose={() => setChecking(null)} thailand={view === "thailand"} />;
             })()}
             {adding && (bm
                 ? <AdminAddInvoice thailand schemeId={schemeId} stores={bm.stores} products={bm.products ?? []} preset={null}
                     onClose={() => setAdding(false)} onDone={async () => { setView("thailand"); await load(); }} />
                 : <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20"><Loader2 className="h-6 w-6 animate-spin text-white" /></div>)}
-
-            {qty && <QuantitiesDialog schemeId={schemeId} invoice={qty} onClose={() => setQty(null)} onSaved={async () => { setQty(null); await load(); }} />}
 
             <Dialog open={!!move} onOpenChange={o => { if (!o) { setMove(null); setNote(""); } }}>
                 <DialogContent>
@@ -291,58 +280,3 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     );
 }
 
-/** Head office counts the seat covers on one Thailand invoice: Sportz series, and any other series. */
-function QuantitiesDialog({ schemeId, invoice, onClose, onSaved }: { schemeId: string; invoice: ThailandInvoice; onClose: () => void; onSaved: () => void }) {
-    const { toast } = useToast();
-    const [sportz, setSportz] = useState(invoice.thailand_sets ? String(invoice.thailand_sets.sportz) : "");
-    const [any, setAny] = useState(invoice.thailand_sets ? String(invoice.thailand_sets.any) : "");
-    const [busy, setBusy] = useState(false);
-    const whole = (v: string) => /^\d{1,4}$/.test(v.trim());
-    const ok = whole(sportz) && whole(any);
-    const sum = ok ? Number(sportz) + Number(any) : null;
-    const save = async (clear = false) => {
-        setBusy(true);
-        try {
-            await api.put(`/schemes/admin/${schemeId}/thailand/invoices/${invoice.id}/quantities`, clear ? { clear: true } : { sportz: Number(sportz), any: Number(any) });
-            toast({ title: clear ? "Quantities cleared" : "Quantities saved", description: `${invoice.store_name}: invoice ${invoice.invoice_no}` });
-            onSaved();
-        } catch (e) {
-            toast({ title: "Could not save", description: getErrorMessage(e, "Try again"), variant: "destructive" });
-        } finally { setBusy(false); }
-    };
-    return (
-        <Dialog open onOpenChange={o => { if (!o) onClose(); }}>
-            <DialogContent className="sm:max-w-md">
-                <DialogHeader>
-                    <DialogTitle>Count the seat covers</DialogTitle>
-                    <DialogDescription>{invoice.store_name} · invoice {invoice.invoice_no} · {shortDay(invoice.invoice_date)}</DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4">
-                    <div className="rounded-xl bg-slate-50 px-3 py-2 text-sm">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Invoice</p>
-                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                            {invoice.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="text-orange-700 underline">{f.name}</a>)}
-                        </div>
-                        <p className="mt-1 text-xs text-slate-500">Sets on record: {total(invoice.sets)} ({setsLine(invoice.sets, "Other")})</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <label className="space-y-1.5">
-                            <span className="block text-sm font-semibold text-slate-800">Sportz series</span>
-                            <Input inputMode="numeric" value={sportz} onChange={e => setSportz(e.target.value)} placeholder="0" className="h-11 text-lg tabular-nums" autoFocus />
-                        </label>
-                        <label className="space-y-1.5">
-                            <span className="block text-sm font-semibold text-slate-800">Any other series</span>
-                            <Input inputMode="numeric" value={any} onChange={e => setAny(e.target.value)} placeholder="0" className="h-11 text-lg tabular-nums" />
-                        </label>
-                    </div>
-                    <p className="text-sm text-slate-600">Total: <span className="font-semibold tabular-nums text-slate-900">{sum ?? "—"}</span> sets</p>
-                </div>
-                <DialogFooter className="gap-2">
-                    {invoice.thailand_sets && <Button variant="ghost" className="mr-auto text-rose-600" disabled={busy} onClick={() => save(true)}>Clear</Button>}
-                    <Button variant="outline" onClick={onClose}>Cancel</Button>
-                    <Button onClick={() => save()} disabled={busy || !ok} className="bg-orange-500 hover:bg-orange-600">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
-    );
-}

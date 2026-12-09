@@ -60,7 +60,9 @@ export interface StoreBuyMore {
     invoices: BuyMoreInvoice[]; approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number;
     waiting_sets: number; claims: FreeSet[]; products: string[];
 }
-export interface AdminBuyMoreInvoice extends BuyMoreInvoice { store_id: string; store_name: string; city: string | null; added_by?: string | null; added_by_admin?: string | null }
+export interface AdminBuyMoreInvoice extends BuyMoreInvoice {
+    /** A Thailand scheme invoice: the Sportz series and any other series sets head office counted. */
+    thailand_sets?: { sportz: number; any: number } | null; store_id: string; store_name: string; city: string | null; added_by?: string | null; added_by_admin?: string | null }
 export interface AdminFreeSet extends FreeSet { store_id: string; store_name: string; city: string | null; used: Sets; available: Sets; pick: OfferPick; limits: OfferPick }
 export interface AdminBuyMoreStore {
     store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string;
