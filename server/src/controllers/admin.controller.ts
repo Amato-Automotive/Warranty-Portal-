@@ -1434,6 +1434,18 @@ export class AdminController {
     /**
      * Update vendor distributor status (toggles is_distributor and maps to distributors table)
      */
+    /** GET: the stores mapped to this store's distributor record; while there are any, its Distributor switch stays on (9 Dec 2026). */
+    static async getVendorDistributorStores(req: Request, res: Response) {
+        try {
+            const [[r]]: any = await db.execute(
+                'SELECT COUNT(*) AS n FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id WHERE d.profile_id = ?', [req.params.id]);
+            res.json({ success: true, mapped_stores: Number(r?.n ?? 0) });
+        } catch (error: any) {
+            console.error('Distributor stores count error:', error);
+            res.status(500).json({ error: 'Could not count the stores' });
+        }
+    }
+
     static async updateVendorDistributorStatus(req: Request, res: Response) {
         const connection = await db.getConnection();
         try {
@@ -1502,6 +1514,15 @@ export class AdminController {
                     [id]
                 );
 
+                // A distributor that stores still buy from stays on: its stores are
+                // unmapped by hand first, never by this switch (9 Dec 2026).
+                const [[mappedNow]]: any = await connection.execute(
+                    'SELECT COUNT(*) AS n FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id WHERE d.profile_id = ?', [id]);
+                const stillMapped = Number(mappedNow?.n ?? 0);
+                if (stillMapped > 0) {
+                    await connection.rollback();
+                    return res.status(409).json({ error: `${stillMapped} store${stillMapped === 1 ? ' is' : 's are'} mapped to this distributor. Unmap them first.`, mapped_stores: stillMapped });
+                }
                 if (distRecord.length > 0) {
                     const distId = distRecord[0].id;
                     // Unmap any vendor_details currently assigned to this distributor

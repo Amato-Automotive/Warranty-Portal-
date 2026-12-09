@@ -78,6 +78,7 @@ router.put('/vendors/:id/coordinates', ...adminAuth, requirePermission('vendors'
 router.put('/vendors/:id/store-code', ...adminAuth, requirePermission('vendors', 'write'), AdminController.updateStoreCode);
 router.put('/vendors/:id/asm', ...adminAuth, requirePermission('vendors', 'write'), AdminController.updateVendorAsm);
 router.put('/vendors/:id/allowed-brands', ...adminAuth, requirePermission('vendors', 'write'), AdminController.updateVendorAllowedBrands);
+router.get('/vendors/:id/distributor-status', ...adminAuth, requireAnyPermission(['vendors', 'distributors'], 'read'), AdminController.getVendorDistributorStores);
 router.put('/vendors/:id/distributor-status', ...adminAuth, requirePermission('vendors', 'write'), AdminController.updateVendorDistributorStatus);
 router.delete('/vendors/:id', ...adminAuth, requirePermission('vendors', 'write'), signalAttention, AdminController.deleteVendor);
 
