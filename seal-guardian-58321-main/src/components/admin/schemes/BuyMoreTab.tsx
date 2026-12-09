@@ -429,14 +429,7 @@ function ReviewPanel({ inv, store, onReview, thailand = false }: { inv: AdminBuy
                 {thailand ? (
                     <div className="space-y-2 rounded-xl border border-orange-100 bg-orange-50/40 p-3">
                         <p className="text-sm font-semibold text-slate-800">Count the seat covers on this invoice</p>
-                        {([["sportz", "Sportz series"], ["any", "Any other series"]] as const).map(([k, l]) => (
-                            <label key={k} className="flex items-center justify-between gap-3">
-                                <span className="text-sm text-slate-700">{l}</span>
-                                <Input type="number" min={0} max={2000} value={thai[k] || ""} placeholder="0" className="h-9 w-24 text-right" aria-label={l}
-                                    onChange={e => setThai(s => ({ ...s, [k]: Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0))) }))} />
-                            </label>
-                        ))}
-                        <p className="text-right text-sm font-bold text-slate-900">Total: {thai.sportz + thai.any}</p>
+                        <ThaiFields inv={inv} value={thai} onChange={setThai} />
                     </div>
                 ) : (<>
                 {inv.read_sets === null && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">{who} filled these in by hand. The reader didn't read this invoice.</p>}
@@ -573,6 +566,54 @@ export function StoreInvoices({ store, invoices, startId, onReview, onClose, tha
     );
 }
 
+/**
+ * Sportz series and any other series sets of a Thailand invoice. Each set type
+ * on record (the Buy More kinds it was sent with) can be moved into Sportz or
+ * Any with one tap; the two totals follow. The boxes can still be typed in.
+ */
+function ThaiFields({ inv, value, onChange }: { inv: AdminBuyMoreInvoice; value: ThaiSets; onChange: (v: ThaiSets) => void }) {
+    type Into = "sportz" | "any";
+    const kinds = SET_KINDS.filter(k => (inv.sets[k] || 0) > 0);
+    const [into, setInto] = useState<Partial<Record<(typeof SET_KINDS)[number], Into>>>({});
+    const n = (v: string) => Math.max(0, Math.min(2000, Math.floor(Number(v) || 0)));
+    const pick = (k: (typeof SET_KINDS)[number], to: Into) => {
+        const next = { ...into, [k]: to };
+        setInto(next);
+        const add = (t: Into) => kinds.reduce((sum, kk) => sum + (next[kk] === t ? inv.sets[kk] || 0 : 0), 0);
+        onChange({ sportz: add("sportz"), any: add("any") });
+    };
+    const btn = (on: boolean) => cn("h-8 rounded-md px-2.5 text-xs font-semibold", on ? "bg-orange-500 text-white" : "border border-slate-200 bg-white text-slate-600 hover:border-orange-300");
+    return (
+        <div className="space-y-2">
+            {kinds.length > 0 && (
+                <div className="rounded-lg bg-white px-3 py-2">
+                    <p className="mb-1 text-xs font-semibold text-slate-500">On record: {total(inv.sets)} sets. Move each into Sportz or Any</p>
+                    {kinds.map(k => (
+                        <div key={k} className="flex items-center justify-between gap-2 py-1">
+                            <span className="text-sm text-slate-700">{label(k)} <b className="tabular-nums">{inv.sets[k]}</b></span>
+                            <span className="flex gap-1" role="group" aria-label={`${label(k)} goes into`}>
+                                <button type="button" aria-pressed={into[k] === "sportz"} className={btn(into[k] === "sportz")} onClick={() => pick(k, "sportz")}>Sportz</button>
+                                <button type="button" aria-pressed={into[k] === "any"} className={btn(into[k] === "any")} onClick={() => pick(k, "any")}>Any</button>
+                            </span>
+                        </div>
+                    ))}
+                </div>
+            )}
+            <label className="flex items-center justify-between gap-3">
+                <span className="text-sm text-slate-700">Sportz series</span>
+                <Input type="number" min={0} max={2000} value={value.sportz || ""} placeholder="0" className="h-9 w-24 text-right" aria-label="Sportz series"
+                    onChange={e => onChange({ ...value, sportz: n(e.target.value) })} />
+            </label>
+            <label className="flex items-center justify-between gap-3">
+                <span className="text-sm text-slate-700">Any other series</span>
+                <Input type="number" min={0} max={2000} value={value.any || ""} placeholder="0" className="h-9 w-24 text-right" aria-label="Any other series"
+                    onChange={e => onChange({ ...value, any: n(e.target.value) })} />
+            </label>
+            <p className="text-right text-sm font-bold text-slate-900">Total: <span className="tabular-nums">{value.sportz + value.any}</span></p>
+        </div>
+    );
+}
+
 /** An approved Thailand invoice: head office enters or corrects the Sportz series and any other series sets; it stays approved. */
 function ThaiCount({ inv, onSave }: { inv: AdminBuyMoreInvoice; onSave: (thai: ThaiSets) => Promise<boolean> }) {
     const [thai, setThai] = useState<ThaiSets>(inv.thailand_sets ?? { sportz: 0, any: 0 });
@@ -581,15 +622,8 @@ function ThaiCount({ inv, onSave }: { inv: AdminBuyMoreInvoice; onSave: (thai: T
     return (
         <div className="space-y-2 rounded-xl border border-orange-100 bg-orange-50/40 p-3">
             <p className="text-sm font-semibold text-slate-800">{inv.thailand_sets ? "Seat covers counted" : "Count the seat covers on this invoice"}</p>
-            {([["sportz", "Sportz series"], ["any", "Any other series"]] as const).map(([k, l]) => (
-                <label key={k} className="flex items-center justify-between gap-3">
-                    <span className="text-sm text-slate-700">{l}</span>
-                    <Input type="number" min={0} max={2000} value={thai[k] || ""} placeholder="0" className="h-9 w-24 text-right" aria-label={l}
-                        onChange={e => setThai(s => ({ ...s, [k]: Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0))) }))} />
-                </label>
-            ))}
-            <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-bold text-slate-900">Total: {thai.sportz + thai.any}</p>
+            <ThaiFields inv={inv} value={thai} onChange={setThai} />
+            <div className="flex items-center justify-end gap-2">
                 <Button size="sm" className="bg-orange-500 font-bold hover:bg-orange-600" disabled={busy || same || thai.sportz + thai.any <= 0}
                     onClick={async () => { setBusy(true); try { await onSave(thai); } finally { setBusy(false); } }}>
                     {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save
