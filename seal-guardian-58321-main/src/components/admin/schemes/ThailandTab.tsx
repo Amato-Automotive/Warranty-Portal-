@@ -24,7 +24,25 @@ interface ThailandInvoice extends BuyMoreInvoice {
     store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string;
     track: Track; track_note: string | null; track_by_name: string | null; track_at: string | null;
     added_by: string | null; added_by_admin_name: string | null; buy_more_requests: number;
+    /* What head office counted on the invoice (9 Dec 2026); null until entered. */
+    thailand_sets: ThailandSets | null; thailand_sets_by: string | null; thailand_sets_at: string | null;
 }
+interface ThailandSets { sportz: number; any: number }
+
+/* The scheme's rules: Option 1 = 24 Sportz series sets, Option 2 = 36 sets of any series.
+   As many qualifications as the sets allow; of equal counts, more Option 2 (as the server counts). */
+const qualify = (s: ThailandSets) => {
+    const all = s.sportz + s.any;
+    let best = { option1: 0, option2: Math.floor(all / 36) };
+    for (let a = 1; a * 24 <= s.sportz; a++) {
+        const b = Math.floor((all - a * 24) / 36);
+        if (a + b > best.option1 + best.option2) best = { option1: a, option2: b };
+    }
+    return best;
+};
+/* Approved invoices with quantities entered, added up. */
+const counted = (list: ThailandInvoice[]) => list.filter(i => i.status === "approved" && i.thailand_sets)
+    .reduce((t, i) => ({ sportz: t.sportz + i.thailand_sets!.sportz, any: t.any + i.thailand_sets!.any }), { sportz: 0, any: 0 });
 interface ThailandData { scheme: { name: string; invoice_date: string }; invoices: ThailandInvoice[] }
 
 const total = (s: Sets) => SET_KINDS.reduce((n, k) => n + (s[k] || 0), 0);
@@ -47,6 +65,8 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     const [bm, setBm] = useState<AdminBuyMore | null>(null);
     /* One store's invoices open to check, at this invoice (null: its oldest waiting one). */
     const [checking, setChecking] = useState<{ store: string; id: string | null } | null>(null);
+    /* The invoice whose Sportz / any series quantities are being entered. */
+    const [qty, setQty] = useState<ThailandInvoice | null>(null);
 
     const load = useCallback(() => {
         return api.get(`/schemes/admin/${schemeId}/thailand`).then(r => setD(r.data))
@@ -109,6 +129,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
         Store: i.store_name, "Store code": i.store_code ?? "", City: i.city ?? "", State: i.state ?? "", Brand: i.brand,
         "Invoice no": i.invoice_no, "Invoice date": shortDay(i.invoice_date), "Sent on": stampDay(String(i.created_at)), "Sent by": sentBy(i),
         ...Object.fromEntries(SET_KINDS.map(k => [SET_LABEL[k], i.sets[k] || 0])), "Total sets": total(i.sets),
+        "Sportz (counted)": i.thailand_sets?.sportz ?? "", "Any other (counted)": i.thailand_sets?.any ?? "", "Counted by": i.thailand_sets_by ?? "",
         Status: STATUS[i.status] ?? i.status, Scheme: i.track === "thailand" ? d.scheme.name : "Buy More Get More",
         "Moved by": i.track_by_name ?? "", "Moved on": i.track_at ? stampDay(i.track_at) : "", Note: i.track_note ?? "",
         Files: i.files.map(f => f.url).join(" "),
@@ -167,6 +188,17 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                                 <p className="text-xs text-slate-500">{[s.store_code, s.city, s.state].filter(Boolean).join(" · ")}</p>
                             </div>
                             <p className="text-xs text-slate-600">{list.length} invoice{list.length === 1 ? "" : "s"} · {total(storeSets)} sets · {setsLine(storeSets, "Other")}</p>
+                            {view === "thailand" && (() => {
+                                const c = counted(list), qf = qualify(c);
+                                const notCounted = list.filter(i => i.status !== "rejected" && !i.thailand_sets).length;
+                                return (
+                                    <p className="text-xs">
+                                        <span className="font-semibold text-slate-800">Counted: Sportz {c.sportz} · Any {c.any}</span>
+                                        <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 font-semibold text-orange-700">Option 1 × {qf.option1} · Option 2 × {qf.option2}</span>
+                                        {notCounted > 0 && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">{notCounted} not counted yet</span>}
+                                    </p>
+                                );
+                            })()}
                             {s.buy_more_requests > 0 && view === "buy_more" && (
                                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Has a Buy More redeem request</span>
                             )}
@@ -182,6 +214,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-400">
                                 <th className="px-4 py-2 font-semibold">Invoice</th><th className="px-3 py-2 font-semibold">Sets</th>
+                                {view === "thailand" && <th className="px-3 py-2 font-semibold">Sportz / Any</th>}
                                 <th className="px-3 py-2 font-semibold">Status</th><th className="px-3 py-2 font-semibold">Sent</th><th className="px-3 py-2" />
                             </tr></thead>
                             <tbody>{list.map(i => (
@@ -191,6 +224,18 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                                         <span className="block text-xs text-slate-500">{shortDay(i.invoice_date)} · {i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="mr-2 text-orange-700 underline">{f.name}</a>)}</span>
                                     </td>
                                     <td className="px-3 py-2"><span className="font-semibold tabular-nums">{total(i.sets)}</span><span className="block text-xs text-slate-500">{setsLine(i.sets, "Other")}</span></td>
+                                    {view === "thailand" && (
+                                        <td className="px-3 py-2">
+                                            {i.thailand_sets ? (
+                                                <button type="button" onClick={() => setQty(i)} className="text-left hover:underline" title="Change the quantities">
+                                                    <span className="font-semibold tabular-nums text-slate-800">{i.thailand_sets.sportz} / {i.thailand_sets.any}</span>
+                                                    <span className="block text-xs text-slate-500">{i.thailand_sets.sportz + i.thailand_sets.any} sets{i.thailand_sets_by ? ` · ${i.thailand_sets_by}` : ""}</span>
+                                                </button>
+                                            ) : (
+                                                <Button size="sm" variant="outline" className="h-7 border-orange-200 text-xs text-orange-700" onClick={() => setQty(i)}>Enter quantities</Button>
+                                            )}
+                                        </td>
+                                    )}
                                     <td className="px-3 py-2">
                                         <button type="button" onClick={() => setChecking({ store: s.store_id, id: i.id })} title={i.status === "pending" ? "Check this invoice" : "Open this invoice"}
                                             className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold hover:ring-1 hover:ring-slate-300", STATUS_TONE[i.status])}>{STATUS[i.status] ?? i.status}</button>
@@ -222,6 +267,8 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                     onClose={() => setAdding(false)} onDone={async () => { setView("thailand"); await load(); }} />
                 : <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20"><Loader2 className="h-6 w-6 animate-spin text-white" /></div>)}
 
+            {qty && <QuantitiesDialog schemeId={schemeId} invoice={qty} onClose={() => setQty(null)} onSaved={async () => { setQty(null); await load(); }} />}
+
             <Dialog open={!!move} onOpenChange={o => { if (!o) { setMove(null); setNote(""); } }}>
                 <DialogContent>
                     <DialogHeader>
@@ -241,5 +288,61 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                 </DialogContent>
             </Dialog>
         </div>
+    );
+}
+
+/** Head office counts the seat covers on one Thailand invoice: Sportz series, and any other series. */
+function QuantitiesDialog({ schemeId, invoice, onClose, onSaved }: { schemeId: string; invoice: ThailandInvoice; onClose: () => void; onSaved: () => void }) {
+    const { toast } = useToast();
+    const [sportz, setSportz] = useState(invoice.thailand_sets ? String(invoice.thailand_sets.sportz) : "");
+    const [any, setAny] = useState(invoice.thailand_sets ? String(invoice.thailand_sets.any) : "");
+    const [busy, setBusy] = useState(false);
+    const whole = (v: string) => /^\d{1,4}$/.test(v.trim());
+    const ok = whole(sportz) && whole(any);
+    const sum = ok ? Number(sportz) + Number(any) : null;
+    const save = async (clear = false) => {
+        setBusy(true);
+        try {
+            await api.put(`/schemes/admin/${schemeId}/thailand/invoices/${invoice.id}/quantities`, clear ? { clear: true } : { sportz: Number(sportz), any: Number(any) });
+            toast({ title: clear ? "Quantities cleared" : "Quantities saved", description: `${invoice.store_name}: invoice ${invoice.invoice_no}` });
+            onSaved();
+        } catch (e) {
+            toast({ title: "Could not save", description: getErrorMessage(e, "Try again"), variant: "destructive" });
+        } finally { setBusy(false); }
+    };
+    return (
+        <Dialog open onOpenChange={o => { if (!o) onClose(); }}>
+            <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                    <DialogTitle>Count the seat covers</DialogTitle>
+                    <DialogDescription>{invoice.store_name} · invoice {invoice.invoice_no} · {shortDay(invoice.invoice_date)}</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4">
+                    <div className="rounded-xl bg-slate-50 px-3 py-2 text-sm">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Invoice</p>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                            {invoice.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="text-orange-700 underline">{f.name}</a>)}
+                        </div>
+                        <p className="mt-1 text-xs text-slate-500">Sets on record: {total(invoice.sets)} ({setsLine(invoice.sets, "Other")})</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="space-y-1.5">
+                            <span className="block text-sm font-semibold text-slate-800">Sportz series</span>
+                            <Input inputMode="numeric" value={sportz} onChange={e => setSportz(e.target.value)} placeholder="0" className="h-11 text-lg tabular-nums" autoFocus />
+                        </label>
+                        <label className="space-y-1.5">
+                            <span className="block text-sm font-semibold text-slate-800">Any other series</span>
+                            <Input inputMode="numeric" value={any} onChange={e => setAny(e.target.value)} placeholder="0" className="h-11 text-lg tabular-nums" />
+                        </label>
+                    </div>
+                    <p className="text-sm text-slate-600">Total: <span className="font-semibold tabular-nums text-slate-900">{sum ?? "—"}</span> sets</p>
+                </div>
+                <DialogFooter className="gap-2">
+                    {invoice.thailand_sets && <Button variant="ghost" className="mr-auto text-rose-600" disabled={busy} onClick={() => save(true)}>Clear</Button>}
+                    <Button variant="outline" onClick={onClose}>Cancel</Button>
+                    <Button onClick={() => save()} disabled={busy || !ok} className="bg-orange-500 hover:bg-orange-600">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
     );
 }

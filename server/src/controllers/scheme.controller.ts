@@ -10,7 +10,7 @@ import {
     type SchemeWindow, type EntryLine, type Club, type ImportRow, type InvoiceIn,
 } from '../services/schemeRules.js';
 import { correctEntry, type EntryEdit } from '../services/schemeCorrection.js';
-import { THAILAND, BUY_MORE_ONLY, type Track } from '../services/thailandScheme.js';
+import { THAILAND, BUY_MORE_ONLY, readThailandSets, type Track } from '../services/thailandScheme.js';
 import {
     readSettings, settingsProblems, stepProblems, readSteps, periodsOf, targetResult, planTargetImport,
     stepsFor, growthTarget, windowPeriods, basisRange, averagePerMonth, pointsByProduct, roundPoints, tierOf,
@@ -1697,6 +1697,7 @@ export class SchemeController {
                         files: i.files.map(({ sha256: _h, ...f }: any) => f),
                         track: (r.track === 'thailand' ? 'thailand' : 'buy_more') as Track,
                         track_note: r.track_note ?? null, track_by_name: r.track_by_name ?? null, track_at: r.track_at ?? null,
+                        thailand_sets: readThailandSets(r.thailand_sets), thailand_sets_by: r.thailand_sets_by ?? null, thailand_sets_at: r.thailand_sets_at ?? null,
                         store_name: String(r.store_name ?? 'Store').trim(), store_code: r.store_code ?? null, city: r.city ?? null, state: r.state ?? null, brand: r.brand,
                         added_by: r.added_by_distributor_id ? (distName.get(String(r.added_by_distributor_id)) ?? 'Distributor') : null,
                         added_by_admin_name: r.added_by_admin_name ?? null,
@@ -1735,6 +1736,31 @@ export class SchemeController {
         } catch (error: any) {
             console.error('[Schemes] thailand move:', error);
             res.status(500).json({ error: 'Could not move the invoices' });
+        }
+    }
+
+    /** Head office enters what it counted on a Thailand invoice: Sportz series sets and any other series sets; `clear` empties them. */
+    static async adminThailandQuantities(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const [[inv]]: any = await db.execute('SELECT id, store_id, invoice_no, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
+            if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+            if (inv.track !== 'thailand') return res.status(400).json({ error: 'Move the invoice to the Thailand scheme first' });
+            const clear = req.body?.clear === true;
+            const valid = (x: unknown) => x !== undefined && x !== null && x !== '' && Number.isInteger(Number(x)) && Number(x) >= 0 && Number(x) <= 2000;
+            if (!clear && (!valid(req.body?.sportz) || !valid(req.body?.any))) return res.status(400).json({ error: 'Enter whole numbers for both: Sportz series and any other series' });
+            const sets = clear ? null : { sportz: Number(req.body.sportz), any: Number(req.body.any) };
+            const user = (req as any).user;
+            await db.execute(
+                `UPDATE scheme_buy_invoices SET thailand_sets = ?, thailand_sets_by = ?, thailand_sets_at = ${clear ? 'NULL' : 'NOW()'} WHERE id = ?`,
+                [sets ? JSON.stringify(sets) : null, clear ? null : (String(user?.name ?? '').slice(0, 120) || null), inv.id]
+            );
+            log(req, 'SCHEME_THAILAND_QUANTITIES', scheme, { invoice_id: inv.id, store_id: inv.store_id, invoice_no: inv.invoice_no, was: readThailandSets(inv.thailand_sets), now: sets });
+            res.json({ success: true, thailand_sets: sets });
+        } catch (error: any) {
+            console.error('[Schemes] thailand quantities:', error);
+            res.status(500).json({ error: 'Could not save the quantities' });
         }
     }
 
