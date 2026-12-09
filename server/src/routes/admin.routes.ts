@@ -11,6 +11,7 @@ import { preparePdfs } from '../services/pdfInvoice.js';
 import { signalAdminAttentionOnSuccess as signalAttention } from '../services/adminAttention.service.js';
 import type { Request, Response, NextFunction } from 'express';
 import { activityOverview, storeActivity, trackingSince } from '../services/portalActivity.service.js';
+import { DistributorStoresController } from '../controllers/distributorStores.controller.js';
 
 const router = Router();
 const adminAuth = [authenticateToken, requireRole('admin')];
@@ -111,6 +112,8 @@ router.post('/warranty-reminders/abort', ...adminAuth, requirePermission('warran
 router.get('/distributors', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'read'), AdminController.getAllDistributors);
 router.post('/distributors', ...adminAuth, requirePermission('distributors', 'write'), AdminController.createDistributor);
 router.get('/distributors/:id/franchises', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'read'), AdminController.getDistributorFranchises);
+router.get('/distributors/:id/store-warranties', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'read'), DistributorStoresController.adminWarranties);
+router.get('/distributors/:id/store-claims', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'read'), DistributorStoresController.adminClaims);
 router.post('/distributors/:id/franchise-assignments', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'write'), AdminController.mapFranchiseToDistributor);
 router.delete('/distributors/:id/franchise-assignments/:vendorId', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'write'), AdminController.unmapFranchiseFromDistributor);
 router.get('/distributors/:id/categories', ...adminAuth, requireAnyPermission(['distributors', 'order_management', 'sourcing_map'], 'read'), AdminController.getDistributorAllowedCategories);

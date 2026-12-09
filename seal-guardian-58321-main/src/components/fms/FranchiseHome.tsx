@@ -490,8 +490,8 @@ export const FranchiseHome = ({ stats, recentActivity = [], onOpen, newProducts 
             {/* Your schemes: every one running, and those coming up */}
             {isFranchise && <HomeSchemes schemes={schemes} lang={lang} onOpen={id => onOpen({ module: "offers", ...(id ? { scheme_id: id } : {}) })} />}
 
-            {/* Row 1: the period */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Row 1: the period. The store's own warranties and leads: the franchise side only (9 Dec 2026). */}
+            {isFranchise && <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 <Card className="p-5 sm:p-6 flex flex-col gap-5 lg:col-span-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-col">
@@ -536,7 +536,7 @@ export const FranchiseHome = ({ stats, recentActivity = [], onOpen, newProducts 
                         </div>
                     </div>
                 </Card>
-            </div>
+            </div>}
 
             {/* Row 2: waiting on you, and quick actions */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -582,9 +582,9 @@ export const FranchiseHome = ({ stats, recentActivity = [], onOpen, newProducts 
                 </div>
             </div>
 
-            {/* Row 3: recent warranties, and news from Autoform */}
+            {/* Row 3: recent warranties (the franchise side only), and news from Autoform */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                <Card className={cn("px-5 sm:px-6 py-5 min-w-0", (launch || updates.length) ? "lg:col-span-2" : "lg:col-span-3")}>
+                {isFranchise && <Card className={cn("px-5 sm:px-6 py-5 min-w-0", (launch || updates.length) ? "lg:col-span-2" : "lg:col-span-3")}>
                     <div className="flex items-baseline justify-between mb-2">
                         <h2 className="text-lg font-bold text-slate-900">{t.recent}</h2>
                         <button type="button" onClick={() => onOpen({ module: "warranty", tab: "all" })} className="h-10 text-sm font-semibold text-orange-600 hover:text-orange-700">{t.viewAll}</button>
@@ -634,10 +634,10 @@ export const FranchiseHome = ({ stats, recentActivity = [], onOpen, newProducts 
                     ) : (
                         <p className="py-8 text-center text-sm text-slate-500">{t.noWarranties}</p>
                     )}
-                </Card>
+                </Card>}
 
                 {(launch || updates.length > 0) && (
-                    <div className="flex flex-col gap-3 min-w-0">
+                    <div className={cn("flex flex-col gap-3 min-w-0", !isFranchise && "lg:col-span-3")}>
                         <h2 className="text-lg font-bold text-slate-900 mt-1">{t.fromAutoform}</h2>
                         {launch && (
                             <div className="relative rounded-2xl border border-slate-200 bg-white overflow-hidden hover:border-orange-300 transition-colors"

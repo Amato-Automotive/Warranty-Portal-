@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { OrderController } from '../controllers/order.controller.js';
 import { authenticateToken, requirePermission, requireRole } from '../middleware/auth.js';
 import { distributorProductUpload, attachPublicUrls } from '../config/localUpload.js';
+import { DistributorStoresController } from '../controllers/distributorStores.controller.js';
 
 /* A distributor's photos of a product, with the reason shown when one is refused. */
 const productPhotos = (req: any, res: any, next: any) => {
@@ -27,6 +28,9 @@ router.get('/catalogue', authenticateToken, requireRole('vendor'), OrderControll
 router.get('/my-distributors', authenticateToken, requireRole('vendor'), OrderController.getMyDistributors);
 router.get('/distributor', authenticateToken, requireRole('vendor'), OrderController.getDistributorDetails);
 router.get('/distributor/franchises', authenticateToken, requireRole('vendor'), OrderController.getDistributorFranchises);
+// Its stores' warranties and claims, read only; never its own store's (9 Dec 2026).
+router.get('/distributor/store-warranties', authenticateToken, requireRole('vendor'), DistributorStoresController.myWarranties);
+router.get('/distributor/store-claims', authenticateToken, requireRole('vendor'), DistributorStoresController.myClaims);
 router.get('/distributor/inventory', authenticateToken, requireRole('vendor'), OrderController.getOwnInventory);
 router.put('/distributor/inventory', authenticateToken, requireRole('vendor'), OrderController.updateOwnStock);
 // What a distributor adds to a product: the cars it fits and its own photos.

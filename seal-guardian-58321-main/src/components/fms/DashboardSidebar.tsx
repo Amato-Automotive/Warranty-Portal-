@@ -254,7 +254,7 @@ export const DashboardSidebar = ({ activeModule, onModuleChange, isCollapsed, on
         let items = group.items;
 
         if (isDistributor && !isFranchise) {
-            const franchiseOnly = ['warranty', 'leads', 'register', 'manpower', 'posm', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets', 'feedback', 'franchise-forms'];
+            const franchiseOnly = ['old-warranties', 'leads', 'register', 'manpower', 'posm', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets', 'feedback', 'franchise-forms'];
             items = items.filter(item => !franchiseOnly.includes(item.id));
         }
 

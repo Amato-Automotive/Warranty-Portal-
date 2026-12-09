@@ -26,6 +26,7 @@ import { FranchiseAudits } from "@/components/fms/FranchiseAudits";
 import { FranchiseLeads, type LeadsView } from "@/components/fms/FranchiseLeads";
 import { FranchiseSchemes } from "@/components/fms/FranchiseSchemes";
 import { DistributorBuyMore } from "@/components/fms/DistributorBuyMore";
+import { DistributorStoreData } from "@/components/fms/DistributorStoreData";
 import { useDistributorHasScheme } from "@/lib/useDistributorHasScheme";
 import VendorGrievances from "@/components/fms/VendorGrievances";
 import POSMModule from "@/components/fms/POSMModule";
@@ -87,7 +88,7 @@ const FranchiseDashboard = () => {
     const filteredMenuGroups = menuGroups.map(group => {
         if (isDistributor && !isFranchise) {
             const filteredItems = group.items.filter(item => {
-                const franchiseOnly = ['warranty', 'old-warranties', 'leads', 'register', 'manpower', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets', 'feedback'];
+                const franchiseOnly = ['old-warranties', 'leads', 'register', 'manpower', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets', 'feedback'];
                 return !franchiseOnly.includes(item.id);
             });
             return { ...group, items: filteredItems };
@@ -666,6 +667,13 @@ const FranchiseDashboard = () => {
             .filter(n => n.type === 'alert' || n.type === 'system' || n.type === 'product')
             .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
             .slice(0, 5);
+
+        // The distributor side (a pure distributor, or a both store signed in as Distributor): its stores'
+        // warranties and claims to look at only, never its own store's (9 Dec 2026).
+        const distributorSide = isDistributor && !isFranchise;
+        if (distributorSide && (activeModule === 'warranty' || activeModule === 'claim-process')) {
+            return <DistributorStoreData base="/orders/distributor" initial={activeModule === 'warranty' ? 'warranties' : 'claims'} />;
+        }
 
         switch (activeModule) {
             case 'home':
