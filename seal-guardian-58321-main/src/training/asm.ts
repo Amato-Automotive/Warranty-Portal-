@@ -716,7 +716,7 @@ export function registerAsmRoutes(on: On, S: any, d: Deps) {
         if (type !== "unregistered" && !body.warranty_uid) d.fail(400, "Pick the customer's warranty");
         if (!body.problem) d.fail(400, "Pick the problem");
         if (type === "chargeable" && body.customer_agreed !== "yes") d.fail(400, "Tick that the customer has agreed to pay");
-        if (!d.fileUrls(form, k => k === "bill").length) d.fail(400, "Add the photo of the bill / invoice");
+        if (type === "unregistered" && !d.fileUrls(form, k => k === "bill").length) d.fail(400, "Add the photo of the bill / invoice");
         if (!d.fileUrls(form, k => k === "media").length) d.fail(400, "Add at least one photo of the problem");
         const w = A.warranties.find((x: any) => x.uid === body.warranty_uid);
         const id = 9407 + A.claims.filter((c: any) => c.id >= 9407).length;

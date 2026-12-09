@@ -230,8 +230,8 @@ export function registerClaimRoutes(on: On, S: any, d: Deps) {
         if ("error" in p) d.fail(400, p.error);
         const v = readVehicle(body, w.product_type);
         if ("error" in v) d.fail(400, v.error);
-        const bill = d.fileUrls(form, k => k === "bill")[0];
-        if (!bill) d.fail(400, "Add the photo of the bill / invoice");
+        const bill = type === "unregistered" ? d.fileUrls(form, k => k === "bill")[0] : undefined;
+        if (type === "unregistered" && !bill) d.fail(400, "Add the photo of the bill / invoice");
         if (type === "chargeable" && body.customer_agreed !== "yes") d.fail(400, "Tick that the customer has agreed to pay");
         const media = d.fileUrls(form, k => k === "media");
         if (!media.length) d.fail(400, "Add at least one photo of the problem");
@@ -239,7 +239,7 @@ export function registerClaimRoutes(on: On, S: any, d: Deps) {
         const vehicle: any = { ...(v as any), material: body.material || null, component: body.component || null, component_remarks: body.component_remarks || null, perforation: body.perforation || null, photo: vehiclePhoto };
         const raised = newClaim(S, d.nextId(), w, { problem: (p as any).problem, description: (p as any).description, vehicle, via: "store", by: STORE, media, at: d.now() });
         Object.assign(raised, {
-            request_type: type, bill: { photo: bill, number: body.bill_no || null },
+            request_type: type, bill: bill ? { photo: bill, number: body.bill_no || null } : null,
             charge_agreed: type === "chargeable" ? { at: new Date(d.now()).toISOString(), by: "Practice Car Studio" } : null,
         });
         if (type === "unregistered") raised.snapshot = { ...raised.snapshot, source: "unregistered", bill_date: body.purchase_date, bill_no: body.bill_no || null, cover_end: null };

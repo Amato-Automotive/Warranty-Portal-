@@ -361,6 +361,8 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
     const kinds = (Object.keys(REQUEST_TYPES) as RequestType[]).filter(k => forStore?.by === 'admin' || !PAUSED_REQUEST_TYPES.includes(k));
     const [unreg, setUnreg] = useState(EMPTY_UNREG);
     const [bill, setBill] = useState<File[]>([]);
+    // The bill is asked only where it is the proof: no warranty on the portal (9 Dec 2026).
+    const askBill = type === 'unregistered';
     const [agreed, setAgreed] = useState(false);
     // No warranty on the portal: what the store enters stands in for the registration.
     const w: ClaimWarranty | null = type === 'unregistered' ? unregisteredCard(unreg, products.find(p => p.name === unreg.product_name)) : picked;
@@ -430,7 +432,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
         const missing = missingForRequest({ problem, description, vehicle, airbags: w.asks_airbags, photos: media.filter(f => f.type.startsWith('image/')).length, needComponent: components.length > 0 });
         if (missing) return toast({ variant: "destructive", title: missing });
         if (asksMaterial && !material) return toast({ variant: "destructive", title: "Choose the material" });
-        if (!bill.some(f => f.type.startsWith('image/'))) return toast({ variant: "destructive", title: "Add the photo of the bill / invoice" });
+        if (askBill && !bill.some(f => f.type.startsWith('image/'))) return toast({ variant: "destructive", title: "Add the photo of the bill / invoice" });
         if (type === 'chargeable' && !agreed) return toast({ variant: "destructive", title: "Tick that the customer has agreed to pay" });
         setSending(true);
         try {
@@ -440,7 +442,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
                 ...(type === 'unregistered' ? unreg : { warranty_uid: w.uid, ...(w.old ? { warranty_brand: w.brand ?? 'AF' } : {}) }),
                 ...(type === 'chargeable' ? { customer_agreed: agreed ? 'yes' : '' } : {}),
                 problem, description, remarks, ...vehicle, ...(asksMaterial ? { material } : {}),
-            }, { media, bill, vehicle_photo: vehiclePhoto });
+            }, { media, bill: askBill ? bill : [], vehicle_photo: vehiclePhoto });
             if (forStore) fd.append('store_id', forStore.id);
             const r = await api.post(forStore ? raiseBase : '/claims/store', fd);
             toast(forStore
@@ -567,11 +569,11 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
                         )}
                     </FormStep>
                     {/* All the photos in one place: the seat cover and the problem, then the vehicle (30 Nov). */}
-                    <FormStep n={4} title="Photos" note="The bill and at least one photo of the problem" done={photoCount > 0 && billCount > 0}>
-                        <div className="space-y-1.5">
+                    <FormStep n={4} title="Photos" note={askBill ? "The bill and at least one photo of the problem" : "At least one photo of the problem"} done={photoCount > 0 && (!askBill || billCount > 0)}>
+                        {askBill && <div className="space-y-1.5">
                             <p className="text-sm font-semibold">Bill / invoice *</p>
                             <FilePicker files={bill} onChange={setBill} max={1} label="Add bill" hint="The date on it readable." />
-                        </div>
+                        </div>}
                         <div className="space-y-1.5">
                             <p className="text-sm font-semibold">{w.product_type === "seat-cover" ? "Seat cover and the problem *" : "The problem *"}</p>
                             <FilePicker files={media} onChange={setMedia} max={6} hint="A close-up of the problem and one of the whole seat or part." />
