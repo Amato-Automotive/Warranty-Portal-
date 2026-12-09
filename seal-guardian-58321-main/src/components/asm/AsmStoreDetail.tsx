@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { distributorText } from "@/components/ui/DistributorTag";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { POSMLines } from "@/components/posm/POSMLines";
@@ -422,7 +423,7 @@ export const AsmStoreDetail = ({ storeId, onBack }: { storeId: string; onBack: (
                                 </p>
                                 {(store.is_distributor || note) && (
                                     <p className="text-sm mt-1">
-                                        {store.is_distributor && <span className="text-violet-700 font-medium">Distributor</span>}
+                                        {store.is_distributor && <span className="text-violet-700 font-medium">{distributorText(Boolean(store.is_franchise))}</span>}
                                         {store.is_distributor && note && <span className="text-slate-300"> / </span>}
                                         {note && <span className="text-slate-500 font-medium">{note}</span>}
                                     </p>

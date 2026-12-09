@@ -24,6 +24,7 @@ export const PORTAL_ACTIVITY_TABLE = `CREATE TABLE IF NOT EXISTS portal_activity
     kind VARCHAR(10) NOT NULL,
     module VARCHAR(40) NOT NULL DEFAULT '',
     at DATETIME NOT NULL,
+    side VARCHAR(12) NULL,
     UNIQUE KEY uq_portal_activity (user_id, kind, module, at),
     KEY idx_portal_activity_at (at),
     KEY idx_portal_activity_user (user_id, at)
@@ -38,14 +39,28 @@ const clean = (module: unknown) => {
     return m || 'other';
 };
 
-export async function recordActivity(userId: string, kind: string, module: unknown): Promise<void> {
+export async function recordActivity(userId: string, kind: string, module: unknown, side?: unknown): Promise<void> {
     if (!KINDS.includes(kind as ActivityKind)) return;
     await db.execute(
-        `INSERT IGNORE INTO portal_activity (user_id, kind, module, at)
-         VALUES (?, ?, ?, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:00'))`,
-        [userId, kind, kind === 'open' ? '' : clean(module)]
+        `INSERT IGNORE INTO portal_activity (user_id, kind, module, at, side)
+         VALUES (?, ?, ?, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:00'), ?)`,
+        [userId, kind, kind === 'open' ? '' : clean(module), readSide(side)]
     );
 }
+
+/* ─── Sides (Partner Portal, 9 Dec 2026) ───────────────────────────────────
+ * A store that is both a franchise and a distributor is two rows here, one
+ * per side it signs in as. Time before sides were recorded (side NULL) counts
+ * on its main side: the franchise for a store that is one. Warranties, orders
+ * placed, POSM, schemes, manpower and login codes are the franchise's;
+ * orders received are the distributor's. */
+export type Side = 'franchise' | 'distributor';
+export const readSide = (v: unknown): Side | null => (v === 'franchise' || v === 'distributor' ? v : null);
+const sidesOf = (s: { is_franchise: unknown; is_distributor: unknown }): Side[] =>
+    [...(s.is_franchise ? ['franchise' as const] : []), ...(s.is_distributor ? ['distributor' as const] : [])];
+const mainSide = (s: { is_franchise: unknown }): Side => (s.is_franchise ? 'franchise' : 'distributor');
+/** Whether a recorded row (its side may be NULL) counts for this side of this store. */
+const onSide = (rowSide: unknown, side: Side, s: { is_franchise: unknown }) => (readSide(rowSide) ?? mainSide(s)) === side;
 
 /* ─── Reading it back ────────────────────────────────────────────────────── */
 
@@ -110,13 +125,13 @@ export async function activityOverview(opts: { days?: unknown; from?: unknown; t
     const list = await stores(opts.role ?? 'all');
 
     const [portal]: any = await db.execute(
-        `SELECT user_id,
+        `SELECT user_id, side,
                 COUNT(DISTINCT CASE WHEN kind = 'beat' THEN at END) AS minutes,
-                COUNT(DISTINCT DATE(at)) AS active_days,
+                GROUP_CONCAT(DISTINCT DATE(at)) AS days_list,
                 SUM(kind = 'open') AS opens,
                 MAX(at) AS last_portal
-           FROM portal_activity WHERE at BETWEEN ? AND ? GROUP BY user_id`, RG);
-    const [everSeen]: any = await db.execute(`SELECT user_id, MAX(at) AS last_portal FROM portal_activity GROUP BY user_id`);
+           FROM portal_activity WHERE at BETWEEN ? AND ? GROUP BY user_id, side`, RG);
+    const [everSeen]: any = await db.execute(`SELECT user_id, side, MAX(at) AS last_portal FROM portal_activity GROUP BY user_id, side`);
     const [codes]: any = await db.execute(
         `SELECT o.user_id, MAX(o.created_at) AS last_code,
                 SUM(o.created_at BETWEEN ? AND ?) AS codes
@@ -131,9 +146,18 @@ export async function activityOverview(opts: { days?: unknown; from?: unknown; t
         `SELECT vendor_id AS uid, SUM(created_at BETWEEN ? AND ?) AS orders, MAX(created_at) AS last_order
            FROM store_orders GROUP BY vendor_id`, RG);
     const [received]: any = await db.execute(
-        `SELECT distributor_id AS did, SUM(created_at BETWEEN ? AND ?) AS incoming FROM store_orders GROUP BY distributor_id`, RG);
+        `SELECT distributor_id AS did, SUM(created_at BETWEEN ? AND ?) AS incoming, MAX(created_at) AS last_incoming FROM store_orders GROUP BY distributor_id`, RG);
 
-    const P = byKey(portal, 'user_id'), E = byKey(everSeen, 'user_id'), C = byKey(codes, 'user_id');
+    const C = byKey(codes, 'user_id');
+    /* Portal time and last visit of one side of a store, from rows grouped by side. */
+    const portalOf = (s: StoreRow, side: Side) => {
+        const mine = portal.filter((p: any) => String(p.user_id) === String(s.user_id) && onSide(p.side, side, s));
+        const days = new Set(mine.flatMap((p: any) => String(p.days_list ?? '').split(',').filter(Boolean)));
+        const last = mine.map((p: any) => p.last_portal).filter(Boolean).sort((a: any, b: any) => new Date(b).getTime() - new Date(a).getTime())[0];
+        return { minutes: mine.reduce((n: number, p: any) => n + Number(p.minutes ?? 0), 0), active_days: days.size, opens: mine.reduce((n: number, p: any) => n + Number(p.opens ?? 0), 0), last_portal: last ?? null };
+    };
+    const everOf = (s: StoreRow, side: Side) => everSeen.filter((p: any) => String(p.user_id) === String(s.user_id) && onSide(p.side, side, s))
+        .map((p: any) => p.last_portal).sort((a: any, b: any) => new Date(b).getTime() - new Date(a).getTime())[0] ?? null;
     const W = byKey(warr, 'id'), O = byKey(placed, 'uid'), R = byKey(received, 'did');
     const latest = (...ds: any[]) => {
         const t = ds.map(d => (d ? new Date(d).getTime() : 0)).filter(x => x > 0 && x > Date.UTC(2000, 0, 1));
@@ -142,22 +166,24 @@ export async function activityOverview(opts: { days?: unknown; from?: unknown; t
 
     return {
         days: range.days, from: range.from, to: range.to,
-        stores: list.map(s => {
-            const p = P.get(s.user_id), c = C.get(s.user_id), w = W.get(String(s.id)), o = O.get(s.user_id);
-            const r = s.distributor_ref != null ? R.get(String(s.distributor_ref)) : undefined;
+        /* One row per side: a store that is both shows as a franchise and as a distributor. */
+        stores: list.flatMap(s => sidesOf(s).filter(side => (opts.role ?? 'all') === 'all' || opts.role === side).map(side => {
+            const p = portalOf(s, side), ever = everOf(s, side);
+            const fr = side === 'franchise', own = fr || !s.is_franchise;
+            const c = own ? C.get(s.user_id) : undefined, w = own ? W.get(String(s.id)) : undefined, o = own ? O.get(s.user_id) : undefined;
+            const r = !fr && s.distributor_ref != null ? R.get(String(s.distributor_ref)) : undefined;
             return {
-                id: s.id, name: s.store_name, city: s.city, state: s.state,
+                id: s.id, key: `${s.id}:${side}`, side, name: s.store_name, city: s.city, state: s.state,
                 is_franchise: Boolean(s.is_franchise), is_distributor: Boolean(s.is_distributor),
-                minutes: Number(p?.minutes ?? 0),
-                active_days: Number(p?.active_days ?? 0), opens: Number(p?.opens ?? 0),
+                minutes: p.minutes, active_days: p.active_days, opens: p.opens,
                 login_codes: Number(c?.codes ?? 0),
                 warranties: Number(w?.registered ?? 0), verified: Number(w?.verified ?? 0),
                 orders: Number(o?.orders ?? 0), incoming: Number(r?.incoming ?? 0),
                 /* Last sign of life anywhere: the portal, a login code, a warranty, an order. */
-                last_active: latest(E.get(s.user_id)?.last_portal, c?.last_code, w?.last_warranty, o?.last_order),
-                last_portal: E.get(s.user_id)?.last_portal ? new Date(E.get(s.user_id).last_portal).toISOString() : null,
+                last_active: latest(ever, c?.last_code, w?.last_warranty, o?.last_order, r?.last_incoming),
+                last_portal: ever ? new Date(ever).toISOString() : null,
             };
-        }).map(r => ({
+        })).map(r => ({
             ...r,
             /* Did anything in the range: portal use, a login code, a warranty, an order. */
             active_in_range: Boolean(r.minutes || r.opens || r.login_codes || r.warranties || r.verified || r.orders || r.incoming),
@@ -171,7 +197,7 @@ export interface TimelineItem { at: string; kind: string; title: string; detail?
  * One store over the last `n` days: the totals, minutes per day and per page,
  * and a timeline of everything it did, newest first.
  */
-export async function storeActivity(vendorId: string, opts: { days?: unknown; from?: unknown; to?: unknown }) {
+export async function storeActivity(vendorId: string, opts: { days?: unknown; from?: unknown; to?: unknown; side?: unknown }) {
     const range = reportRange(opts);
     const [[s]]: any = await db.execute(
         `SELECT vd.id, vd.user_id, vd.store_name, vd.city, vd.state, vd.is_franchise, vd.is_distributor,
@@ -180,9 +206,15 @@ export async function storeActivity(vendorId: string, opts: { days?: unknown; fr
     if (!s) return null;
 
     const since = range.params;
-    const [rows]: any = await db.execute(
-        `SELECT kind, module, at FROM portal_activity WHERE user_id = ? AND at BETWEEN ? AND ? ORDER BY at`,
+    const [allRows]: any = await db.execute(
+        `SELECT kind, module, at, side FROM portal_activity WHERE user_id = ? AND at BETWEEN ? AND ? ORDER BY at`,
         [s.user_id, ...since]);
+    /* Which side of the store: asked for, else its main one. */
+    const side: Side = sidesOf(s).includes(readSide(opts.side) as Side) ? readSide(opts.side)! : mainSide(s);
+    const fr = side === 'franchise';
+    /* The store's own actions: on the franchise side, or everything for a store that is only a distributor. */
+    const own = fr || !s.is_franchise;
+    const rows = allRows.filter((r: any) => onSide(r.side, side, s));
 
     // Minutes per day and per page, from the beats.
     const perDay = new Map<string, number>();
@@ -216,30 +248,31 @@ export async function storeActivity(vendorId: string, opts: { days?: unknown; fr
     const add = (list: any[], kind: string, title: (r: any) => string, detail?: (r: any) => string | null) =>
         list.forEach(r => r.at && timeline.push({ at: new Date(r.at).toISOString(), kind, title: title(r), detail: detail?.(r) ?? null }));
 
-    const [codes]: any = await db.execute(
-        `SELECT created_at AS at FROM otp_codes WHERE user_id = ? AND created_at BETWEEN ? AND ?`, [s.user_id, ...since]);
+    const none = [[]] as any;
+    const [codes]: any = own ? await db.execute(
+        `SELECT created_at AS at FROM otp_codes WHERE user_id = ? AND created_at BETWEEN ? AND ?`, [s.user_id, ...since]) : none;
     add(codes, 'login', () => 'Login code sent');
 
-    const [registered]: any = await db.execute(
+    const [registered]: any = own ? await db.execute(
         `SELECT created_at AS at, customer_name, product_type, uid FROM warranty_registrations
-          WHERE vendor_details_id = ? AND created_at BETWEEN ? AND ?`, [s.id, ...since]);
+          WHERE vendor_details_id = ? AND created_at BETWEEN ? AND ?`, [s.id, ...since]) : none;
     add(registered, 'warranty', r => `Warranty registered · ${r.customer_name || 'Customer'}`,
         r => [r.product_type === 'seat-cover' ? 'Seat cover' : r.product_type === 'ev-products' ? 'PPF' : r.product_type, r.uid].filter(Boolean).join(' · '));
 
-    const [verified]: any = await db.execute(
+    const [verified]: any = own ? await db.execute(
         `SELECT vendor_approved_at AS at, customer_name, uid FROM warranty_registrations
-          WHERE vendor_details_id = ? AND vendor_approved_at BETWEEN ? AND ?`, [s.id, ...since]);
+          WHERE vendor_details_id = ? AND vendor_approved_at BETWEEN ? AND ?`, [s.id, ...since]) : none;
     add(verified, 'verify', r => `Verified a warranty · ${r.customer_name || 'Customer'}`, r => r.uid);
 
-    const [orders]: any = await db.execute(
+    const [orders]: any = own ? await db.execute(
         `SELECT o.created_at AS at, o.id, o.status, d.name AS distributor,
                 (SELECT COALESCE(SUM(quantity), 0) FROM store_order_items i WHERE i.order_id = o.id) AS units
            FROM store_orders o LEFT JOIN distributors d ON d.id = o.distributor_id
-          WHERE o.vendor_id = ? AND o.created_at BETWEEN ? AND ?`, [s.user_id, ...since]);
+          WHERE o.vendor_id = ? AND o.created_at BETWEEN ? AND ?`, [s.user_id, ...since]) : none;
     add(orders, 'order', r => `Placed an order · ${Number(r.units)} unit${Number(r.units) === 1 ? '' : 's'}`,
         r => [r.distributor, String(r.id).slice(0, 8).toUpperCase(), r.status].filter(Boolean).join(' · '));
 
-    if (s.distributor_ref != null) {
+    if (!fr && s.distributor_ref != null) {
         const [incoming]: any = await db.execute(
             `SELECT o.created_at AS at, o.id, vd.store_name FROM store_orders o
                LEFT JOIN vendor_details vd ON vd.user_id = o.vendor_id
@@ -247,18 +280,18 @@ export async function storeActivity(vendorId: string, opts: { days?: unknown; fr
         add(incoming, 'incoming', r => `Received an order · ${r.store_name || 'Franchise'}`, r => String(r.id).slice(0, 8).toUpperCase());
     }
 
-    const [posm]: any = await db.execute(
+    const [posm]: any = own ? await db.execute(
         `SELECT created_at AS at, ticket_id, requirement FROM posm_requests
-          WHERE franchise_id = ? AND created_at BETWEEN ? AND ? AND (created_by_role IS NULL OR created_by_role <> 'admin')`, [s.id, ...since]);
+          WHERE franchise_id = ? AND created_at BETWEEN ? AND ? AND (created_by_role IS NULL OR created_by_role <> 'admin')`, [s.id, ...since]) : none;
     add(posm, 'posm', r => `Raised a POSM request${r.ticket_id ? ` · #${r.ticket_id}` : ''}`, r => String(r.requirement ?? '').slice(0, 80) || null);
 
-    const [entries]: any = await db.execute(
+    const [entries]: any = own ? await db.execute(
         `SELECT e.created_at AS at, s.title FROM scheme_entries e LEFT JOIN schemes s ON s.id = e.scheme_id
-          WHERE e.store_id = ? AND e.created_at BETWEEN ? AND ? AND (e.source IS NULL OR e.source = 'store')`, [s.id, ...since]);
+          WHERE e.store_id = ? AND e.created_at BETWEEN ? AND ? AND (e.source IS NULL OR e.source = 'store')`, [s.id, ...since]) : none;
     add(entries, 'scheme', () => 'Submitted a scheme entry', r => r.title);
 
-    const [team]: any = await db.execute(
-        `SELECT created_at AS at, name FROM manpower WHERE vendor_id = ? AND created_at BETWEEN ? AND ?`, [s.id, ...since]);
+    const [team]: any = own ? await db.execute(
+        `SELECT created_at AS at, name FROM manpower WHERE vendor_id = ? AND created_at BETWEEN ? AND ?`, [s.id, ...since]) : none;
     add(team, 'manpower', r => `Added manpower · ${r.name}`);
 
     timeline.sort((a, b) => b.at.localeCompare(a.at));
@@ -269,7 +302,7 @@ export async function storeActivity(vendorId: string, opts: { days?: unknown; fr
         days: range.days, from: range.from, to: range.to,
         store: {
             id: s.id, name: s.store_name, city: s.city, state: s.state,
-            is_franchise: Boolean(s.is_franchise), is_distributor: Boolean(s.is_distributor),
+            is_franchise: Boolean(s.is_franchise), is_distributor: Boolean(s.is_distributor), side,
         },
         summary: {
             minutes,

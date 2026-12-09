@@ -412,6 +412,8 @@ async function runMigrations() {
       if (c.length === 0) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
     };
     await addColumn('schemes', 'contact', 'contact JSON NULL');
+    // Which side a store that is both was signed in as (Partner Portal, 9 Dec 2026).
+    await addColumn('portal_activity', 'side', 'side VARCHAR(12) NULL');
     // The brand a new franchise picks (AF, AC or AFAC), kept until its OTP is verified (28 Oct).
     await addColumn('pending_registrations', 'brand', 'brand VARCHAR(4) NULL');
     // Each warranty product's brand: Autoform, Autocruze or both; the ones there before are Autoform (28 Oct).

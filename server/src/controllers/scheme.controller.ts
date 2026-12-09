@@ -1590,7 +1590,9 @@ export class SchemeController {
             const [maps]: any = await db.execute('SELECT fd.franchise_user_id, d.id, d.name, d.city FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id');
             const distsOf = new Map<string, { id: string; name: string; city: string | null }[]>();
             for (const m of maps) distsOf.set(String(m.franchise_user_id), [...(distsOf.get(String(m.franchise_user_id)) ?? []), { id: String(m.id), name: m.name, city: m.city ?? null }]);
-            const [allDists]: any = await db.execute('SELECT id, name FROM distributors');
+            const [allDists]: any = await db.execute('SELECT d.id, d.name, vd.is_franchise FROM distributors d LEFT JOIN vendor_details vd ON vd.user_id = d.profile_id');
+            /* A distributor that is also a franchise, for its tag. */
+            const alsoFranchise = new Set<string>(allDists.filter((d: any) => Boolean(d.is_franchise)).map((d: any) => String(d.id)));
             /* The stores switched on for each distributor: its numbers count only those. */
             const [shownRows]: any = await db.execute('SELECT distributor_id, store_id FROM scheme_distributor_stores WHERE scheme_id = ?', [scheme.id]);
             const shownSet = new Map<string, Set<string>>();
@@ -1632,7 +1634,7 @@ export class SchemeController {
                         const mine = invoices.filter((i: any) => ids.includes(i.store_id));
                         const approved = ids.reduce((n, id) => n + setsTotal(balanceOf(id).approved), 0);
                         return {
-                            id: r.id, name: r.name, city: r.city, stores: r.stores.size, shown: ids.length, can_add: addBy.get(r.id) ?? true,
+                            id: r.id, name: r.name, city: r.city, also_franchise: alsoFranchise.has(r.id), stores: r.stores.size, shown: ids.length, can_add: addBy.get(r.id) ?? true,
                             /* Its stores in the scheme, for the admin's store-by-store view; the totals count only those shown to it. */
                             store_ids: [...r.stores], shown_ids: ids,
                             stores_active: ids.filter(id => mine.some((i: any) => i.store_id === id && i.status === 'approved')).length,

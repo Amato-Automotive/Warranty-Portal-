@@ -23,7 +23,7 @@ router.get('/profile', authenticateToken, requireRole(['vendor']), VendorControl
 // The portal reporting what is open and in use, for the admin's Activity screens.
 // Never fails the portal: a write that does not happen just leaves a gap.
 router.post('/activity', authenticateToken, requireRole(['vendor']), async (req: any, res) => {
-    try { await recordActivity(String(req.user?.id ?? ''), String(req.body?.kind ?? ''), req.body?.module); }
+    try { await recordActivity(String(req.user?.id ?? ''), String(req.body?.kind ?? ''), req.body?.module, req.body?.side); }
     catch (e: any) { console.error('[Activity] not recorded:', e?.message); }
     res.status(204).end();
 });

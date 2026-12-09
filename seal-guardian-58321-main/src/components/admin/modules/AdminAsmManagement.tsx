@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { DistributorTag } from "@/components/ui/DistributorTag";
 import api, { getErrorMessage } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
@@ -483,9 +484,7 @@ export const AdminAsmManagement = () => {
                                                 <p className="font-semibold text-slate-800">{st.store_name}</p>
                                                 <div className="flex items-center gap-1.5 mt-0.5">
                                                     {st.store_code && <span className="text-xs font-mono text-slate-500">{st.store_code}</span>}
-                                                    {st.is_distributor && (
-                                                        <Badge variant="outline" className="text-[9px] font-black uppercase bg-violet-50 text-violet-700 border-violet-200">Distributor</Badge>
-                                                    )}
+                                                    {st.is_distributor && <DistributorTag alsoFranchise={Boolean(st.is_franchise)} className="text-[9px]" />}
                                                 </div>
                                             </td>
                                             <td className="px-3 py-2 text-slate-600">{[st.city, st.state].filter(Boolean).join(", ") || "—"}</td>

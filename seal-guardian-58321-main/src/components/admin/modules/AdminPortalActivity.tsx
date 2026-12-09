@@ -3,6 +3,7 @@ import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { distributorText } from "@/components/ui/DistributorTag";
 import { cn } from "@/lib/utils";
 import {
     Activity, ArrowDown, ArrowUp, Clock, Eye, FileCheck2, Gift, Image as ImageIcon, KeyRound, Loader2, LogIn,
@@ -19,6 +20,8 @@ import {
 
 interface StoreRow {
     id: string; name: string; city: string | null; state: string | null;
+    /** One row per side: a store that is both is a franchise row and a distributor row (9 Dec 2026). Missing from an older server. */
+    key?: string; side?: "franchise" | "distributor";
     is_franchise: boolean; is_distributor: boolean;
     minutes: number; active_days: number; opens: number; login_codes: number; active_in_range: boolean;
     warranties: number; verified: number; orders: number; incoming: number;
@@ -76,8 +79,9 @@ const TIMELINE_ICON: Record<string, { icon: typeof Activity; tone: string }> = {
     manpower: { icon: UserPlus, tone: "bg-teal-50 text-teal-600" },
 };
 
-const roleLabel = (s: { is_franchise: boolean; is_distributor: boolean }) =>
-    s.is_franchise && s.is_distributor ? "Franchise + Distributor" : s.is_distributor ? "Distributor" : "Franchise";
+/** The row's side: a franchise, or a distributor tagged pure or also a franchise. */
+const roleLabel = (s: { is_franchise: boolean; is_distributor: boolean; side?: "franchise" | "distributor" }) =>
+    (s.side ?? (s.is_franchise ? "franchise" : "distributor")) === "franchise" ? "Franchise" : distributorText(s.is_franchise);
 
 /* ─── The date range ─────────────────────────────────────────────────────── */
 
@@ -126,7 +130,7 @@ function RangePicker({ value, onChange }: { value: RangeChoice; onChange: (r: Ra
 /* ─── One store ──────────────────────────────────────────────────────────── */
 
 /** One franchise or distributor's activity: totals, time per day and page, and a timeline. */
-export function StoreActivityPanel({ vendorId, initialRange = DEFAULT_RANGE }: { vendorId: string; initialRange?: RangeChoice }) {
+export function StoreActivityPanel({ vendorId, side, initialRange = DEFAULT_RANGE }: { vendorId: string; side?: "franchise" | "distributor"; initialRange?: RangeChoice }) {
     const { toast } = useToast();
     const [range, setRange] = useState<RangeChoice>(initialRange);
     const [data, setData] = useState<StoreDetail | null>(null);
@@ -136,12 +140,12 @@ export function StoreActivityPanel({ vendorId, initialRange = DEFAULT_RANGE }: {
     useEffect(() => {
         let alive = true;
         setLoading(true);
-        api.get(`/admin/activity/${vendorId}`, { params: rangeParams(range) })
+        api.get(`/admin/activity/${vendorId}`, { params: { ...rangeParams(range), ...(side ? { side } : {}) } })
             .then(r => alive && setData(r.data))
             .catch(e => alive && toast({ title: "Could not load activity", description: getErrorMessage(e, "Try again"), variant: "destructive" }))
             .finally(() => alive && setLoading(false));
         return () => { alive = false; };
-    }, [vendorId, range.preset, range.from, range.to, toast]);
+    }, [vendorId, side, range.preset, range.from, range.to, toast]);
 
     /* Every day of the period, with zero minutes where nothing was tracked. */
     const chart = useMemo(() => {
@@ -403,7 +407,7 @@ export const AdminPortalActivity = () => {
                             ) : shown.map(r => {
                                 const idle = daysSince(r.last_active);
                                 return (
-                                    <tr key={r.id} onClick={() => setOpen(r)} className="cursor-pointer hover:bg-orange-50/40">
+                                    <tr key={r.key ?? r.id} onClick={() => setOpen(r)} className="cursor-pointer hover:bg-orange-50/40">
                                         <td className="px-3 py-2.5 max-w-[280px]">
                                             <p className="font-semibold text-slate-900 truncate">{r.name}</p>
                                             <p className="text-[11px] text-slate-400 truncate">{roleLabel(r)}{r.city ? ` · ${r.city}` : ""}{r.state ? `, ${r.state}` : ""}</p>
@@ -442,7 +446,7 @@ export const AdminPortalActivity = () => {
                                 <SheetTitle className="flex items-center gap-2"><Clock className="h-5 w-5 text-orange-500" /> {open.name}</SheetTitle>
                                 <SheetDescription>{roleLabel(open)}{open.city ? ` · ${open.city}` : ""}{open.state ? `, ${open.state}` : ""}</SheetDescription>
                             </SheetHeader>
-                            <StoreActivityPanel vendorId={open.id} initialRange={range} />
+                            <StoreActivityPanel vendorId={open.id} side={open.side} initialRange={range} />
                         </>
                     )}
                 </SheetContent>

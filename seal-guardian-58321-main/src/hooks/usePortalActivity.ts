@@ -15,13 +15,16 @@ import api from "@/lib/api";
  */
 const IDLE_MS = 5 * 60_000;
 
+/* The side a store that is both signed in as, so its time is split by side (9 Dec 2026). */
+let sideNow: string | null = null;
 const send = (kind: "open" | "page" | "beat", module = "") => {
-    api.post("/vendor/activity", { kind, module }).catch(() => undefined);
+    api.post("/vendor/activity", { kind, module, ...(sideNow ? { side: sideNow } : {}) }).catch(() => undefined);
 };
 
-export function usePortalActivity(module: string, enabled: boolean) {
+export function usePortalActivity(module: string, enabled: boolean, side?: string | null) {
     const current = useRef(module);
     current.current = module;
+    sideNow = side ?? null;
 
     useEffect(() => {
         if (enabled) send("open");

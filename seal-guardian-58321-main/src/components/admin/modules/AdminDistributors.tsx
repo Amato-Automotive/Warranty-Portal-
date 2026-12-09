@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { DistributorTag } from "@/components/ui/DistributorTag";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import api, { getErrorMessage } from "@/lib/api";
 import { downloadCSV, getISTTodayISO } from "@/lib/utils";
@@ -560,11 +561,7 @@ export const AdminDistributors = () => {
                                             >
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <span className="font-bold text-slate-800 text-lg leading-tight hover:text-orange-600 transition-colors">{vendor.store_name}</span>
-                                                    {vendor.is_franchise ? (
-                                                        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-amber-200 text-[9px] px-1.5 py-0 font-bold">Franchise & Distributor</Badge>
-                                                    ) : (
-                                                        <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100 border-blue-200 text-[9px] px-1.5 py-0 font-bold">Pure Distributor</Badge>
-                                                    )}
+                                                    <DistributorTag alsoFranchise={Boolean(vendor.is_franchise)} />
                                                 </div>
                                                 <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-1.5">
                                                     <Mail className="h-3.5 w-3.5" /> {vendor.store_email}
@@ -700,11 +697,7 @@ export const AdminDistributors = () => {
                                             <td className="px-6 py-4">
                                                 <div className="flex items-center gap-2 whitespace-nowrap">
                                                     <span className="font-bold text-slate-800 group-hover:text-orange-600 transition-colors">{vendor.store_name}</span>
-                                                    {vendor.is_franchise ? (
-                                                        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-amber-200 text-[10px] px-2 py-0.5 font-bold whitespace-nowrap">Franchise & Distributor</Badge>
-                                                    ) : (
-                                                        <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100 border-blue-200 text-[10px] px-2 py-0.5 font-bold whitespace-nowrap">Pure Distributor</Badge>
-                                                    )}
+                                                    <DistributorTag alsoFranchise={Boolean(vendor.is_franchise)} />
                                                     {/* Brand badge */}
                                                     {(vendor.distributor_allowed_brands || 'AF') === 'AFAC' ? (
                                                         <Badge className="bg-purple-100 text-purple-700 border-purple-200 text-[10px] px-2 py-0.5 font-bold whitespace-nowrap">AF+AC</Badge>

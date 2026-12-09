@@ -79,7 +79,8 @@ const FranchiseDashboard = () => {
     const activeModule = context?.activeModule || localActiveModule;
     const setActiveModule = context?.setActiveModule || setLocalActiveModule;
     // What is open and for how long, for the admin's Portal Activity screens.
-    usePortalActivity(activeModule, user?.role === 'vendor');
+    // A store that is both waits for its side, so its time is counted on that side.
+    usePortalActivity(activeModule, user?.role === 'vendor' && !loadingProfile && (!isBoth || Boolean(partnerSide)), isBoth ? partnerSide : null);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 

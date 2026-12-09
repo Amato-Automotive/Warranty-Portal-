@@ -1210,7 +1210,7 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
                     <TabsContent value="activity">
                         <Card className="border-orange-100 shadow-sm">
                             <CardContent className="pt-6">
-                                <StoreActivityPanel vendorId={String(vendor.vendor_details_id)} />
+                                <StoreActivityPanel vendorId={String(vendor.vendor_details_id)} side={isDistributorsView ? "distributor" : "franchise"} />
                             </CardContent>
                         </Card>
                     </TabsContent>

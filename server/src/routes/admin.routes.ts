@@ -63,7 +63,7 @@ router.get('/activity', ...adminAuth, requirePermission('portal_activity', 'read
 });
 router.get('/activity/:vendorId', ...adminAuth, requirePermission('portal_activity', 'read'), async (req: Request, res: Response) => {
     try {
-        const [data, since] = await Promise.all([storeActivity(String(req.params.vendorId), { days: req.query.days, from: req.query.from, to: req.query.to }), trackingSince()]);
+        const [data, since] = await Promise.all([storeActivity(String(req.params.vendorId), { days: req.query.days, from: req.query.from, to: req.query.to, side: req.query.side }), trackingSince()]);
         if (!data) return res.status(404).json({ error: 'Store not found' });
         res.json({ success: true, ...data, tracking_since: since });
     } catch (e: any) {
