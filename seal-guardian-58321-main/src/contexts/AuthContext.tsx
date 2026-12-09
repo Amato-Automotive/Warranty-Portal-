@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import api from "@/lib/api";
+import { clearPartnerSide, type PartnerSide } from "@/lib/partnerSide";
 
 // "asm" signs in only through /asm/login, which the main login never links to.
 export type UserRole = "customer" | "vendor" | "admin" | "asm";
@@ -26,7 +27,7 @@ interface AuthContextType {
   loading: boolean;
   register: (data: RegisterData) => Promise<{ userId: string; requiresOTP: boolean; message: string }>;
   verifyOTP: (userId: string, otp: string) => Promise<{ user?: User }>;
-  login: (identifier: string, role: UserRole) => Promise<{ userId: string; requiresOTP: boolean; message: string; brand?: string }>;
+  login: (identifier: string, role: UserRole, as?: PartnerSide) => Promise<{ userId: string; requiresOTP: boolean; message: string; brand?: string }>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   // RBAC helpers
@@ -96,8 +97,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
-  const login = async (identifier: string, role: UserRole): Promise<{ userId: string; requiresOTP: boolean; message: string; brand?: string }> => {
-    const response = await api.post("/auth/login", { identifier, role });
+  const login = async (identifier: string, role: UserRole, as?: PartnerSide): Promise<{ userId: string; requiresOTP: boolean; message: string; brand?: string }> => {
+    // A partner says which side it signs in as; the server checks the number is that kind.
+    const response = await api.post("/auth/login", { identifier, role, ...(as ? { as } : {}) });
     if (!response.data.success) {
       throw new Error(getErrorMessage(response.data.error, "Login failed"));
     }
@@ -115,6 +117,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (error) {
       console.error("Logout error:", error);
     }
+    // The next sign-in picks the side again.
+    clearPartnerSide(user?.id);
     setUser(null);
   };
 

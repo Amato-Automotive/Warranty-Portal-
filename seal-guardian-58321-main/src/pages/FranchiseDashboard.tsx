@@ -1,4 +1,5 @@
 import ClaimProcess from "@/pages/ClaimProcess";
+import { PartnerSideChooser } from "@/components/fms/PartnerSideChooser";
 import { useClaimsLive } from "@/lib/claims";
 import { useState, useEffect, useRef } from "react";
 import { Navigate, useOutletContext } from "react-router-dom";
@@ -69,7 +70,7 @@ const FranchiseDashboard = () => {
     const { toast } = useToast();
     const { fullHistory } = useNotifications();
     const { tr } = useLanguage();
-    const { isDistributor, isFranchise, loadingProfile } = useB2BCart();
+    const { isDistributor, isFranchise, loadingProfile, isBoth, partnerSide, choosePartnerSide, vendorProfile } = useB2BCart();
     const distributorScheme = useDistributorHasScheme(isDistributor && !isFranchise);
     const context = useOutletContext<DashboardContext>();
     const [localActiveModule, setLocalActiveModule] = useState<FmsModule>('home');
@@ -612,6 +613,9 @@ const FranchiseDashboard = () => {
             <p className="text-sm font-bold text-muted-foreground uppercase tracking-widest animate-pulse">Loading Dashboard...</p>
         </div>
     );
+
+    // Both a franchise and a distributor, no side picked yet: pick one (9 Dec 2026).
+    if (isBoth && !partnerSide) return <PartnerSideChooser name={vendorProfile?.store_name} onPick={choosePartnerSide} />;
 
     const renderModule = () => {
         // Use real stats from backend (dashboardStats), not the paginated local list

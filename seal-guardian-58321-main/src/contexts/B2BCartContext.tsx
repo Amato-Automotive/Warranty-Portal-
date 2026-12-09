@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import { getPartnerSide, partnerKinds, setPartnerSide, type PartnerSide } from '@/lib/partnerSide';
 import api, { getErrorMessage } from '@/lib/api';
 import { useAuth } from './AuthContext';
 import { useToast } from '@/hooks/use-toast';
@@ -48,6 +49,11 @@ interface B2BCartContextType {
   isFranchise: boolean;
   loadingProfile: boolean;
   vendorProfile: any;
+  /** Really both a franchise and a distributor. */
+  isBoth: boolean;
+  /** The side a "both" store signed in as; null until chosen. */
+  partnerSide: PartnerSide | null;
+  choosePartnerSide: (side: PartnerSide) => void;
   checkout: (shippingDetails: {
     shippingAddress: string;
     shippingCity: string;
@@ -68,10 +74,23 @@ export const B2BCartProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [loadingStock, setLoadingStock] = useState<boolean>(false);
   const [productImages, setProductImages] = useState<Record<string, string[]>>({});
   const [categoryMap, setCategoryMap] = useState<Record<string, string>>({});
-  const [isDistributor, setIsDistributor] = useState<boolean>(false);
-  const [isFranchise, setIsFranchise] = useState<boolean>(true);
   const [loadingProfile, setLoadingProfile] = useState<boolean>(true);
-  const [vendorProfile, setVendorProfile] = useState<any>(null);
+  // The store as the server has it; what the screens see is cut to the side signed in as.
+  const [rawProfile, setRawProfile] = useState<any>(null);
+  const [partnerSide, setSide] = useState<PartnerSide | null>(null);
+  useEffect(() => { setSide(getPartnerSide(user?.role === 'vendor' ? user.id : null)); }, [user]);
+  const { isDistributor, isFranchise, isBoth, vendorProfile } = useMemo(() => {
+    if (!rawProfile) return { isDistributor: false, isFranchise: true, isBoth: false, vendorProfile: null };
+    const k = partnerKinds(rawProfile);
+    const both = k.distributor && k.franchise;
+    const d = both && partnerSide === 'franchise' ? false : k.distributor;
+    const f = both && partnerSide === 'distributor' ? false : k.franchise;
+    return { isDistributor: d, isFranchise: f, isBoth: both, vendorProfile: both && partnerSide ? { ...rawProfile, is_distributor: d, is_franchise: f } : rawProfile };
+  }, [rawProfile, partnerSide]);
+  const choosePartnerSide = (side: PartnerSide) => {
+    if (user?.id) setPartnerSide(user.id, side);
+    setSide(side);
+  };
 
   // Load cart from localStorage on mount/user change
   useEffect(() => {
@@ -94,9 +113,7 @@ export const B2BCartProvider: React.FC<{ children: React.ReactNode }> = ({ child
       api.get('/vendor/profile').then(res => {
         if (res.data.success && res.data.vendorDetails) {
           const profile = res.data.vendorDetails;
-          setVendorProfile(profile);
-          setIsDistributor(Boolean(profile.is_distributor));
-          setIsFranchise(profile.is_franchise === undefined ? true : Boolean(profile.is_franchise));
+          setRawProfile(profile);
         }
       }).catch(err => {
         console.error('Failed to fetch profile in B2BCartContext', err);
@@ -110,9 +127,7 @@ export const B2BCartProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setDistributorName('');
       setProductImages({});
       setCategoryMap({});
-      setIsDistributor(false);
-      setIsFranchise(true);
-      setVendorProfile(null);
+      setRawProfile(null);
       setLoadingProfile(false);
     }
   }, [user]);
@@ -318,6 +333,9 @@ export const B2BCartProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isFranchise,
         loadingProfile,
         vendorProfile,
+        isBoth,
+        partnerSide,
+        choosePartnerSide,
         checkout,
       }}
     >
