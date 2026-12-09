@@ -12,18 +12,19 @@ import type { Claim } from "@/lib/claims";
  */
 interface StoreRow { id: string; store_name: string; city: string | null; brand: string | null }
 
-export function RaiseForStore({ onBack, onDone }: { onBack: () => void; onDone: (c: Claim) => void }) {
+/** by: "asm" lists only the ASM's own stores and raises through the ASM portal. */
+export function RaiseForStore({ onBack, onDone, by = "admin" }: { onBack: () => void; onDone: (c: Claim) => void; by?: "admin" | "asm" }) {
     const [stores, setStores] = useState<StoreRow[] | null>(null);
     const [failed, setFailed] = useState(false);
     const [q, setQ] = useState("");
     const [store, setStore] = useState<StoreRow | null>(null);
 
     useEffect(() => {
-        api.get("/claims/admin/raise/stores").then(r => setStores(r.data.stores ?? [])).catch(() => { setStores([]); setFailed(true); });
-    }, []);
+        api.get(by === "asm" ? "/asm-portal/claims/raise/stores" : "/claims/admin/raise/stores").then(r => setStores(r.data.stores ?? [])).catch(() => { setStores([]); setFailed(true); });
+    }, [by]);
 
     if (store) return (
-        <StoreRaise forStore={{ id: store.id, name: store.store_name, brand: store.brand }} onBack={() => setStore(null)} backLabel="Choose another store" onDone={onDone} />
+        <StoreRaise forStore={{ id: store.id, name: store.store_name, brand: store.brand, by }} onBack={() => setStore(null)} backLabel="Choose another store" onDone={onDone} />
     );
 
     const needle = q.trim().toLowerCase();

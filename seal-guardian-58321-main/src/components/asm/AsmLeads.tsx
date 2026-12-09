@@ -26,10 +26,17 @@ const PAGE = 50;
 
 const istDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
-const inPeriod = (iso: string, period: Period) => {
+/*
+ * The Insta sheet's day ("Meta day", as on head office's leads): each day runs
+ * from 10:30 AM to 10:30 AM India time, so counts agree with the sheet.
+ */
+const META_DAY_SHIFT_MS = 10.5 * 3_600_000;
+
+const inPeriod = (iso: string, period: Period, metaDay = false) => {
     if (period === "all") return true;
-    const day = istDay(new Date(iso));
-    const today = istDay(new Date());
+    const shift = metaDay ? META_DAY_SHIFT_MS : 0;
+    const day = istDay(new Date(Date.parse(iso) - shift));
+    const today = istDay(new Date(Date.now() - shift));
     if (period === "today") return day === today;
     if (period === "month") return day.slice(0, 7) === today.slice(0, 7);
     return Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`) <= 6 * 86_400_000;
@@ -124,16 +131,18 @@ export const AsmLeads = () => {
     };
 
     useEffect(() => { load(); }, []);
-    useEffect(() => { setShown(PAGE); }, [period, product, search]);
+    const [metaDay, setMetaDayState] = useState(() => localStorage.getItem("asmLeads.metaDay") === "1");
+    const setMetaDay = (on: boolean) => { setMetaDayState(on); localStorage.setItem("asmLeads.metaDay", on ? "1" : "0"); };
+    useEffect(() => { setShown(PAGE); }, [period, product, search, metaDay]);
 
     const visible = useMemo(() => {
         const q = search.trim().toLowerCase();
         return leads.filter(l =>
-            inPeriod(l.created_at, period)
+            inPeriod(l.created_at, period, metaDay)
             && (product === "all" || l.product === product)
             && (!q || [l.customer_name, l.customer_phone, l.matched_area, l.raw_area, l.pincode, l.car_model, l.state]
                 .some(v => (v || "").toLowerCase().includes(q))));
-    }, [leads, period, product, search]);
+    }, [leads, period, product, search, metaDay]);
 
     const filtered = period !== "all" || product !== "all" || !!search.trim();
 
@@ -179,6 +188,15 @@ export const AsmLeads = () => {
                             {PERIODS.map(p => <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>)}
                         </SelectContent>
                     </Select>
+                    <button
+                        type="button"
+                        onClick={() => setMetaDay(!metaDay)}
+                        aria-pressed={metaDay}
+                        title="Count each day from 10:30 AM to 10:30 AM, like the Insta sheet"
+                        className={cn("h-11 shrink-0 rounded-xl border px-3 text-sm font-semibold transition-colors", metaDay ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-orange-200")}
+                    >
+                        Meta day
+                    </button>
                     <Select value={product} onValueChange={setProduct}>
                         <SelectTrigger className="h-11 flex-1 md:w-44 rounded-xl border-slate-200 bg-white text-sm font-semibold"><SelectValue /></SelectTrigger>
                         <SelectContent className="rounded-xl">

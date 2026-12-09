@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticateAnySession, requireRole } from '../middleware/auth.js';
-import { asmExpenseUpload, asmPhotoUpload, attachPublicUrls } from '../config/localUpload.js';
+import { asmExpenseUpload, asmPhotoUpload, attachPublicUrls, claimUpload } from '../config/localUpload.js';
 import { AsmExpenseController } from '../controllers/asmExpense.controller.js';
 import { AsmPortalController } from '../controllers/asmPortal.controller.js';
 import { AsmInsightsController } from '../controllers/asmInsights.controller.js';
@@ -48,6 +48,17 @@ router.get('/stores/:id/posm-sent', ...asmOnly, AsmInsightsController.storePosm)
 router.get('/alerts', ...asmOnly, AsmInsightsController.alerts);
 router.get('/audits', ...asmOnly, AsmInsightsController.audits);
 router.get('/claims', ...asmOnly, ClaimsController.asmList);
+// The ASM raises a claim for one of their stores (9 Dec 2026), with the store form's photos.
+const claimFiles = (req: Request, res: Response, next: NextFunction) => {
+    claimUpload.any()(req, res, (err: any) => {
+        if (err) return res.status(400).json({ success: false, error: err.code === 'LIMIT_FILE_COUNT' ? 'Up to 12 files' : err.code === 'LIMIT_FILE_SIZE' ? 'A file is over 60 MB' : (err.message || 'File upload failed') });
+        attachPublicUrls(req, res, next);
+    });
+};
+router.get('/claims/raise/stores', ...asmOnly, ClaimsController.asmRaiseStores);
+router.get('/claims/raise/warranties', ...asmOnly, ClaimsController.asmStoreWarranties);
+router.get('/claims/raise/search', ...asmOnly, ClaimsController.asmStoreSearch);
+router.post('/claims/raise', ...asmOnly, signalAdminAttentionOnSuccess, claimFiles, ClaimsController.asmRaise);
 router.get('/old-warranties', ...asmOnly, ClaimsController.asmOldWarranties);
 router.get('/orders', ...asmOnly, AsmInsightsController.orders);
 router.get('/warranties', ...asmOnly, AsmInsightsController.warranties);

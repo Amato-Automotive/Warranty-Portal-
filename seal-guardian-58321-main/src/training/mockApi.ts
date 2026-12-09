@@ -6,6 +6,7 @@ import { seedClaims, registerClaimRoutes, warrantyCard } from "./claims";
 import { registerNewerRoutes } from "./newer";
 import { seedSellMore, registerSellMoreRoutes, sellMoreCard, sellMoreScheme, storeSellMore, isSellMoreId } from "./sellMore";
 import { seedForms, registerExtraRoutes, demoFitment } from "./extras";
+import { registerAsmRoutes, asmUser } from "./asm";
 
 /**
  * The API, answered in the browser for a training tab (see ./flag.ts).
@@ -22,6 +23,8 @@ import { seedForms, registerExtraRoutes, demoFitment } from "./extras";
 
 
 const mode: Mode = new URLSearchParams(window.location.search).get("as") === "distributor" ? "distributor" : "franchise";
+/* The ASM portal (?as=asm): the practice store is one of the ASM's stores, so it is built as a franchise underneath. */
+const asmMode = new URLSearchParams(window.location.search).get("as") === "asm";
 const S = seed(mode);
 S.claims = seedClaims(S);
 S.forms = seedForms(mode === "distributor");
@@ -244,6 +247,10 @@ registerClaimRoutes(onFirst, S, helpers);
 registerSellMoreRoutes(onFirst, S, { ...helpers, onlyBuyMore: mode === "distributor" });
 registerExtraRoutes(onFirst, S, { ...helpers, mode }, loadCatalogue);
 registerNewerRoutes(onFirst, S, { ...helpers, mode, warrantyCard, displayOf: (id: string, v: any) => displayOf(id, v) });
+if (asmMode) {
+    registerAsmRoutes(onFirst, S, { ...helpers, displayOf: (id: string, v: any) => displayOf(id, v) });
+    S.user = { ...asmUser };
+}
 
 /* auth */
 on("GET", "/auth/me", () => ({ success: true, user: S.user }));

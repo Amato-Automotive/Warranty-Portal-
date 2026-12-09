@@ -336,7 +336,10 @@ function unregisteredCard(u: Unreg, product?: ListProduct): ClaimWarranty {
  * 7 Dec 2026): the same form, for that store. The claim then waits for the
  * store to verify it.
  */
-export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { onBack: () => void; onDone: (c: Claim) => void; preset?: ClaimWarranty; backLabel?: string; forStore?: { id: string; name: string; brand?: string | null } }) => {
+export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { onBack: () => void; onDone: (c: Claim) => void; preset?: ClaimWarranty; backLabel?: string; forStore?: { id: string; name: string; brand?: string | null; by?: 'admin' | 'asm' } }) => {
+    /* Head office's raise endpoints, or the ASM's for their own stores (9 Dec 2026). */
+    const raiseBase = forStore?.by === 'asm' ? '/asm-portal/claims/raise' : '/claims/admin/raise';
+    const raiser = forStore?.by === 'asm' ? 'ASM' : 'Head office';
     const { toast } = useToast();
     const { user } = useAuth();
     // The warranty products, as on the registration form: an Autocruze store sees only Autocruze's.
@@ -381,9 +384,9 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
     useEffect(() => {
         setOwn(null);
         const params = { ...(forStore ? { store: forStore.id } : {}), ...(allWarranties ? { all: '1' } : {}) };
-        const req = forStore ? api.get('/claims/admin/raise/warranties', { params }) : api.get('/claims/store/warranties', { params });
+        const req = forStore ? api.get(`${raiseBase}/warranties`, { params }) : api.get('/claims/store/warranties', { params });
         req.then(r => setOwn(r.data.warranties ?? [])).catch(() => setOwn([]));
-    }, [forStore?.id, allWarranties]);
+    }, [forStore?.id, allWarranties, raiseBase]); // eslint-disable-line react-hooks/exhaustive-deps
     const needle = q.trim().toLowerCase();
     const digits = needle.replace(/\D/g, '');
     const shownOwn = (own ?? []).filter(x => !needle
@@ -406,7 +409,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
         setSearching(true);
         try {
             const r = forStore
-                ? await api.get('/claims/admin/raise/search', { params: { q, store: forStore.id } })
+                ? await api.get(`${raiseBase}/search`, { params: { q, store: forStore.id } })
                 : await api.get('/claims/store/search', { params: { q } });
             setFound(r.data.warranties ?? []);
             setW(null);
@@ -437,7 +440,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
                 problem, description, remarks, ...vehicle, ...(asksMaterial ? { material } : {}),
             }, { media, bill, vehicle_photo: vehiclePhoto });
             if (forStore) fd.append('store_id', forStore.id);
-            const r = await api.post(forStore ? '/claims/admin/raise' : '/claims/store', fd);
+            const r = await api.post(forStore ? raiseBase : '/claims/store', fd);
             toast(forStore
                 ? { title: `Claim ${r.data.claim.claim_no} raised for ${forStore.name}`, description: 'The store verifies it next. The store and the customer are told.' }
                 : { title: `Claim ${r.data.claim.claim_no} sent to the plant`, description: 'The customer is told too.' });
@@ -463,7 +466,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
             <button onClick={onBack} className="inline-flex h-11 items-center gap-1 rounded-xl px-3 text-sm font-semibold hover:bg-gray-100"><ChevronLeft className="h-4 w-4" />{backLabel ?? 'All claims'}</button>
             <div className="px-1">
                 <h1 className="text-2xl font-extrabold text-gray-900">{forStore ? `Request for ${forStore.name}` : 'Request for a customer'}</h1>
-                <p className="text-sm text-gray-500">Warranty claim / alteration{forStore ? ' · raised by head office, verified by the store' : ''}</p>
+                <p className="text-sm text-gray-500">Warranty claim / alteration{forStore ? ` · raised by ${forStore.by === 'asm' ? 'you' : 'head office'}, verified by the store` : ''}</p>
             </div>
 
             {/* Mobile first: the three kinds in one row with icons; the chosen one's meaning shows under them. */}
@@ -573,7 +576,7 @@ export const StoreRaise = ({ onBack, onDone, preset, backLabel, forStore }: { on
                         </div>
                         <VehiclePhoto files={vehiclePhoto} onChange={setVehiclePhoto} />
                     </FormStep>
-                    <FormStep n={5} title={forStore ? 'Head office remarks' : 'Your remarks for the plant'} done={!!remarks.trim()}>
+                    <FormStep n={5} title={forStore ? `${raiser} remarks` : 'Your remarks for the plant'} done={!!remarks.trim()}>
                         <Textarea value={remarks} onChange={e => setRemarks(e.target.value)} rows={3} className="rounded-xl" placeholder={forStore ? 'Who asked for it and what is needed' : 'What you checked and what is needed'} />
                     </FormStep>
                     <div className="hidden sm:flex justify-end">{sendButton}</div>

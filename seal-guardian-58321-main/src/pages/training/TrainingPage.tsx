@@ -2,10 +2,14 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { GraduationCap, Loader2 } from "lucide-react";
 import FranchiseDashboard from "@/pages/FranchiseDashboard";
+import AsmHome from "@/pages/asm/AsmHome";
 import { API_URL } from "@/lib/api";
 import { TRAINING, TRAINING_EXIT_KEY, admit } from "@/training/flag";
 
 type Who = "checking" | "admin" | "asm" | "none";
+
+/* /training?as=asm: the ASM portal on made-up stores (9 Dec 2026). */
+const asAsm = new URLSearchParams(window.location.search).get("as") === "asm";
 
 /**
  * The franchise dashboard in training mode (see training/flag.ts): the real
@@ -25,7 +29,7 @@ const TrainingPage = () => {
         // Reached by in-app navigation: the live adapter is still in place, so
         // load the page properly before anything renders.
         if (!TRAINING) { window.location.reload(); return; }
-        document.title = "Training · Franchise portal";
+        document.title = asAsm ? "Training · ASM portal" : "Training · Franchise portal";
         const real = axios.create({ baseURL: API_URL, withCredentials: true });
         real.get("/auth/me")
             .then(r => r.data?.user?.role === "admin" ? "admin" as const : Promise.reject())
@@ -63,7 +67,7 @@ const TrainingPage = () => {
         );
     }
 
-    return <FranchiseDashboard />;
+    return asAsm ? <AsmHome /> : <FranchiseDashboard />;
 };
 
 export default TrainingPage;

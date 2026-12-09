@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { GraduationCap, RotateCcw, LogOut, Store, Warehouse, EyeOff } from "lucide-react";
+import { GraduationCap, RotateCcw, LogOut, Store, Warehouse, EyeOff, BriefcaseBusiness } from "lucide-react";
 import { TRAINING_EXIT_KEY, isAdmitted } from "@/training/flag";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 
 /* Fixed for the tab, like the sandbox's own mode (mockApi reads the same
    address when it loads); the dashboard may later move to a page without it. */
-const distributor = new URLSearchParams(window.location.search).get("as") === "distributor";
+type As = "franchise" | "distributor" | "asm";
+const asParam = new URLSearchParams(window.location.search).get("as");
+const current: As = asParam === "distributor" ? "distributor" : asParam === "asm" ? "asm" : "franchise";
 
 /* Hidden for recording a training video: kept for the tab, so Start over and
    reloads stay clean; Ctrl+Shift+H brings it back. */
@@ -69,7 +71,7 @@ const TrainingBar = () => {
         // Not opened by a script (or the browser refused): go back instead.
         setTimeout(() => window.location.assign(sessionStorage.getItem(TRAINING_EXIT_KEY) || "/"), 150);
     };
-    const switchTo = (as: "franchise" | "distributor") => window.location.assign(as === "distributor" ? "/training?as=distributor" : "/training");
+    const switchTo = (as: As) => window.location.assign(as === "franchise" ? "/training" : `/training?as=${as}`);
 
     return (
         <div role="region" aria-label="Training mode"
@@ -78,8 +80,8 @@ const TrainingBar = () => {
             <span className="font-semibold text-amber-900 whitespace-nowrap">Training</span>
             <span className="hidden md:inline text-amber-800 whitespace-nowrap">· nothing here is real or sent to anyone</span>
             <div className="ml-1 inline-flex rounded-full bg-white/80 p-0.5 border border-amber-200">
-                {([["franchise", "Franchise", Store], ["distributor", "Distributor", Warehouse]] as const).map(([key, label, Icon]) => {
-                    const on = (key === "distributor") === distributor;
+                {([["franchise", "Franchise", Store], ["distributor", "Distributor", Warehouse], ["asm", "ASM", BriefcaseBusiness]] as const).map(([key, label, Icon]) => {
+                    const on = key === current;
                     return (
                         <button key={key} type="button" aria-pressed={on} onClick={() => !on && switchTo(key)}
                             className={cn("inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium", on ? "bg-amber-500 text-white" : "text-amber-900 hover:bg-amber-100")}>
@@ -89,7 +91,7 @@ const TrainingBar = () => {
                 })}
             </div>
             {/* Back to the start, as the mode it is in: a reload of /training rebuilds the store. */}
-            <button type="button" onClick={() => switchTo(distributor ? "distributor" : "franchise")} title="Start over with a fresh store"
+            <button type="button" onClick={() => switchTo(current)} title="Start over with a fresh store"
                 className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium text-amber-900 hover:bg-amber-100 whitespace-nowrap">
                 <RotateCcw className="h-3.5 w-3.5" /><span className="hidden sm:inline">Start over</span>
             </button>

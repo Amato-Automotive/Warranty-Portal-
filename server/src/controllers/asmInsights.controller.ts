@@ -50,19 +50,65 @@ async function schemesFor(storeIds: Set<string>) {
             history: months.map(mm => ({ key: mm.key, label: mm.label, target: x.months?.[mm.key]?.target ?? null, points: x.months?.[mm.key]?.calculated ?? 0, reward: x.months?.[mm.key]?.reward ?? null })),
         };
     });
+    /* A store's redeem request waiting with head office: how many free sets of each offer it asks for. */
+    const asked = new Map<string, { offer1: number; offer2: number }>();
+    for (const c of buy.free_sets ?? []) if (c.status === 'requested' && storeIds.has(String(c.store_id))) asked.set(String(c.store_id), c.pick ?? { offer1: 0, offer2: 0 });
     const buyMore = (buy.stores ?? []).filter((x: any) => storeIds.has(x.store_id)).map((x: any) => ({
         store_id: x.store_id, store_name: x.store_name, city: x.city, distributors: x.distributors ?? [],
         approved_sets: setsTotal(x.approved as Sets), available_sets: x.eligibility?.total ?? 0,
         offer1: x.eligibility?.offer1 ?? null, offer2_ready: Boolean(x.eligibility?.offer2_ready),
         ready: Boolean(x.eligibility?.offer1?.ready || x.eligibility?.offer2_ready),
+        /* Free sets each offer makes now. */
+        offer1_count: Number(x.eligibility?.offer1?.count) || 0, offer2_count: Number(x.eligibility?.offer2_count) || 0,
+        asked: asked.get(x.store_id) ?? null,
         free_sets: x.rewards ?? 0, waiting_sets: x.waiting_sets ?? 0, requests: x.requests ?? 0,
     }));
     const invoices = (buy.invoices ?? []).filter((i: any) => storeIds.has(i.store_id)).map((i: any) => ({
-        id: i.id, store_id: i.store_id, store_name: i.store_name, invoice_no: i.invoice_no, invoice_date: i.invoice_date,
-        sets: setsTotal(i.sets as Sets), status: i.status, review_note: i.review_note ?? null, added: day(i.created_at),
+        id: i.id, store_id: i.store_id, store_name: i.store_name, city: i.city ?? null, invoice_no: i.invoice_no, invoice_date: i.invoice_date,
+        sets: setsTotal(i.sets as Sets), kinds: i.sets as Sets, status: i.status, review_note: i.review_note ?? null, added: day(i.created_at),
+        /* The day head office approved or rejected it. */
+        reviewed: i.status !== 'pending' && i.reviewed_at ? day(new Date(i.reviewed_at)) : null,
         added_by: i.added_by ? `Distributor: ${i.added_by}` : i.added_by_admin ? 'Head office' : 'Store',
+        added_kind: i.added_by_admin ? 'admin' : i.added_by ? 'distributor' : 'store',
     }));
     return { program: { title: s.title, live, starts_on: day(s.starts_on), ends_on: day(s.ends_on) }, month: months.find(m => m.key === now) ?? null, sell_more: sellMore, buy_more: buyMore, invoices };
+}
+
+/**
+ * Every other running or ended scheme (Plan Karo Save Karo and the like): its
+ * leaderboard cut to the ASM's stores, keeping each store's overall rank.
+ * Target schemes have no leaderboard, so they are left out.
+ */
+async function otherSchemesFor(storeIds: Set<string>) {
+    const [rows]: any = await db.execute(
+        `SELECT id, title, status, settings, starts_on, ends_on FROM schemes
+          WHERE deleted_at IS NULL AND status IN ('published', 'ended') AND id <> ? ORDER BY status = 'published' DESC, ends_on DESC`, [SELL_MORE_ID]);
+    const out = [];
+    for (const r of rows) {
+        if (json<any>(r.settings, {}).run === 'targets') continue;
+        const d = await report(SchemeController.adminGet, String(r.id)).catch(() => null);
+        if (!d) continue;
+        const board = (d.leaderboard ?? []).filter((b: any) => storeIds.has(String(b.store_id))).sort((a: any, b: any) => a.rank - b.rank);
+        const joined = (d.participants ?? []).filter((p: any) => storeIds.has(String(p.store_id)));
+        const mine = (d.entries ?? []).filter((e: any) => storeIds.has(String(e.store_id)));
+        if (!board.length && !joined.length) continue;
+        const waiting = new Map<string, number>();
+        for (const e of mine) if (e.status === 'pending') waiting.set(String(e.store_id), (waiting.get(String(e.store_id)) ?? 0) + 1);
+        out.push({
+            id: String(r.id), title: r.title, status: r.status, starts_on: day(r.starts_on), ends_on: day(r.ends_on),
+            stores_ranked: (d.leaderboard ?? []).length, joined: joined.length,
+            entries_waiting: mine.filter((e: any) => e.status === 'pending').length,
+            rows: board.map((b: any) => ({
+                store_id: String(b.store_id), store_name: b.store_name, city: b.city ?? null, rank: b.rank, score: Number(b.score) || 0, approved: Number(b.approved) || 0,
+                club: b.club ?? null, reward: b.reward ?? null, paid: Boolean(b.paid_at), delivery: b.delivery ?? null,
+                waiting: waiting.get(String(b.store_id)) ?? 0, months: b.months ?? [],
+            })),
+            /* Stores that joined but have nothing on the board yet. */
+            not_started: joined.filter((p: any) => !board.some((b: any) => String(b.store_id) === String(p.store_id)))
+                .map((p: any) => ({ store_id: String(p.store_id), store_name: p.store_name, city: p.city ?? null })),
+        });
+    }
+    return out;
 }
 
 async function posmFor(ids: string[], today: string) {
@@ -97,8 +143,9 @@ export class AsmInsightsController {
             const asmId = await asmIdFor(req);
             if (!asmId) return res.status(403).json({ error: 'Your ASM account was not found' });
             const stores = await storesOfAsm(asmId);
-            const data = await schemesFor(new Set(stores.map((s: any) => String(s.vendor_details_id))));
-            res.json({ success: true, ...(data ?? { program: null, month: null, sell_more: [], buy_more: [], invoices: [] }) });
+            const ids = new Set(stores.map((s: any) => String(s.vendor_details_id)));
+            const [data, others] = await Promise.all([schemesFor(ids), otherSchemesFor(ids)]);
+            res.json({ success: true, ...(data ?? { program: null, month: null, sell_more: [], buy_more: [], invoices: [] }), others });
         } catch (error) { fail(res, 'the schemes', error); }
     }
 

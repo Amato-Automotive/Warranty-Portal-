@@ -46,8 +46,9 @@ function fromRow(row: any) {
     return out;
 }
 
+/* An ASM is head office staff: what they do on a claim shows as Autoform's (9 Dec 2026). */
 const actorOf = (req: AuthRequest): Actor =>
-    req.user?.role === 'admin' ? 'admin' : req.user?.role === 'vendor' ? 'vendor' : 'customer';
+    req.user?.role === 'admin' || req.user?.role === 'asm' ? 'admin' : req.user?.role === 'vendor' ? 'vendor' : 'customer';
 
 /**
  * The plant person's rights, from the admin permissions: one switch per step
@@ -628,6 +629,20 @@ async function readRequest(req: AuthRequest, store: { id: string; store_name: st
 }
 
 /** A store head office raises a claim for: an active franchise store. */
+/** The signed-in ASM's id. */
+async function asmIdOf(req: AuthRequest): Promise<string | null> {
+    const [[asm]]: any = await db.execute('SELECT id FROM asms WHERE profile_id = ?', [req.user!.id]);
+    return asm ? String(asm.id) : null;
+}
+
+/** One of the signed-in ASM's stores, or null. */
+async function asmStoreOf(req: AuthRequest, id: unknown) {
+    const asmId = await asmIdOf(req);
+    if (!asmId) return null;
+    const [r]: any = await db.execute('SELECT id, user_id, store_name FROM vendor_details WHERE id = ? AND asm_id = ? LIMIT 1', [String(id ?? ''), asmId]);
+    return r[0] ?? null;
+}
+
 async function storeById(id: unknown) {
     const [r]: any = await db.execute('SELECT id, user_id, store_name FROM vendor_details WHERE id = ? LIMIT 1', [String(id ?? '')]);
     return r[0] ?? null;
@@ -906,6 +921,83 @@ export default class ClaimsController {
             return ok(res, { claim: view(c, whoOf(req)) }, 201);
         } catch (e) {
             console.error('claims.adminRaise', e);
+            return bad(res, 'Could not raise the claim', 500);
+        }
+    }
+
+    /* ─── The ASM, for one of their stores (9 Dec 2026) ───────────────── */
+    /*
+     * The same form head office uses, limited to the ASM's own stores. Like
+     * head office's, the claim waits at the store's verify step, and the store
+     * and the customer are told.
+     */
+
+    /** GET /api/asm-portal/claims/raise/stores — the ASM's active stores. */
+    static async asmRaiseStores(req: AuthRequest, res: Response) {
+        try {
+            const asmId = await asmIdOf(req);
+            if (!asmId) return bad(res, 'Your ASM account was not found', 403);
+            const [rows]: any = await db.execute(
+                `SELECT vd.id, TRIM(vd.store_name) AS store_name, vd.city, vd.allowed_brands AS brand
+                   FROM vendor_details vd JOIN vendor_verification vv ON vv.user_id = vd.user_id
+                  WHERE vd.asm_id = ? AND vv.is_verified = 1 AND vv.is_active = 1 AND TRIM(COALESCE(vd.store_name, '')) <> ''
+                  ORDER BY vd.store_name`, [asmId]);
+            return ok(res, { stores: rows });
+        } catch (e) {
+            console.error('claims.asmRaiseStores', e);
+            return bad(res, 'Could not load your stores', 500);
+        }
+    }
+
+    /** GET /api/asm-portal/claims/raise/warranties?store= — the store's approved warranties. */
+    static async asmStoreWarranties(req: AuthRequest, res: Response) {
+        try {
+            const v = await asmStoreOf(req, req.query.store);
+            if (!v) return bad(res, 'Store not found', 404);
+            return ok(res, { warranties: await warrantiesOfStore(String(v.id), req.query.all === '1') });
+        } catch (e) {
+            console.error('claims.asmStoreWarranties', e);
+            return bad(res, "Could not load the store's warranties", 500);
+        }
+    }
+
+    /** GET /api/asm-portal/claims/raise/search?store=&q= — warranties across all stores, and the store's old ones. */
+    static async asmStoreSearch(req: AuthRequest, res: Response) {
+        try {
+            const q = String(req.query.q ?? '').trim();
+            if (q.length < 4) return bad(res, 'Enter the phone number, UID or car number');
+            const v = await asmStoreOf(req, req.query.store);
+            if (!v) return bad(res, 'Store not found', 404);
+            return ok(res, { warranties: await searchWarranties(q, String(v.id)) });
+        } catch (e) {
+            console.error('claims.asmStoreSearch', e);
+            return bad(res, 'Search failed', 500);
+        }
+    }
+
+    /** POST /api/asm-portal/claims/raise — store_id (one of the ASM's) plus the store form's fields. */
+    static async asmRaise(req: AuthRequest, res: Response) {
+        try {
+            if (!(await claimsLive())) return bad(res, NOT_LIVE, 403);
+            const b = req.body ?? {};
+            const v = await asmStoreOf(req, b.store_id);
+            if (!v) return bad(res, 'Choose one of your stores', 404);
+            const r = await readRequest(req, { id: String(v.id), store_name: v.store_name ?? null }, b);
+            if ('error' in r) return bad(res, r.error!, (r as any).status ?? 400);
+            const { type, w, fields, media, bill, chargeAgreed, kindText } = r;
+
+            const by = (req.user as any)?.name ? `ASM · ${(req.user as any).name}` : 'ASM';
+            const storeName = String(v.store_name ?? '').trim() || 'the store';
+            const c = await createClaim(req, w, {
+                ...fields, storeId: String(v.id), via: 'asm', media, requestType: type, bill, chargeAgreed,
+                text: `Raised by ${by} for ${storeName}${kindText}`,
+                note: [fields.description, b.remarks ? `ASM: ${String(b.remarks).trim()}` : null].filter(Boolean).join('\n') || null,
+            });
+            await tell(c, `Your ASM raised ${REQUEST_WORDS[type as RequestType]} for your customer: ${problemLabel(c)}. Please check it and verify.`, { store: true });
+            await tell(c, `A claim was raised for you at ${storeName}: ${problemLabel(c)}. The store will check it next.`, { customer: true });
+            return ok(res, { claim: view(c, { actor: 'vendor' }, true) }, 201);
+        } catch (e) {
+            console.error('claims.asmRaise', e);
             return bad(res, 'Could not raise the claim', 500);
         }
     }
