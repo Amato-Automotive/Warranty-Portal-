@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/pagination";
 import { downloadCSV, formatToIST, cn, getWarrantyExpiration } from "@/lib/utils";
 import api, { getErrorMessage } from "@/lib/api";
+import { DistributorStoreData } from "@/components/fms/DistributorStoreData";
 import { useToast } from "@/hooks/use-toast";
 import { StoreActivityPanel } from "./AdminPortalActivity";
 import { OldWarrantyStoreRows } from "./AdminOldWarrantyPlacement";
@@ -1085,13 +1086,16 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
 
             <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="space-y-6">
                 {/* Twelve tabs with their counts: two rows of six on a wide screen. */}
-                <TabsList className={`grid w-full h-auto p-1 bg-slate-100 rounded-lg ${isDistributorsView ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6'}`}>
-                    <TabsTrigger value="warranties" className="py-2.5">Warranties ({vendor.warranties?.length || 0})</TabsTrigger>
-                    <TabsTrigger value="manpower" className="py-2.5">Manpower ({vendor.manpower?.length || 0})</TabsTrigger>
+                <TabsList className={`grid w-full h-auto p-1 bg-slate-100 rounded-lg ${isDistributorsView ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6'}`}>
+                    {/* A distributor: its mapped stores' warranties and claims, never its own store's (9 Dec 2026). */}
+                    {isDistributorsView
+                        ? <TabsTrigger value="warranties" className="py-2.5">Stores' warranties &amp; claims</TabsTrigger>
+                        : <TabsTrigger value="warranties" className="py-2.5">Warranties ({vendor.warranties?.length || 0})</TabsTrigger>}
+                    {!isDistributorsView && <TabsTrigger value="manpower" className="py-2.5">Manpower ({vendor.manpower?.length || 0})</TabsTrigger>}
                     {/* Time in the portal and what they did — franchises and distributors alike. */}
                     {vendor.vendor_details_id && <TabsTrigger value="activity" className="py-2.5">Activity</TabsTrigger>}
                     {/* Warranties from the old portal placed on this store. */}
-                    {vendor.vendor_details_id && <TabsTrigger value="old-warranties" className="py-2.5">{withCount("Old warranties", tabCounts?.old_warranties)}</TabsTrigger>}
+                    {vendor.vendor_details_id && !isDistributorsView && <TabsTrigger value="old-warranties" className="py-2.5">{withCount("Old warranties", tabCounts?.old_warranties)}</TabsTrigger>}
                     {isDistributorsView && (
                         <TabsTrigger value="franchises" className="py-2.5">Franchises ({franchises.length})</TabsTrigger>
                     )}
@@ -1217,6 +1221,17 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
                     </>
                 )}
 
+                {isDistributorsView ? (
+                <TabsContent value="warranties">
+                    <Card className="border-orange-100 shadow-sm">
+                        <CardContent className="pt-6">
+                            {vendor.distributor_id
+                                ? <DistributorStoreData base={`/admin/distributors/${vendor.distributor_id}`} />
+                                : <p className="text-sm text-slate-500">No distributor record.</p>}
+                        </CardContent>
+                    </Card>
+                </TabsContent>
+                ) : (
                 <TabsContent value="warranties">
                     <Card className="border-orange-100 shadow-sm">
                         <CardHeader>
@@ -1352,6 +1367,7 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 <TabsContent value="manpower">
                     <Card className="border-orange-100 shadow-sm">

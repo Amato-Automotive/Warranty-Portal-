@@ -551,6 +551,10 @@ on("POST", "/orders/:id/messages", ({ p, body }) => {
 
 /* orders — the distributor's side */
 on("GET", "/orders/distributor/franchises", () => ({ success: true, franchises: S.franchises }));
+// Its stores' warranties and claims, read only: the practice stores have none yet.
+const storeCounts = () => (S.franchises ?? []).map((f: any) => ({ store_id: String(f.vendor_id), store_name: f.store_name, store_code: null, city: f.city ?? null, total: 0, validated: 0, pending: 0, rejected: 0, open: 0 }));
+on("GET", "/orders/distributor/store-warranties", () => ({ success: true, stores: storeCounts(), rows: [], total: 0, page: 1, pages: 1 }));
+on("GET", "/orders/distributor/store-claims", () => ({ success: true, stores: storeCounts(), rows: [], total: 0, page: 1, pages: 1 }));
 on("GET", "/orders/distributor/inventory", async () => ({
     success: true, distributorId: S.distributor.id, distributorName: S.distributor.name, inventory: mode === "distributor" ? (await stockRows()).rows : [],
 }));
