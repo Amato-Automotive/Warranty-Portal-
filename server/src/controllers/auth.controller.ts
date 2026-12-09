@@ -379,6 +379,21 @@ export class AuthController {
             error: 'This store account has been deactivated. Please contact Autoform support.'
           });
         }
+
+        // The Partner Portal: the number must be the kind it signs in as. A store
+        // that is both signs in as either (9 Dec 2026). Older pages send no side.
+        const as = req.body.as;
+        if (as === 'franchise' || as === 'distributor') {
+          const [[vd]]: any = await executeWithRetry('SELECT is_distributor, is_franchise FROM vendor_details WHERE user_id = ?', [user.id]);
+          const isDistributor = Boolean(vd?.is_distributor);
+          const isFranchise = vd?.is_franchise === undefined ? true : Boolean(vd.is_franchise);
+          if (as === 'distributor' && !isDistributor) {
+            return res.status(403).json({ error: 'This number is not registered as a distributor. Please sign in as Franchise.' });
+          }
+          if (as === 'franchise' && !isFranchise) {
+            return res.status(403).json({ error: 'This number is registered as a distributor. Please sign in as Distributor.' });
+          }
+        }
       }
 
       // Invalidate any previous unused OTPs for this user before generating a new one

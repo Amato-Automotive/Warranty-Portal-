@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth, UserRole } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
-import { User, Building, Loader2 } from "lucide-react";
+import { User, Building, Truck, Loader2 } from "lucide-react";
+import { setPartnerSide, type PartnerSide } from "@/lib/partnerSide";
 import { getEmailError, validateIndianMobile } from "@/lib/validation";
 import RoleCard from "@/components/ui/RoleCard";
 import OTPInput from "@/components/ui/OTPInput";
@@ -15,15 +16,16 @@ import api from "@/lib/api";
 const Login = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialRole = searchParams.get("role") as UserRole;
-  const mode = searchParams.get("mode"); // "warranty" | "franchise" | null
+  const mode = searchParams.get("mode"); // "warranty" | "franchise" | "partner" | null
 
   // Derive locked role and title from mode
   const isWarrantyMode  = mode === "warranty";
-  const isFranchiseMode = mode === "franchise";
+  // The Partner Portal (the website's partner link uses mode=franchise): franchise or distributor.
+  const isFranchiseMode = mode === "franchise" || mode === "partner";
   const isLockedMode    = isWarrantyMode || isFranchiseMode;
 
   const portalTitle = isFranchiseMode
-    ? "Franchise Management Portal"
+    ? "Partner Portal"
     : "Warranty Portal";
 
   // State
@@ -31,10 +33,14 @@ const Login = () => {
     if (isWarrantyMode)  return 'customer';
     if (isFranchiseMode) return 'vendor';
     if (initialRole === 'vendor' || initialRole === 'admin') return initialRole;
+    if (initialRole === ('distributor' as any)) return 'vendor';
     return 'customer';
   };
 
   const [selectedRole, setSelectedRole] = useState<'customer' | 'vendor' | 'admin'>(getInitialRole());
+  // A partner signs in as a franchise or as a distributor; one number may be both (9 Dec 2026).
+  const [side, setSide] = useState<PartnerSide>(searchParams.get("as") === "distributor" || initialRole === ("distributor" as any) ? "distributor" : "franchise");
+  const pickPartner = (s: PartnerSide) => { setSelectedRole('vendor'); setSide(s); setSearchParams(isLockedMode ? { mode: mode!, as: s } : { role: 'vendor', as: s }); };
   const [step, setStep] = useState<'email' | 'otp'>('email');
   const [identifier, setIdentifier] = useState("");
   const [identifierError, setIdentifierError] = useState("");
@@ -145,7 +151,7 @@ const Login = () => {
 
     setLoading(true);
     try {
-      const result = await login(identifier, selectedRole);
+      const result = await login(identifier, selectedRole, selectedRole === 'vendor' ? side : undefined);
       if (result.requiresOTP && result.userId) {
         setUserId(result.userId);
         setOtpBrand(result.brand ?? null);
@@ -156,7 +162,8 @@ const Login = () => {
       }
     } catch (error: any) {
       const errorMessage = getApiErrorMessage(error, "Login failed");
-      if (selectedRole !== 'admin' && (
+      // A distributor is added by head office, never registers itself.
+      if (selectedRole !== 'admin' && !(selectedRole === 'vendor' && side === 'distributor') && (
         errorMessage.toLowerCase().includes("not found") ||
         errorMessage.toLowerCase().includes("register first") ||
         errorMessage.toLowerCase().includes("not registered"))) {
@@ -177,6 +184,8 @@ const Login = () => {
     setLoading(true);
     try {
       const otpString = otp.join('');
+      // Kept before the session starts, so the dashboard opens on this side straight away.
+      if (selectedRole === 'vendor') setPartnerSide(userId, side);
       const result = await verifyOTP(userId, otpString);
       if (result && result.user) {
         toast({ title: "Login Successful", description: `Welcome back, ${result.user.name}!` });
@@ -227,7 +236,8 @@ const Login = () => {
 
   const getRoleDisplayName = () => {
     if (selectedRole === 'admin') return 'Administrator';
-    return selectedRole === 'vendor' ? 'Franchise' : 'Customer';
+    if (selectedRole === 'vendor') return side === 'distributor' ? 'Distributor' : 'Franchise';
+    return 'Customer';
   };
 
   return (
@@ -262,7 +272,17 @@ const Login = () => {
         {selectedRole !== 'admin' ? (
           <div className="mb-8">
             {/* Locked mode — show centered role pill */}
-            {isLockedMode ? (
+            {isFranchiseMode ? (
+              <>
+                <label className="text-xs font-bold uppercase tracking-widest text-white/80 mb-3 block">
+                  Sign in as
+                </label>
+                <div className="grid grid-cols-2 gap-4">
+                  <RoleCard icon={Building} title="Franchise" selected={side === 'franchise'} onClick={() => pickPartner('franchise')} />
+                  <RoleCard icon={Truck} title="Distributor" selected={side === 'distributor'} onClick={() => pickPartner('distributor')} />
+                </div>
+              </>
+            ) : isLockedMode ? (
               <div className="flex flex-col items-center gap-3">
                 <p className="text-xs font-bold uppercase tracking-widest text-white/60">
                   Signing in as
@@ -283,18 +303,27 @@ const Login = () => {
                 <label className="text-xs font-bold uppercase tracking-widest text-white/80 mb-3 block">
                   Continue as
                 </label>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-3 gap-3">
                   <RoleCard
+                    className="flex-col justify-center gap-1.5 px-1.5 py-3 text-center"
                     icon={User}
                     title="Customer"
                     selected={selectedRole === 'customer'}
                     onClick={() => { setSelectedRole('customer'); setSearchParams({ role: 'customer' }); }}
                   />
                   <RoleCard
+                    className="flex-col justify-center gap-1.5 px-1.5 py-3 text-center"
                     icon={Building}
                     title="Franchise"
-                    selected={selectedRole === 'vendor'}
-                    onClick={() => { setSelectedRole('vendor'); setSearchParams({ role: 'vendor' }); }}
+                    selected={selectedRole === 'vendor' && side === 'franchise'}
+                    onClick={() => pickPartner('franchise')}
+                  />
+                  <RoleCard
+                    className="flex-col justify-center gap-1.5 px-1.5 py-3 text-center"
+                    icon={Truck}
+                    title="Distributor"
+                    selected={selectedRole === 'vendor' && side === 'distributor'}
+                    onClick={() => pickPartner('distributor')}
                   />
                 </div>
               </>
@@ -345,7 +374,7 @@ const Login = () => {
               {loading ? (<><Loader2 className="mr-2 h-5 w-5 animate-spin" />Requesting...</>) : "Request OTP"}
             </Button>
 
-            {selectedRole !== 'admin' && (
+            {selectedRole !== 'admin' && !(selectedRole === 'vendor' && side === 'distributor') && (
               <p className="text-center text-sm text-white/60">
                 New here?{" "}
                 <Link to={`/register?role=${selectedRole}${mode ? `&mode=${mode}` : ''}`} className="font-semibold text-white hover:text-blue-300 hover:underline transition-colors">
