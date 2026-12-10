@@ -493,8 +493,8 @@ class POSMController {
                 ...(opts.byRole === 'distributor' ? { by_role: 'distributor' as const, by_name: opts.distName ?? null } : {}),
             }],
         });
-        /* The ASM or head office may mark it urgent as they raise it; a store asks its ASM. */
-        if ((opts.byRole === 'admin' || opts.byRole === 'asm') && String(req.body?.urgent) === 'true') {
+        /* Head office may mark it urgent as it raises it. ASMs no longer mark urgent (10 Dec 2026). */
+        if (opts.byRole === 'admin' && String(req.body?.urgent) === 'true') {
             await db.execute('UPDATE posm_requests SET urgent = 1, urgent_by = ?, urgent_at = NOW() WHERE id = ?', [urgentBy(req, opts.byRole, opts.asmName), requestId]);
         }
         if (note || noteFiles.length) {
