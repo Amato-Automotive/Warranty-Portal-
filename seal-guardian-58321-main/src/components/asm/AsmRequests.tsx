@@ -119,18 +119,7 @@ function PosmRequests({ reload }: { reload: number }) {
     const load = useCallback(() => api.get("/asm-portal/posm-requests").then(r => setRows(r.data.requests))
         .catch(e => { setRows([]); toast({ title: "Could not load the requests", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }), [toast]);
     useEffect(() => { load(); }, [load, reload]);
-    const [busy, setBusy] = useState<number | null>(null);
-    /* Urgent: the plant makes it first. The ASM can mark any open request of their stores, the store's own ones too. */
-    const setUrgent = async (r: Request, urgent: boolean) => {
-        setBusy(r.id);
-        try {
-            await api.put(`/asm-portal/posm/${r.id}/urgent`, { urgent });
-            toast({ title: urgent ? `${r.ticket_id} marked urgent` : `${r.ticket_id} no longer urgent`, description: urgent ? "The plant makes it first." : undefined });
-            await load();
-        } catch (e) {
-            toast({ title: "Could not change it", description: getErrorMessage(e, "Try again"), variant: "destructive" });
-        } finally { setBusy(null); }
-    };
+    /* Urgent is head office's mark; ASMs see it but no longer set it (10 Dec 2026). */
     const list = useMemo(() => (rows ?? []).filter(r => (only === "all" || !POSM_DONE.has(r.status))
         && (!q.trim() || `${r.ticket_id} ${r.store_name} ${r.city ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())))
         .sort((a, b) => Number(b.urgent && !POSM_DONE.has(b.status)) - Number(a.urgent && !POSM_DONE.has(a.status))), [rows, only, q]);
@@ -155,13 +144,10 @@ function PosmRequests({ reload }: { reload: number }) {
                                 <td className="max-w-[320px] px-3 py-2.5 text-xs text-slate-700">{r.what || "—"}</td>
                                 <td className="px-3 py-2.5 text-xs text-slate-600">{raisedBy(r.created_by_role, r.created_by_name)}</td>
                                 <td className="px-3 py-2.5 text-xs"><span className={cn("whitespace-nowrap rounded px-1.5 py-0.5 font-bold", reqTone(r.status))}>{STATUS_LABEL[r.status] ?? sentence(r.status)}</span></td>
-                                <td className="px-3 py-2.5 text-xs" onClick={e => e.stopPropagation()}>
-                                    {POSM_DONE.has(r.status) ? <span className="text-slate-300">—</span> : (
-                                        <button type="button" disabled={busy === r.id} onClick={() => setUrgent(r, !r.urgent)}
-                                            className={cn("whitespace-nowrap rounded-md border px-2 py-1 font-semibold disabled:opacity-50", r.urgent ? "border-slate-200 text-slate-600 hover:bg-slate-50" : "border-red-200 text-red-700 hover:bg-red-50")}>
-                                            {r.urgent ? "Not urgent" : "Mark urgent"}
-                                        </button>
-                                    )}
+                                <td className="px-3 py-2.5 text-xs">
+                                    {r.urgent && !POSM_DONE.has(r.status)
+                                        ? <span className="whitespace-nowrap rounded bg-red-50 px-1.5 py-0.5 font-bold text-red-700" title={r.urgent_by ? `Marked by ${r.urgent_by}` : undefined}>Urgent</span>
+                                        : <span className="text-slate-300">—</span>}
                                 </td>
                             </tr>
                         ))}

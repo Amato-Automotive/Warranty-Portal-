@@ -93,8 +93,7 @@ router.get('/stores/:id/posm-catalog', ...asmOnly, POSMController.getCatalogForA
 router.post('/stores/:id/posm', ...asmOnly, signalAdminAttentionOnSuccess, posmItemUpload, POSMController.submitItemsByAsm);
 router.get('/posm/:id', ...asmOnly, POSMController.getTicketDetails);
 router.post('/posm/:id/messages', ...asmOnly, posmNoteUpload, POSMController.sendMessage);
-router.put('/posm/:id/urgent', ...asmOnly, POSMController.setUrgent);
-router.put('/posm-lines/urgent', ...asmOnly, POSMHistoryController.setLinesUrgent);
+/* ASMs no longer mark POSM urgent, on requests or dispatch lines (10 Dec 2026); they still see head office's mark. */
 /* Franchise enquiries given to this ASM (1 Dec). */
 router.get('/franchise-enquiries', ...asmOnly, FE.asmList);
 router.post('/franchise-enquiries', ...asmOnly, FE.asmCreate);

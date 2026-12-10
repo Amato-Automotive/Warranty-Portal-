@@ -257,10 +257,9 @@ const GrievanceRow = ({ g, onReply }: { g: Grievance; onReply: (g: Grievance, te
     </Row>
 );
 
-const PosmRow = ({ r, onReply, onUrgent }: { r: PosmRequest; onReply: (r: PosmRequest, text: string, files: File[]) => Promise<boolean>; onUrgent: (r: PosmRequest, urgent: boolean) => Promise<void> }) => {
+const PosmRow = ({ r, onReply }: { r: PosmRequest; onReply: (r: PosmRequest, text: string, files: File[]) => Promise<boolean> }) => {
     const status = r.status || "open";
     const urgent = Boolean(r.urgent);
-    const [busy, setBusy] = useState(false);
     return (
         <Row
             kind="POSM"
@@ -269,14 +268,10 @@ const PosmRow = ({ r, onReply, onUrgent }: { r: PosmRequest; onReply: (r: PosmRe
             status={`${urgent && !POSM_DONE.includes(status) ? "URGENT · " : ""}${sentence(status)}, asked ${POSM_DONE.includes(status) ? formatDay(r.created_at) : ageOf(r.created_at)}${raisedBy(r.created_by_role, r.created_by_name)}`}
             statusClass={statusTone(status, POSM_DONE)}
         >
-            {!POSM_DONE.includes(status) && (
+            {/* Urgent is head office's mark; ASMs see it but no longer set it (10 Dec 2026). */}
+            {urgent && !POSM_DONE.includes(status) && (
                 <div className="flex flex-wrap items-center gap-2">
-                    {urgent && <span className="rounded bg-red-50 px-1.5 py-0.5 text-xs font-bold text-red-700">Urgent{r.urgent_by ? ` · marked by ${r.urgent_by}` : ""}</span>}
-                    <Button size="sm" variant="outline" disabled={busy} className={urgent ? "" : "border-red-200 text-red-700 hover:bg-red-50"}
-                        onClick={async () => { setBusy(true); try { await onUrgent(r, !urgent); } finally { setBusy(false); } }}>
-                        {urgent ? "Not urgent any more" : "Mark urgent"}
-                    </Button>
-                    {!urgent && <span className="text-xs text-slate-400">The plant makes urgent requests first.</span>}
+                    <span className="rounded bg-red-50 px-1.5 py-0.5 text-xs font-bold text-red-700">Urgent{r.urgent_by ? ` · marked by ${r.urgent_by}` : ""}</span>
                 </div>
             )}
             {r.items?.length
@@ -336,16 +331,6 @@ export const AsmStoreDetail = ({ storeId, onBack }: { storeId: string; onBack: (
         }
     };
 
-    const urgentPosm = async (r: PosmRequest, urgent: boolean) => {
-        try {
-            await api.put(`/asm-portal/posm/${r.id}/urgent`, { urgent });
-            toast({ title: urgent ? `${r.ticket_id} marked urgent` : `${r.ticket_id} no longer urgent` });
-            await load(true);
-        } catch (e) {
-            toast({ title: "Could not change it", description: getErrorMessage(e, "Please try again."), variant: "destructive" });
-        }
-    };
-
     const replyGrievance = async (g: Grievance, text: string) => {
         try {
             await api.post(`/asm-portal/grievances/${g.id}/remarks`, { remarks: text });
@@ -398,7 +383,7 @@ export const AsmStoreDetail = ({ storeId, onBack }: { storeId: string; onBack: (
     // Open work, oldest first: that is the order it should be chased in.
     const waiting = [
         ...openG.map(g => ({ at: g.created_at, el: <GrievanceRow key={`g${g.id}`} g={g} onReply={replyGrievance} /> })),
-        ...openP.map(r => ({ at: r.created_at, el: <PosmRow key={`p${r.id}`} r={r} onReply={replyPosm} onUrgent={urgentPosm} /> })),
+        ...openP.map(r => ({ at: r.created_at, el: <PosmRow key={`p${r.id}`} r={r} onReply={replyPosm} /> })),
     ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
     return (
@@ -546,7 +531,7 @@ export const AsmStoreDetail = ({ storeId, onBack }: { storeId: string; onBack: (
                             <div className="mt-3">
                                 {history === "grievances"
                                     ? closedG.length ? <List>{closedG.map(g => <GrievanceRow key={g.id} g={g} onReply={replyGrievance} />)}</List> : <p className="text-sm text-slate-500">No closed complaints.</p>
-                                    : closedP.length ? <List>{closedP.map(r => <PosmRow key={r.id} r={r} onReply={replyPosm} onUrgent={urgentPosm} />)}</List> : <p className="text-sm text-slate-500">No closed POSM requests.</p>}
+                                    : closedP.length ? <List>{closedP.map(r => <PosmRow key={r.id} r={r} onReply={replyPosm} />)}</List> : <p className="text-sm text-slate-500">No closed POSM requests.</p>}
                             </div>
                         </section>
                     )}
