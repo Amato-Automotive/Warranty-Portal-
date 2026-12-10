@@ -353,6 +353,14 @@ function noidaFromLine(l: any): NoidaVals {
     };
 }
 const noidaCell = (f: keyof NoidaVals, v: string) => (f === 'dispatch_date' || f === 'delivery_date' ? noidaDate(v || null) : v);
+/*
+ * A Noida row typed with a store but no item quantities yet still comes into
+ * the portal (10 Dec 2026: "it is in the sheet, so it has to be there"): one
+ * line of this item, quantity 0, flagged no_items. When the items are typed in
+ * the row, their lines are added and this one is removed.
+ */
+export const NOIDA_NO_ITEMS = 'Items not entered';
+
 const itemsOfRow = (row: string[], ic: Record<string, number>) => { const o: Record<string, number> = {}; for (const [k, i] of Object.entries(ic)) { const n = qtyOf(row[i]); if (n) o[k] = n; } return o; };
 
 function noidaRow(g: any[], c: Record<string, number>, ic: Record<string, number>, width: number, group: string, note = ''): unknown[] {
@@ -387,7 +395,10 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
     const firstBind = new Set<string>();
     const matchedIds = new Set<string>();
     const unbound = new Set<number>();
-    for (let r = 1; r < rows.length; r++) if (!txt(rows[r][c.portal_id]) && Object.keys(itemsOfRow(rows[r], ic)).length) unbound.add(r + 1);
+    for (let r = 1; r < rows.length; r++) {
+        if (txt(rows[r][c.portal_id])) continue;
+        if (Object.keys(itemsOfRow(rows[r], ic)).length || txt(rows[r][c.store]) || txt(rows[r][c.store_code])) unbound.add(r + 1);
+    }
     if (unbound.size) {
         /* Only lines whose row is found are off the table: a dispatch whose PORTAL ID was cleared must find its row again, not become a second dispatch. */
         const taken = new Set<string>(lineRows.filter((l: any) => l.dispatch_group && rowOf.has(String(l.dispatch_group))).map((l: any) => String(l.id)));
@@ -406,15 +417,17 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
                 const v = noidaFromRow(row, c);
                 const storeId = await storeIdForName(row[c.store]);
                 rep.newFromSheet++;
+                const typed = Object.entries(itemsOfRow(row, ic));
+                if (!typed.length) rep.notes.push(`Row ${x.row} ${txt(row[c.store])}: no items on the row yet; added as "${NOIDA_NO_ITEMS}"`);
                 if (!dry) {
-                    for (const [item, qty] of Object.entries(itemsOfRow(row, ic))) {
+                    for (const [item, qty] of typed.length ? typed : [[NOIDA_NO_ITEMS, 0] as [string, number]]) {
                         await db.execute(
                             `INSERT INTO posm_dispatch_history (id, source, store_id, store_code, sheet_store_name, distributor, asm, state, item, qty, status, dispatch_date, delivery_date,
                                 dispatched_by, courier, docket_no, remarks, flags, import_batch, dispatch_group, sheet_snapshot, sheet_synced_at)
-                             VALUES (?, 'Noida office', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'sheet', ?, ?, NOW())`,
+                             VALUES (?, 'Noida office', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sheet', ?, ?, NOW())`,
                             [uuidv4(), storeId, txt(row[c.store_code]) || null, txt(row[c.store]) || null, txt(row[c.distributor]) || null, txt(row[c.asm]) || null, txt(row[c.state]) || null,
                                 item, qty, v.status, v.dispatch_date || null, v.delivery_date || null, v.dispatched_by || null, v.courier || null, v.docket_no || null, v.remarks || null,
-                                group, JSON.stringify({ s: { ...v, qty: String(qty) }, p: { ...v, qty: String(qty) } })]);
+                                JSON.stringify(typed.length ? [] : ['no_items']), group, JSON.stringify({ s: { ...v, qty: String(qty) }, p: { ...v, qty: String(qty) } })]);
                     }
                 }
             }
@@ -496,6 +509,11 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
                 [uuidv4(), l.store_id, l.store_code, l.sheet_store_name, l.city, l.state, l.distributor, l.asm, ch.item, ch.qty, nextP.status, nextP.dispatch_date || null,
                     nextP.delivery_date || null, nextP.dispatched_by || null, nextP.courier || null, nextP.docket_no || null, nextP.remarks || null, group,
                     JSON.stringify({ s: { ...nextS, qty: String(ch.qty) }, p: v })]);
+        }
+        /* The items are on the row now: the "Items not entered" line goes. */
+        if (Object.keys(sheetItems).length) {
+            const holders = g.filter(l => l.item === NOIDA_NO_ITEMS).map(l => String(l.id));
+            if (holders.length) await db.query('UPDATE posm_dispatch_history SET deleted_at = NOW(), updated_by = NULL WHERE id IN (?)', [holders]);
         }
     }
 
