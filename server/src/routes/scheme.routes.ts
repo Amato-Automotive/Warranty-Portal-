@@ -64,6 +64,7 @@ router.post('/admin/:id/targets/import', ...write, SchemeController.adminTargetI
 
 // Sell More Earn More: the stores that opted, their points and reward requests.
 router.get('/admin/:id/program', ...read, SchemeController.adminSellMoreProgram);
+router.get('/admin/:id/program/report', ...read, SchemeController.adminProgramReport);
 router.put('/admin/:id/program/live', ...write, SchemeController.adminSellMoreLive);
 router.put('/admin/:id/program/audience', ...write, SchemeController.adminSellMoreAudience);
 router.get('/admin/:id/sell-more', ...read, SchemeController.adminSellMore);

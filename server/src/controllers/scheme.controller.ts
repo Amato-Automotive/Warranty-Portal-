@@ -10,13 +10,16 @@ import {
     type SchemeWindow, type EntryLine, type Club, type ImportRow, type InvoiceIn,
 } from '../services/schemeRules.js';
 import { correctEntry, type EntryEdit } from '../services/schemeCorrection.js';
-import { THAILAND, BUY_MORE_ONLY, readThailandSets, type Track } from '../services/thailandScheme.js';
+import { THAILAND, BUY_MORE_ONLY, readThailandSets, thailandQualifications, type Track } from '../services/thailandScheme.js';
+import { oldSplit, valueSplit } from '../services/programReport.js';
+/** FOC 2 Row Amaze sets that come with each Thailand qualification (8 Dec 2026). */
+const THAILAND_AMAZE = { option1: 2, option2: 3 } as const;
 import {
     readSettings, settingsProblems, stepProblems, readSteps, periodsOf, targetResult, planTargetImport,
     stepsFor, growthTarget, windowPeriods, basisRange, averagePerMonth, pointsByProduct, roundPoints, tierOf,
     type TargetStep, type TargetImportRow, type TargetChange, type StoreTerms, type Period, type AverageBasis,
 } from '../services/schemeTargets.js';
-import { addSets, earned, eligibility, groupOf, inAudience, invoiceProblems, isOffer, isSellMore, noSets, offerCount, readPick, pickTotal, pickSize, pickProblem, pickLimits, setsForPick, type Pick, optionAllowed, optionOf, readAudience, readSets, redeemProblem, SELL_MORE_PROGRAM, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, usedProblem, worthOf, rewardSlab, type AssignedOption, type Sets, type WarrantyRow } from '../services/sellMoreEarnMore.js';
+import { addSets, earned, eligibility, groupOf, inAudience, invoiceProblems, isOffer, isSellMore, noSets, offerCount, readPick, pickTotal, pickSize, pickProblem, pickLimits, setsForPick, type Pick, optionAllowed, optionOf, readAudience, readSets, redeemProblem, SELL_MORE_PROGRAM, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, usedProblem, worthOf, rewardSlab, setsForPoints, type AssignedOption, type Sets, type WarrantyRow } from '../services/sellMoreEarnMore.js';
 
 /**
  * Offers & Schemes. The admin builds and runs schemes; franchises join them
@@ -700,6 +703,43 @@ const readInvoice = (r: any) => ({
     added_by_admin: r.added_by_admin_id ? String(r.added_by_admin_name ?? '').trim() || 'Admin' : null,
 });
 
+/** Every Option 1 store with its months as the admin sees them: category, target, points, reward. */
+async function sellMoreAdminStores(scheme: Scheme) {
+    const [parts]: any = await db.execute(
+        `SELECT sp.store_id, sp.joined_at, sp.terms, vd.store_name, vd.store_code, vd.city, vd.state, COALESCE(vd.allowed_brands, 'AF') AS brand
+           FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id
+          WHERE sp.scheme_id = ?`,
+        [scheme.id]
+    );
+    const opted = parts.map((p: any) => ({ ...p, terms: json<any>(p.terms, {}) })).filter((p: any) => optionOf(p.terms) === 'sell_more');
+    const rule = scheme.settings.points;
+    const months = sellMoreMonths(scheme);
+    const ids = opted.map((p: any) => String(p.store_id));
+    const rows = await sellMoreRows(scheme, ids);
+    const rewards = await sellMoreRewards(scheme.id, ids);
+    const monthTerms = await sellMoreMonthTerms(scheme.id, ids);
+    const stores = opted.map((p: any) => {
+        const id = String(p.store_id);
+        const data = months.map(m => [m, adminMonth(scheme, rows.get(id) ?? [], m, months, monthTerms.get(id))] as const);
+        const mine = rewards.get(id);
+        return {
+            store_id: id, store_name: String(p.store_name ?? '').trim(), store_code: p.store_code ?? null, city: p.city ?? null, state: p.state ?? null, brand: p.brand,
+            opted_at: p.terms.opted_at ?? p.joined_at,
+            months: Object.fromEntries(data.map(([m, d]) => [m.key, {
+                tier: d.tier, target: d.target, calculated: d.calc.points, store_points: d.plain.points,
+                warranties: d.calc.warranties, no_series: d.calc.no_series, reward: mine?.get(m.key)?.at(-1)?.status ?? null,
+                /* The sets on its latest reward, and the sets it could ask for now by the table. */
+                reward_sets: mine?.get(m.key)?.at(-1)?.sets ?? null,
+                due_sets: (() => { const rs = mine?.get(m.key) ?? []; const s = rewardSlab(d.target, d.calc.points, rs.reduce((n: number, r: any) => n + r.sets, 0), rs.length); return s && s.to_next === 0 ? s.sets : 0; })(),
+                /* Sets the month has earned in all, by the table, once its target is reached (0 with no target). */
+                earned_sets: d.target && d.calc.points >= d.target ? Math.max(setsForPoints(d.target), setsForPoints(d.calc.points)) : 0,
+                claimed_sets: (mine?.get(m.key) ?? []).reduce((n: number, r: any) => n + (Number(r.sets) || 0), 0),
+            }])),
+        };
+    });
+    return { months: months.map(m => ({ key: m.key, label: m.label })), tiers: rule.tiers.map(t => ({ id: t.id, name: t.name })), stores };
+}
+
 /** The seat cover names the invoice reader looks for: every warranty product and every series' products. */
 async function seatCoverNames(scheme: Scheme) {
     const [rows]: any = await db.execute("SELECT name FROM products WHERE type = 'seat_cover' ORDER BY name");
@@ -1240,41 +1280,7 @@ export class SchemeController {
         try {
             const scheme = await loadScheme(req.params.id);
             if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
-            const [parts]: any = await db.execute(
-                `SELECT sp.store_id, sp.joined_at, sp.terms, vd.store_name, vd.store_code, vd.city, vd.state, COALESCE(vd.allowed_brands, 'AF') AS brand
-                   FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id
-                  WHERE sp.scheme_id = ?`,
-                [scheme.id]
-            );
-            const opted = parts.map((p: any) => ({ ...p, terms: json<any>(p.terms, {}) })).filter((p: any) => optionOf(p.terms) === 'sell_more');
-            const rule = scheme.settings.points;
-            const months = sellMoreMonths(scheme);
-            const ids = opted.map((p: any) => String(p.store_id));
-            const rows = await sellMoreRows(scheme, ids);
-            const rewards = await sellMoreRewards(scheme.id, ids);
-            const monthTerms = await sellMoreMonthTerms(scheme.id, ids);
-            const stores = opted.map((p: any) => {
-                const id = String(p.store_id);
-                const data = months.map(m => [m, adminMonth(scheme, rows.get(id) ?? [], m, months, monthTerms.get(id))] as const);
-                const mine = rewards.get(id);
-                return {
-                    store_id: id, store_name: String(p.store_name ?? '').trim(), store_code: p.store_code ?? null, city: p.city ?? null, state: p.state ?? null, brand: p.brand,
-                    opted_at: p.terms.opted_at ?? p.joined_at,
-                    months: Object.fromEntries(data.map(([m, d]) => [m.key, {
-                        tier: d.tier, target: d.target, calculated: d.calc.points, store_points: d.plain.points,
-                        warranties: d.calc.warranties, no_series: d.calc.no_series, reward: mine?.get(m.key)?.at(-1)?.status ?? null,
-                        /* The sets on its latest reward, and the sets it could ask for now by the table. */
-                        reward_sets: mine?.get(m.key)?.at(-1)?.sets ?? null,
-                        due_sets: (() => { const rs = mine?.get(m.key) ?? []; const s = rewardSlab(d.target, d.calc.points, rs.reduce((n: number, r: any) => n + r.sets, 0), rs.length); return s && s.to_next === 0 ? s.sets : 0; })(),
-                    }])),
-                };
-            });
-            res.json({
-                success: true,
-                months: months.map(m => ({ key: m.key, label: m.label })),
-                tiers: rule.tiers.map(t => ({ id: t.id, name: t.name })),
-                stores,
-            });
+            res.json({ success: true, ...(await sellMoreAdminStores(scheme)) });
         } catch (error: any) {
             console.error('[Schemes] sell more:', error);
             res.status(500).json({ error: 'Could not load the stores' });
@@ -1526,6 +1532,80 @@ export class SchemeController {
         } catch (error: any) {
             console.error('[Schemes] program:', error);
             res.status(500).json({ error: 'Could not load the program' });
+        }
+    }
+
+    /**
+     * The detailed view (11 Dec 2026): everything about the program on one
+     * screen, read only. Option 1 by month, Option 2 counted by the live rule
+     * and by the draft value rule side by side, the Thailand scheme, every
+     * invoice, and who takes part in what.
+     */
+    static async adminProgramReport(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const [parts]: any = await db.execute(
+                `SELECT sp.store_id, sp.terms, vd.store_name, vd.store_code, vd.city, vd.state, vd.is_franchise, COALESCE(vd.allowed_brands, 'AF') AS brand
+                   FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id WHERE sp.scheme_id = ?`, [scheme.id]);
+            const [invRows]: any = await db.execute('SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? ORDER BY created_at DESC', [scheme.id]);
+            const [claimRows]: any = await db.execute('SELECT id, store_id, offer, offer1_qty, offer2_qty, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ?', [scheme.id]);
+            const [dists]: any = await db.execute('SELECT id, name FROM distributors');
+            const distName = new Map<string, string>(dists.map((d: any) => [String(d.id), String(d.name)]));
+            const store = new Map<string, any>(parts.map((p: any) => [String(p.store_id), p]));
+            const info = (id: string) => {
+                const p = store.get(id);
+                return { store_id: id, store_name: String(p?.store_name ?? 'Store').trim(), store_code: p?.store_code ?? null, city: p?.city ?? null, state: p?.state ?? null,
+                    type: !p ? null : p.is_franchise ? String(p.brand ?? 'AF').toUpperCase() : 'Distributor', option: p ? optionOf(json<any>(p.terms, {})) : null };
+            };
+            const invoices = invRows.map((r: any) => {
+                const i = readInvoice(r);
+                return {
+                    ...info(i.store_id), id: i.id, track: r.track === 'thailand' ? 'thailand' : 'buy_more', invoice_no: i.invoice_no, invoice_date: i.invoice_date,
+                    status: i.status, sets: i.sets, thailand_sets: readThailandSets(r.thailand_sets), review_note: i.review_note, reviewed_at: i.reviewed_at, created_at: i.created_at,
+                    files: i.files.map(({ sha256: _h, ...f }: any) => f),
+                    added_by: i.added_by_admin ? `Head office (${i.added_by_admin})` : i.added_by_distributor_id ? (distName.get(i.added_by_distributor_id) ?? 'Distributor') : 'Store',
+                };
+            });
+            const ids = [...new Set<string>([...parts.map((p: any) => String(p.store_id)), ...invoices.map((i: any) => i.store_id)])];
+
+            /* Stores on Option 2 that never sent a Buy More invoice have nothing to count: they are only in `stores`. */
+            const buy = ids.filter(id => info(id).option === 'buy_more' && invoices.some((i: any) => i.store_id === id && i.track === 'buy_more')).map(id => {
+                const mine = invoices.filter((i: any) => i.store_id === id && i.track === 'buy_more');
+                const claims = claimRows.filter((c: any) => String(c.store_id) === id);
+                const b = buyBalance(mine, claims);
+                const count = (st: string) => mine.filter((i: any) => i.status === st).length;
+                return {
+                    ...info(id), sent: mine.length, approved_invoices: count('approved'), waiting: count('pending'), rejected: count('rejected'),
+                    approved: b.approved, used: b.used, available: b.available, old: oldSplit(b.available), new: valueSplit(b.available),
+                    requested: claims.filter((c: any) => c.status === 'requested').reduce((n: number, c: any) => n + pickTotal(pickOf(c)), 0),
+                    given: b.rewards,
+                };
+            });
+
+            const thai = ids.map(id => {
+                const mine = invoices.filter((i: any) => i.store_id === id && i.track === 'thailand');
+                if (!mine.length) return null;
+                const sets = mine.filter((i: any) => i.status === 'approved').reduce((t: any, i: any) => ({ sportz: t.sportz + (i.thailand_sets?.sportz ?? 0), any: t.any + (i.thailand_sets?.any ?? 0) }), { sportz: 0, any: 0 });
+                const q = thailandQualifications(sets);
+                return {
+                    ...info(id), sent: mine.length, approved_invoices: mine.filter((i: any) => i.status === 'approved').length,
+                    waiting: mine.filter((i: any) => i.status === 'pending').length, rejected: mine.filter((i: any) => i.status === 'rejected').length,
+                    sportz: sets.sportz, any: sets.any, option1: q.option1, option2: q.option2, qualifications: q.total,
+                    amaze: q.option1 * THAILAND_AMAZE.option1 + q.option2 * THAILAND_AMAZE.option2,
+                    buy_more_invoices: invoices.filter((i: any) => i.store_id === id && i.track === 'buy_more' && i.status !== 'rejected').length,
+                };
+            }).filter(Boolean);
+
+            res.json({
+                success: true, generated_at: new Date().toISOString(),
+                sell: await sellMoreAdminStores(scheme),
+                buy, thailand: thai, invoices,
+                stores: ids.map(id => info(id)),
+            });
+        } catch (error: any) {
+            console.error('[Schemes] program report:', error);
+            res.status(500).json({ error: 'Could not load the detailed view' });
         }
     }
 
