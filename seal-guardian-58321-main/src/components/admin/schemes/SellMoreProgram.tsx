@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, Pause, Play, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, LayoutList, Loader2, Pause, Play, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { stampDay, type AssignedOption, type Audience, type AudienceGroup, type 
 import { SellMoreTab } from "./SellMoreTab";
 import { BuyMoreTab } from "./BuyMoreTab";
 import { ThailandTab } from "./ThailandTab";
+import { ProgramReport } from "./ProgramReport";
 
 /** The Sell More Earn More program on the admin's scheme page: what needs doing, and its two options. */
 
@@ -253,10 +254,12 @@ function LiveBar({ schemeId, refreshKey, onChanged }: { schemeId: string; refres
 export function SellMoreProgram({ schemeId, refreshKey }: { schemeId: string; refreshKey: number }) {
     const [tab, setTab] = useState<Tab>("overview");
     const [version, setVersion] = useState(0);
+    const [report, setReport] = useState(false);
     return (
         <div className="space-y-5">
             <LiveBar schemeId={schemeId} refreshKey={refreshKey} onChanged={() => setVersion(v => v + 1)} />
-            <div className="flex gap-1 overflow-x-auto border-b border-slate-200">
+            <div className="flex items-end gap-2 border-b border-slate-200">
+            <div className="flex flex-1 gap-1 overflow-x-auto">
                 {([["overview", "Overview"], ["option1", "Option 1: Sell More Earn More"], ["option2", "Option 2: Buy More Get More"], ["thailand", "Thailand Scheme · 24 Nov 2026"]] as const).map(([k, label]) => (
                     <button key={k} type="button" onClick={() => setTab(k)} aria-pressed={tab === k}
                         className={cn("whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold", tab === k ? "border-orange-500 text-orange-700" : "border-transparent text-slate-500 hover:text-slate-800")}>
@@ -264,6 +267,11 @@ export function SellMoreProgram({ schemeId, refreshKey }: { schemeId: string; re
                     </button>
                 ))}
             </div>
+                <Button variant="outline" size="sm" className="mb-1.5 shrink-0 border-orange-300 font-semibold text-orange-800 hover:bg-orange-50" onClick={() => setReport(true)}>
+                    <LayoutList className="mr-1.5 h-4 w-4" />Detailed view
+                </Button>
+            </div>
+            <ProgramReport schemeId={schemeId} open={report} onClose={() => setReport(false)} />
             {tab === "overview" && <Overview schemeId={schemeId} refreshKey={refreshKey + version} go={setTab} />}
             {tab === "option1" && <SellMoreTab schemeId={schemeId} refreshKey={refreshKey} />}
             {tab === "option2" && <BuyMoreTab schemeId={schemeId} refreshKey={refreshKey} />}

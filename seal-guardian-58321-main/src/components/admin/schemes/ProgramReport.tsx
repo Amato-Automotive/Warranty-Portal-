@@ -1,0 +1,530 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ChevronDown, ChevronRight, Download, ExternalLink, Loader2, RefreshCw, Search } from "lucide-react";
+import api, { getErrorMessage } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cn, downloadCSV } from "@/lib/utils";
+import { storeMatches } from "@/lib/storeSearch";
+import { shortDay, stampDay } from "@/lib/sellMore";
+import type { Sets } from "@/lib/buyMoreReader";
+
+/**
+ * The detailed view of the Sell More Earn More program (11 Dec 2026): read
+ * only, opened from its own button so the working tabs stay as they are.
+ * Who did what, how it is counted and what each store receives, for all three
+ * parts: Sell More, Buy More (live rule and draft value rule side by side) and
+ * the Thailand scheme, plus every invoice and a leaderboard.
+ */
+
+interface StoreInfo { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; type: string | null; option: "sell_more" | "buy_more" | null }
+interface SellMonth { tier: string | null; target: number | null; calculated: number; store_points: number; warranties: number; no_series: number; reward: "requested" | "sent" | null; reward_sets: number | null; due_sets: number; earned_sets: number; claimed_sets: number }
+interface SellStore { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; months: Record<string, SellMonth> }
+interface Split { mixes: number; twelve: number; free: number; carry: Sets; stood_in: { set: string; place: string; n: number }[]; how: string[] }
+interface BuyStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; approved: Sets; used: Sets; available: Sets; old: Split; new: Split; requested: number; given: number }
+interface ThaiStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; sportz: number; any: number; option1: number; option2: number; qualifications: number; amaze: number; buy_more_invoices: number }
+interface Invoice extends StoreInfo { id: string; track: "buy_more" | "thailand"; invoice_no: string; invoice_date: string; status: "pending" | "approved" | "rejected"; sets: Sets; thailand_sets: { sportz: number; any: number } | null; review_note: string | null; reviewed_at: string | null; created_at: string; files: { name: string; url: string }[]; added_by: string }
+interface Report {
+    generated_at: string;
+    sell: { months: { key: string; label: string }[]; tiers: { id: string; name: string }[]; stores: SellStore[] };
+    buy: BuyStore[]; thailand: ThaiStore[]; invoices: Invoice[]; stores: StoreInfo[];
+}
+
+type Tab = "summary" | "sell" | "buy" | "thailand" | "leaders" | "invoices" | "who";
+const TABS: [Tab, string][] = [["summary", "Summary"], ["sell", "Sell More Earn More"], ["buy", "Buy More Get More"], ["thailand", "Thailand Scheme"], ["leaders", "Leaderboard"], ["invoices", "Invoices"], ["who", "Who is in what"]];
+
+const K = ["velora", "doble", "signature", "emporio", "other"] as const;
+const AB: Record<string, string> = { velora: "V", doble: "D", signature: "S", emporio: "E", other: "O" };
+const NM: Record<string, string> = { velora: "Velora", doble: "Doble", signature: "Signature", emporio: "Emporio", other: "Other" };
+const tot = (s: Sets) => K.reduce((n, k) => n + (s[k] || 0), 0);
+const short = (s: Sets) => K.filter(k => s[k]).map(k => `${s[k]}${AB[k]}`).join(" ") || "0";
+const pct = (a: number, b: number | null) => (b ? `${Math.round((a / b) * 100)}%` : "–");
+const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const place = (s: StoreInfo) => [s.store_code, s.city, s.state].filter(Boolean).join(" · ");
+const OPTION: Record<string, string> = { sell_more: "Sell More Earn More", buy_more: "Buy More Get More" };
+const receives = (x: Split) => {
+    const p = [x.mixes && `${x.mixes} on 7+1`, x.twelve && `${x.twelve} on 12+1`].filter(Boolean).join(" + ");
+    return (p ? `${p} = ${x.free} free` : "Nothing yet") + (tot(x.carry) ? `; ${tot(x.carry)} carry forward` : "");
+};
+const stood = (x: Split) => x.stood_in.map(s => `${s.n} ${NM[s.set]} as ${NM[s.place]}`).join(", ");
+
+/* ─── small parts ─── */
+const Th = ({ children, className }: { children?: React.ReactNode; className?: string }) => <th className={cn("whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2 py-2 text-left text-xs font-bold text-slate-700", className)}>{children}</th>;
+const Td = ({ children, className, ...p }: React.TdHTMLAttributes<HTMLTableCellElement>) => <td {...p} className={cn("border-b border-slate-100 px-2 py-1.5 align-top text-sm", className)}>{children}</td>;
+const N = ({ children, className }: { children: React.ReactNode; className?: string }) => <Td className={cn("text-right tabular-nums", className)}>{children}</Td>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const Chips = ({ value, set, items }: { value: string; set: (v: any) => void; items: [string, string][] }) => (
+    <div className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-sm font-semibold">
+        {items.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} onClick={() => set(k)} className={cn("rounded-md px-3 py-1.5", value === k ? "bg-white text-orange-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>{l}</button>)}
+    </div>
+);
+const Rule = ({ title, children }: { title: string; children: React.ReactNode }) => (
+    <section className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="mb-2 text-sm font-bold text-slate-900">{title}</h3><div className="space-y-1 text-sm text-slate-700">{children}</div></section>
+);
+const Figs = ({ rows }: { rows: [string, React.ReactNode, React.ReactNode?][] }) => (
+    <table className="w-full text-sm"><tbody>{rows.map(([l, v, n]) => <tr key={l} className="border-b border-slate-100 last:border-0"><td className="py-1.5 pr-2 text-slate-700">{l}{n && <span className="block text-xs text-slate-500">{n}</span>}</td><td className="py-1.5 text-right align-top font-bold tabular-nums">{v}</td></tr>)}</tbody></table>
+);
+const StoreName = ({ s, open }: { s: StoreInfo | SellStore; open: (id: string) => void }) => (
+    <button type="button" onClick={() => open(s.store_id)} className="text-left">
+        <span className="block font-semibold text-slate-900 hover:text-orange-700 hover:underline">{s.store_name}</span>
+        <span className="block text-xs text-slate-500">{place(s as StoreInfo)}</span>
+    </button>
+);
+const Status = ({ s }: { s: Invoice["status"] }) => <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", s === "approved" ? "bg-emerald-50 text-emerald-700" : s === "rejected" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800")}>{s === "pending" ? "Waiting" : s === "approved" ? "Approved" : "Rejected"}</span>;
+const invSets = (i: Invoice) => (i.track === "thailand" ? (i.thailand_sets ? `${i.thailand_sets.sportz} Sportz + ${i.thailand_sets.any} any` : "Not counted") : short(i.sets));
+const isImage = (f: { name: string; url: string }) => /\.(jpe?g|png|webp|gif)$/i.test(f.url || f.name);
+const isPdf = (f: { name: string; url: string }) => /\.pdf$/i.test(f.url || f.name);
+/** The line of a rejection that says why, not the greeting. */
+const why = (n: string) => n.split("\n").map(l => l.trim()).find(l => /reason|not valid|already|not covered|old dealer price|eligible/i.test(l)) ?? n.slice(0, 140);
+/** An invoice's files: a small preview of a photo, a labelled box for a PDF; each opens in a new tab. */
+const Files = ({ i }: { i: Invoice }) => (
+    <div className="flex flex-wrap gap-1.5">
+        {i.files.map((f, n) => (
+            <a key={f.url} href={f.url} target="_blank" rel="noreferrer" title={`Open ${f.name}`} className="group text-xs font-semibold text-orange-700 hover:underline">
+                {isImage(f)
+                    ? <img src={f.url} alt={`Invoice ${i.invoice_no}, file ${n + 1}`} loading="lazy" className="h-12 w-12 rounded border border-slate-200 object-cover group-hover:border-orange-400" />
+                    : <span className="flex h-12 items-center gap-1 rounded border border-slate-200 px-2 group-hover:border-orange-400"><ExternalLink className="h-3 w-3" />{isPdf(f) ? "PDF" : "File"} {n + 1}</span>}
+            </a>
+        ))}
+        {!i.files.length && <span className="text-xs text-slate-400">No file</span>}
+    </div>
+);
+
+/** A store's invoices with their files, shown under every row that has invoices. */
+function InvoiceList({ list, scheme = true }: { list: Invoice[]; scheme?: boolean }) {
+    if (!list.length) return <p className="py-2 text-sm text-slate-500">No invoices.</p>;
+    return (
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[760px]">
+                <thead><tr><Th>Invoice</Th>{scheme && <Th>Scheme</Th>}<Th>Sets</Th><Th>Status</Th><Th>Sent · added by</Th><Th>Files</Th></tr></thead>
+                <tbody>
+                    {[...list].sort((a, b) => b.invoice_date.localeCompare(a.invoice_date)).map(i => (
+                        <tr key={i.id}>
+                            <Td className="whitespace-nowrap"><b>{i.invoice_no}</b><span className="block text-xs text-slate-500">dated {shortDay(i.invoice_date)}</span></Td>
+                            {scheme && <Td className="text-xs">{i.track === "thailand" ? "Thailand" : "Buy More"}</Td>}
+                            <Td className="whitespace-nowrap tabular-nums">{invSets(i)}</Td>
+                            <Td><Status s={i.status} />{i.reviewed_at && <span className="block text-xs text-slate-500">{stampDay(i.reviewed_at)}</span>}{i.status === "rejected" && i.review_note && <span className="block max-w-[18rem] text-xs text-rose-700" title={i.review_note}>{why(i.review_note)}</span>}</Td>
+                            <Td className="text-xs"><span className="tabular-nums">{stampDay(i.created_at)}</span><span className="block text-slate-500">{i.added_by}</span></Td>
+                            <Td><Files i={i} /></Td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+const invOf = (r: Report, id: string, track?: Invoice["track"]) => r.invoices.filter(i => i.store_id === id && (!track || i.track === track));
+const Toggle = ({ open: o, onClick, label }: { open: boolean; onClick: () => void; label: string }) => (
+    <button type="button" aria-expanded={o} aria-label={label} onClick={onClick} className="rounded p-1 hover:bg-slate-100">{o ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button>
+);
+
+/* ─── the views ─── */
+
+function SellView({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
+    const { months, tiers, stores } = r.sell;
+    const tier = (id: string | null) => tiers.find(t => t.id === id)?.name ?? "";
+    const rows = stores.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]))
+        .map(s => ({ s, total: months.reduce((n, m) => n + (s.months[m.key]?.calculated ?? 0), 0) })).sort((a, b) => b.total - a.total);
+    const got = (m: SellMonth, label: string) => m.earned_sets
+        ? `${label}: ${m.earned_sets} set${m.earned_sets === 1 ? "" : "s"} 2 Row Amaze (${m.reward === "sent" ? "given" : m.reward === "requested" ? "asked, waiting" : "not asked yet"})`
+        : m.target ? `${label}: ${num(Math.max(0, m.target - m.calculated))} points short of ${num(m.target)}` : `${label}: no target set`;
+    exp(() => downloadCSV(rows.map(({ s, total }) => ({
+        Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "",
+        ...Object.fromEntries(months.flatMap(m => { const x = s.months[m.key]; return x ? [[`${m.label} category`, tier(x.tier)], [`${m.label} warranties`, x.warranties], [`${m.label} warranty points`, x.store_points], [`${m.label} category points`, x.calculated], [`${m.label} target`, x.target ?? "Not set"], [`${m.label} achieved %`, pct(x.calculated, x.target)], [`${m.label} reward sets`, x.earned_sets], [`${m.label} reward`, x.reward ?? ""]] : []; })),
+        "Total category points": total, "What the store receives": months.map(m => s.months[m.key] && got(s.months[m.key], m.label)).filter(Boolean).join("; "),
+    })), "sell_more_detailed.csv"));
+    return (
+        <div className="space-y-3">
+            <p className="text-sm text-slate-600">Points: every registered warranty earns its series' points; category points = warranty points × the store's category (Big Daddy ×2). Once the month's target is reached: 12 points = 1 set, then 1 more set every 6 points. A month with no target set earns nothing until one is set.</p>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full min-w-[900px]">
+                    <thead>
+                        <tr><Th>Store</Th>{months.map(m => <Th key={m.key} className="border-l text-center" >{m.label}</Th>)}<Th className="border-l text-right">Total category points</Th><Th className="border-l">What the store receives</Th></tr>
+                    </thead>
+                    <tbody>
+                        {rows.map(({ s, total }) => (
+                            <tr key={s.store_id} className={cn(months.some(m => s.months[m.key]?.earned_sets) && "bg-emerald-50/50")}>
+                                <Td><StoreName s={s} open={open} /></Td>
+                                {months.map(m => {
+                                    const x = s.months[m.key];
+                                    if (!x) return <Td key={m.key} className="border-l" />;
+                                    return (
+                                        <Td key={m.key} className="border-l text-xs">
+                                            <div className="grid grid-cols-[auto_auto] gap-x-3 tabular-nums">
+                                                <span className="text-slate-500">Category</span><span className="text-right">{tier(x.tier) || "–"}</span>
+                                                <span className="text-slate-500">Warranties</span><span className="text-right">{x.warranties}</span>
+                                                <span className="text-slate-500">Warranty pts</span><span className="text-right">{num(x.store_points)}</span>
+                                                <span className="text-slate-500">Category pts</span><span className="text-right font-bold">{num(x.calculated)}</span>
+                                                <span className="text-slate-500">Target</span><span className={cn("text-right", !x.target && "text-rose-700")}>{x.target ? num(x.target) : "Not set"}</span>
+                                                <span className="text-slate-500">Achieved</span><span className={cn("text-right font-semibold", x.target && x.calculated >= x.target ? "text-emerald-700" : "text-slate-700")}>{pct(x.calculated, x.target)}</span>
+                                                <span className="text-slate-500">Reward sets</span><span className="text-right font-bold">{x.earned_sets || "–"}</span>
+                                            </div>
+                                        </Td>
+                                    );
+                                })}
+                                <N className="border-l font-bold">{num(total)}</N>
+                                <Td className="border-l text-xs text-slate-700">{months.map(m => s.months[m.key] && <p key={m.key}>{got(s.months[m.key], m.label)}</p>)}</Td>
+                            </tr>
+                        ))}
+                        {!rows.length && <tr><Td colSpan={months.length + 3} className="py-8 text-center text-slate-500">No store matches.</Td></tr>}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+function BuyView({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
+    const [show, setShow] = useState<"all" | "free" | "changed" | "asked">("all");
+    const [openRow, setOpenRow] = useState<string | null>(null);
+    const rows = r.buy.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]))
+        .filter(s => show === "all" || (show === "free" ? s.new.free > 0 : show === "changed" ? s.new.free !== s.old.free : s.requested > 0))
+        .sort((a, b) => (b.new.free - b.old.free) - (a.new.free - a.old.free) || b.new.free - a.new.free || tot(b.available) - tot(a.available));
+    exp(() => downloadCSV(rows.map(s => ({
+        Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Type: s.type ?? "",
+        "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected,
+        ...Object.fromEntries(K.map(k => [NM[k], s.available[k]])), "Total sets": tot(s.available),
+        "OLD 7+1": s.old.mixes, "OLD 12+1": s.old.twelve, "OLD free sets": s.old.free, "OLD carry forward": tot(s.old.carry),
+        "NEW 7+1": s.new.mixes, "NEW 12+1": s.new.twelve, "NEW free sets": s.new.free, "NEW carry forward": tot(s.new.carry), Change: s.new.free - s.old.free,
+        "OLD rule: how it is counted": s.old.how.join(" "), "NEW rule: how it is counted": s.new.how.join(" "), "What the store receives (NEW)": receives(s.new),
+        "Free sets asked (waiting)": s.requested, "Free sets given": s.given,
+    })), "buy_more_old_vs_new.csv"));
+    return (
+        <div className="space-y-3">
+            <p className="text-sm text-slate-600"><b>7+1:</b> 4 Velora + 1 Doble + 1 Signature + 1 Emporio = 1 free set. <b>12+1:</b> any 12 sets = 1 free set. 7+1 is counted first, then 12+1 from what is left. <b>OLD (live):</b> each place in the mix must be its own series. <b>NEW (draft, not live yet):</b> a higher-value set can fill a lower place (Emporio › Signature › Doble › Velora); Other only counts for 12+1. Click the arrow or the invoice count on a row to see the counting and the store's invoices.</p>
+            <Chips value={show} set={setShow} items={[["all", `All (${r.buy.length})`], ["free", "Has a free set"], ["changed", "Changes under NEW"], ["asked", "Asked, waiting"]]} />
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full min-w-[1100px]">
+                    <thead>
+                        <tr><Th /><Th /><Th className="border-l text-center" >Invoices</Th><Th className="border-l text-center">Approved sets available</Th><Th className="border-l text-center">OLD rule (live)</Th><Th className="border-l text-center">NEW rule (draft)</Th><Th className="border-l" /><Th className="border-l" /></tr>
+                        <tr><Th /><Th>Store</Th><Th className="border-l">Approved / sent · waiting · rejected</Th><Th className="border-l">V D S E O = total</Th><Th className="border-l">7+1 · 12+1 = free · carry</Th><Th className="border-l">7+1 · 12+1 = free · carry</Th><Th className="border-l">Change</Th><Th className="border-l">Asked · given</Th></tr>
+                    </thead>
+                    <tbody>
+                        {rows.map(s => {
+                            const ch = s.new.free - s.old.free; const o = openRow === s.store_id;
+                            return (
+                                <Fragment key={s.store_id}>
+                                    <tr className={cn(ch > 0 && "bg-emerald-50/60")}>
+                                        <Td><button type="button" aria-expanded={o} aria-label={`How ${s.store_name} is counted`} onClick={() => setOpenRow(o ? null : s.store_id)} className="rounded p-1 hover:bg-slate-100">{o ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button></Td>
+                                        <Td><StoreName s={s} open={open} /></Td>
+                                        <Td className="border-l tabular-nums"><button type="button" onClick={() => setOpenRow(o ? null : s.store_id)} className="text-orange-700 hover:underline">{s.approved_invoices} / {s.sent} · {s.waiting} · {s.rejected}</button></Td>
+                                        <Td className="border-l tabular-nums">{K.map(k => s.available[k]).join(" ")} = <b>{tot(s.available)}</b></Td>
+                                        <Td className="border-l tabular-nums">{s.old.mixes} · {s.old.twelve} = <b>{s.old.free}</b> · {tot(s.old.carry)}</Td>
+                                        <Td className="border-l tabular-nums">{s.new.mixes} · {s.new.twelve} = <b>{s.new.free}</b> · {tot(s.new.carry)}</Td>
+                                        <Td className={cn("border-l font-bold tabular-nums", ch > 0 && "text-emerald-700")}>{ch ? `+${ch}` : ""}</Td>
+                                        <Td className="border-l tabular-nums">{s.requested || "–"} · {s.given || "–"}</Td>
+                                    </tr>
+                                    {o && (
+                                        <tr><Td colSpan={8} className="bg-slate-50">
+                                            <div className="grid gap-3 py-1 md:grid-cols-2">
+                                                <div><p className="text-xs font-bold text-slate-700">OLD rule: how it is counted</p>{s.old.how.map(l => <p key={l} className="text-sm text-slate-700">{l}</p>)}</div>
+                                                <div><p className="text-xs font-bold text-slate-700">NEW rule: how it is counted</p>{s.new.how.map(l => <p key={l} className="text-sm text-slate-700">{l}</p>)}{s.new.stood_in.length > 0 && <p className="text-sm font-semibold text-emerald-700">Higher-value sets in lower places: {stood(s.new)}</p>}</div>
+                                            </div>
+                                            <p className="mt-1 text-sm font-semibold text-slate-900">Receives (NEW): {receives(s.new)}</p>
+                                            <p className="mb-1 mt-3 text-xs font-bold text-slate-700">Buy More invoices ({s.sent})</p>
+                                            <InvoiceList list={invOf(r, s.store_id, "buy_more")} scheme={false} />
+                                        </Td></tr>
+                                    )}
+                                </Fragment>
+                            );
+                        })}
+                        {!rows.length && <tr><Td colSpan={8} className="py-8 text-center text-slate-500">No store matches.</Td></tr>}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
+    const [show, setShow] = useState<"all" | "yes" | "no" | "both">("all");
+    const [openRow, setOpenRow] = useState<string | null>(null);
+    const group = (s: ThaiStore) => (s.option === "sell_more" ? "Thailand + Sell More" : s.buy_more_invoices ? "Thailand + Buy More" : "Thailand only");
+    const rows = r.thailand.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]))
+        .filter(s => show === "all" || (show === "yes" ? s.qualifications > 0 : show === "no" ? !s.qualifications : group(s) !== "Thailand only"))
+        .sort((a, b) => b.qualifications - a.qualifications || (b.sportz + b.any) - (a.sportz + a.any));
+    const recv = (s: ThaiStore) => s.qualifications
+        ? `${s.qualifications} qualification${s.qualifications === 1 ? "" : "s"}: each a Thailand trip or 180 Unstitch Steering Covers (one trip per store at most), plus ${s.amaze} FOC 2 Row Amaze sets`
+        : s.rejected && !s.approved_invoices ? "Not qualified: invoice rejected" : `Not qualified: needs ${36 - s.sportz - s.any} more sets for Option 2${s.sportz ? ` or ${24 - s.sportz} more Sportz for Option 1` : ""}`;
+    exp(() => downloadCSV(rows.map(s => ({
+        Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Group: group(s),
+        "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected, Sportz: s.sportz, "Any other series": s.any, Total: s.sportz + s.any,
+        "Option 1 (24 Sportz)": s.option1, "Option 2 (36 any)": s.option2, Qualifications: s.qualifications, "FOC 2 Row Amaze sets": s.amaze, "What the store receives": recv(s),
+    })), "thailand_detailed.csv"));
+    return (
+        <div className="space-y-3">
+            <p className="text-sm text-slate-600"><b>Option 1:</b> 24 sets of the Sportz series. <b>Option 2:</b> 36 sets of any series (Sportz included); Sportz used for Option 1 is not counted again. A store qualifies as many times as its approved sets allow. Each qualification: a Thailand trip or 180 Unstitch Steering Covers (one trip per store at most), plus FOC 2 Row Amaze sets (2 with Option 1, 3 with Option 2).</p>
+            <Chips value={show} set={setShow} items={[["all", `All (${r.thailand.length})`], ["yes", "Qualified"], ["no", "Not yet"], ["both", "Also in Buy More / Sell More"]]} />
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full min-w-[1000px]">
+                    <thead><tr><Th /><Th>Store</Th><Th>Group</Th><Th className="text-right">Invoices (appr / sent)</Th><Th className="text-right">Sportz</Th><Th className="text-right">Any</Th><Th className="text-right">Total</Th><Th className="text-right">Opt 1</Th><Th className="text-right">Opt 2</Th><Th className="text-right">Qualifies</Th><Th className="text-right">Amaze FOC</Th><Th>What the store receives</Th></tr></thead>
+                    <tbody>
+                        {rows.map(s => {
+                            const o = openRow === s.store_id;
+                            return (
+                                <Fragment key={s.store_id}>
+                                    <tr className={cn(s.qualifications > 0 && "bg-emerald-50/50")}>
+                                        <Td><Toggle open={o} onClick={() => setOpenRow(o ? null : s.store_id)} label={`Invoices of ${s.store_name}`} /></Td>
+                                        <Td><StoreName s={s} open={open} /></Td><Td className="text-xs">{group(s)}</Td>
+                                        <N><button type="button" onClick={() => setOpenRow(o ? null : s.store_id)} className="text-orange-700 hover:underline">{s.approved_invoices} / {s.sent}{s.waiting ? ` · ${s.waiting} waiting` : ""}</button></N><N>{s.sportz}</N><N>{s.any}</N><N className="font-semibold">{s.sportz + s.any}</N>
+                                        <N>{s.option1}</N><N>{s.option2}</N><N className="font-bold">{s.qualifications}</N><N>{s.amaze}</N><Td className="text-xs">{recv(s)}</Td>
+                                    </tr>
+                                    {o && <tr><Td colSpan={12} className="bg-slate-50"><p className="mb-1 text-xs font-bold text-slate-700">Thailand invoices ({s.sent})</p><InvoiceList list={invOf(r, s.store_id, "thailand")} scheme={false} /></Td></tr>}
+                                </Fragment>
+                            );
+                        })}
+                        {!rows.length && <tr><Td colSpan={12} className="py-8 text-center text-slate-500">No store matches.</Td></tr>}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+function Leaders({ r, q, open }: { r: Report; q: string; open: (id: string) => void }) {
+    const [shown, setShown] = useState<string | null>(null);
+    const m = (s: { store_name: string; store_code: string | null; city: string | null; state: string | null }) => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]);
+    const sell = r.sell.stores.map(s => ({ s, v: r.sell.months.reduce((n, mm) => n + (s.months[mm.key]?.calculated ?? 0), 0) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+    const buy = r.buy.map(s => ({ s, v: tot(s.approved), f: s.new.free })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+    const thai = r.thailand.map(s => ({ s, v: s.sportz + s.any, f: s.qualifications })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+    const Board = ({ title, unit, rows, extra, track }: { title: string; unit: string; rows: { s: StoreInfo | SellStore; v: number; f?: number }[]; extra?: string; track?: Invoice["track"] }) => (
+        <section className="rounded-xl border border-slate-200 bg-white">
+            <h3 className="border-b border-slate-200 px-4 py-3 text-sm font-bold text-slate-900">{title}</h3>
+            <ol className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto">
+                {rows.map((x, i) => m(x.s) && (
+                    <li key={x.s.store_id} className="px-4 py-2">
+                        <div className="flex items-start gap-3">
+                            <span className={cn("w-6 shrink-0 text-right text-sm font-bold tabular-nums", i < 3 ? "text-orange-600" : "text-slate-400")}>{i + 1}</span>
+                            <span className="min-w-0 flex-1"><StoreName s={x.s} open={open} />
+                                {track && <button type="button" aria-expanded={shown === track + x.s.store_id} onClick={() => setShown(shown === track + x.s.store_id ? null : track + x.s.store_id)} className="text-xs font-semibold text-orange-700 hover:underline">{shown === track + x.s.store_id ? "Hide invoices" : `Invoices (${invOf(r, x.s.store_id, track).length})`}</button>}
+                            </span>
+                            <span className="text-right text-sm tabular-nums"><b>{num(x.v)}</b> <span className="text-xs text-slate-500">{unit}</span>{extra && x.f !== undefined && <span className="block text-xs text-slate-500">{x.f} {extra}</span>}</span>
+                        </div>
+                        {track && shown === track + x.s.store_id && <div className="mt-2"><InvoiceList list={invOf(r, x.s.store_id, track)} scheme={false} /></div>}
+                    </li>
+                ))}
+                {!rows.length && <li className="px-4 py-6 text-center text-sm text-slate-500">Nothing yet.</li>}
+            </ol>
+        </section>
+    );
+    return (
+        <div className={cn("grid gap-4", shown ? "lg:grid-cols-1" : "lg:grid-cols-3")}>
+            <Board title="Sell More Earn More · category points" unit="pts" rows={sell} />
+            <Board title="Buy More Get More · approved sets" unit="sets" rows={buy} extra="free (NEW rule)" track="buy_more" />
+            <Board title="Thailand Scheme · approved sets" unit="sets" rows={thai} extra="qualifications" track="thailand" />
+        </div>
+    );
+}
+
+function Invoices({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
+    const [track, setTrack] = useState<"all" | "buy_more" | "thailand">("all");
+    const [status, setStatus] = useState<"all" | Invoice["status"]>("all");
+    const rows = r.invoices.filter(i => (track === "all" || i.track === track) && (status === "all" || i.status === status) && storeMatches(q, [i.store_name, i.store_code, i.city, i.state, i.invoice_no]));
+    exp(() => downloadCSV(rows.map(i => ({
+        "Sent on": stampDay(i.created_at), Store: i.store_name, Code: i.store_code ?? "", City: i.city ?? "", Scheme: i.track === "thailand" ? "Thailand" : "Buy More",
+        "Invoice no": i.invoice_no, "Invoice date": i.invoice_date, Sets: invSets(i), Status: i.status, "Added by": i.added_by, "Reviewed on": i.reviewed_at ? stampDay(i.reviewed_at) : "", Note: i.review_note ?? "", Files: i.files.map(f => f.url).join(" "),
+    })), "program_invoices.csv"));
+    return (
+        <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+                <Chips value={track} set={setTrack} items={[["all", "All schemes"], ["buy_more", "Buy More"], ["thailand", "Thailand"]]} />
+                <Chips value={status} set={setStatus} items={[["all", "Any status"], ["pending", "Waiting"], ["approved", "Approved"], ["rejected", "Rejected"]]} />
+                <span className="self-center text-sm text-slate-500">{rows.length} invoices</span>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full min-w-[1000px]">
+                    <thead><tr><Th>Sent on</Th><Th>Store</Th><Th>Scheme</Th><Th>Invoice</Th><Th>Sets</Th><Th>Status</Th><Th>Added by</Th><Th>Files</Th></tr></thead>
+                    <tbody>
+                        {rows.map(i => (
+                            <tr key={i.id}>
+                                <Td className="whitespace-nowrap tabular-nums">{stampDay(i.created_at)}</Td>
+                                <Td><StoreName s={i} open={open} /></Td>
+                                <Td className="text-xs">{i.track === "thailand" ? "Thailand" : "Buy More"}</Td>
+                                <Td className="whitespace-nowrap"><b>{i.invoice_no}</b><span className="block text-xs text-slate-500">{shortDay(i.invoice_date)}</span></Td>
+                                <Td className="whitespace-nowrap tabular-nums">{invSets(i)}</Td>
+                                <Td><Status s={i.status} />{i.reviewed_at && <span className="block text-xs text-slate-500">{stampDay(i.reviewed_at)}</span>}{i.status === "rejected" && i.review_note && <span className="block max-w-[16rem] truncate text-xs text-rose-700" title={i.review_note}>{i.review_note}</span>}</Td>
+                                <Td className="text-xs">{i.added_by}</Td>
+                                <Td><Files i={i} /></Td>
+                            </tr>
+                        ))}
+                        {!rows.length && <tr><Td colSpan={8} className="py-8 text-center text-slate-500">No invoice matches.</Td></tr>}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+const takesPart = (r: Report, s: StoreInfo) => {
+    const p = [
+        s.option === "sell_more" && "Sell More",
+        r.invoices.some(i => i.store_id === s.store_id && i.track === "buy_more" && i.status !== "rejected") && "Buy More",
+        r.invoices.some(i => i.store_id === s.store_id && i.track === "thailand") && "Thailand",
+    ].filter(Boolean);
+    return p.length ? p.join(" + ") : "Nothing sent yet";
+};
+
+function Who({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
+    const all = useMemo(() => r.stores.map(s => ({ s, g: takesPart(r, s) })), [r]);
+    const groups = [...new Set(all.map(x => x.g))].sort((a, b) => all.filter(x => x.g === b).length - all.filter(x => x.g === a).length);
+    const [g, setG] = useState("all");
+    const [openRow, setOpenRow] = useState<string | null>(null);
+    const rows = all.filter(x => (g === "all" || x.g === g) && storeMatches(q, [x.s.store_name, x.s.store_code, x.s.city, x.s.state])).sort((a, b) => a.s.store_name.localeCompare(b.s.store_name));
+    exp(() => downloadCSV(rows.map(({ s, g: gg }) => ({ Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Type: s.type ?? "", "Option in portal": OPTION[s.option ?? ""] ?? "Not chosen", "Takes part in": gg })), "who_is_in_what.csv"));
+    return (
+        <div className="space-y-3">
+            <Chips value={g} set={setG} items={[["all", `All (${all.length})`], ...groups.map(x => [x, `${x} (${all.filter(y => y.g === x).length})`] as [string, string])]} />
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full min-w-[700px]">
+                    <thead><tr><Th /><Th>Store</Th><Th>Type</Th><Th>Option in portal</Th><Th>Takes part in</Th><Th className="text-right">Invoices</Th></tr></thead>
+                    <tbody>{rows.map(({ s, g: gg }) => {
+                        const list = invOf(r, s.store_id); const o = openRow === s.store_id;
+                        return (
+                            <Fragment key={s.store_id}>
+                                <tr><Td>{list.length > 0 && <Toggle open={o} onClick={() => setOpenRow(o ? null : s.store_id)} label={`Invoices of ${s.store_name}`} />}</Td><Td><StoreName s={s} open={open} /></Td><Td className="text-xs">{s.type}</Td><Td className="text-xs">{OPTION[s.option ?? ""] ?? "Not chosen"}</Td><Td className={cn("text-xs", gg.includes("+") && "font-semibold text-emerald-700")}>{gg}</Td><N>{list.length || "–"}</N></tr>
+                                {o && <tr><Td colSpan={6} className="bg-slate-50"><InvoiceList list={list} /></Td></tr>}
+                            </Fragment>
+                        );
+                    })}</tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+function Summary({ r }: { r: Report }) {
+    const months = r.sell.months;
+    const sm = (k: string, f: (m: SellMonth) => number) => r.sell.stores.reduce((n, s) => n + (s.months[k] ? f(s.months[k]) : 0), 0);
+    const opt = (o: string) => r.stores.filter(s => s.option === o).length;
+    const sumB = (f: (s: BuyStore) => number) => r.buy.reduce((n, s) => n + f(s), 0);
+    const kinds = K.map(k => `${NM[k]} ${sumB(s => s.available[k])}`).join(", ");
+    const th = r.thailand;
+    const gCount = (g: string) => r.stores.filter(s => takesPart(r, s) === g).length;
+    return (
+        <div className="grid gap-4 lg:grid-cols-3">
+            <Rule title="Sell More Earn More (Option 1)">
+                <p>Earn points on registered warranties; a reward once the month's target is reached. 12 points = 1 set of 2 Row Amaze, then 1 more set every 6 points.</p>
+                <Figs rows={[
+                    ["Stores on this option", opt("sell_more")],
+                    ...months.flatMap(m => [
+                        [`${m.label}: category points`, num(sm(m.key, x => x.calculated)), `${sm(m.key, x => x.warranties)} warranties`],
+                        [`${m.label}: stores at target`, sm(m.key, x => (x.target && x.calculated >= x.target ? 1 : 0)), `${sm(m.key, x => (x.target ? 0 : 1))} with no target set`],
+                        [`${m.label}: reward sets earned`, sm(m.key, x => x.earned_sets), `${sm(m.key, x => x.claimed_sets)} asked or given`],
+                    ] as [string, React.ReactNode, React.ReactNode][]),
+                ]} />
+            </Rule>
+            <Rule title="Buy More Get More (Option 2)">
+                <p>7+1: 4 Velora + 1 Doble + 1 Signature + 1 Emporio = 1 free set. 12+1: any 12 sets = 1 free set. NEW rule (by value) is a draft, not live yet.</p>
+                <Figs rows={[
+                    ["Stores on this option", opt("buy_more"), `${r.buy.length} have sent invoices`],
+                    ["Invoices sent", sumB(s => s.sent), `approved ${sumB(s => s.approved_invoices)}, waiting ${sumB(s => s.waiting)}, rejected ${sumB(s => s.rejected)}`],
+                    ["Approved sets available", sumB(s => tot(s.available)), kinds],
+                    ["Free sets · OLD rule (live)", sumB(s => s.old.free), `${sumB(s => s.old.mixes)} on 7+1, ${sumB(s => s.old.twelve)} on 12+1 · ${r.buy.filter(s => s.old.free).length} stores`],
+                    ["Free sets · NEW rule (draft)", sumB(s => s.new.free), `${sumB(s => s.new.mixes)} on 7+1, ${sumB(s => s.new.twelve)} on 12+1 · ${r.buy.filter(s => s.new.free).length} stores`],
+                    ["Stores that gain under NEW", r.buy.filter(s => s.new.free > s.old.free).length],
+                    ["Free sets asked · given", `${sumB(s => s.requested)} · ${sumB(s => s.given)}`],
+                ]} />
+            </Rule>
+            <Rule title="Thailand Scheme (24 Nov 2026)">
+                <p>Option 1: 24 Sportz sets. Option 2: 36 sets of any series. Each qualification: a trip or 180 Unstitch Steering Covers, plus 2 or 3 FOC 2 Row Amaze sets.</p>
+                <Figs rows={[
+                    ["Stores with Thailand invoices", th.length],
+                    ["Approved sets: Sportz · any", `${th.reduce((n, s) => n + s.sportz, 0)} · ${th.reduce((n, s) => n + s.any, 0)}`],
+                    ["Stores that qualify", th.filter(s => s.qualifications).length, `${th.filter(s => !s.qualifications).length} not yet`],
+                    ["Qualifications", th.reduce((n, s) => n + s.qualifications, 0), `Option 1: ${th.reduce((n, s) => n + s.option1, 0)}, Option 2: ${th.reduce((n, s) => n + s.option2, 0)}`],
+                    ["FOC 2 Row Amaze sets", th.reduce((n, s) => n + s.amaze, 0)],
+                    ["Invoices waiting", th.reduce((n, s) => n + s.waiting, 0)],
+                ]} />
+            </Rule>
+            <section className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-3">
+                <h3 className="mb-2 text-sm font-bold text-slate-900">Who takes part in what</h3>
+                <div className="flex flex-wrap gap-2">
+                    {[...new Set(r.stores.map(s => takesPart(r, s)))].sort((a, b) => gCount(b) - gCount(a)).map(g => <span key={g} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"><b className="tabular-nums">{gCount(g)}</b> {g}</span>)}
+                </div>
+            </section>
+        </div>
+    );
+}
+
+function StorePanel({ r, id, back }: { r: Report; id: string; back: () => void }) {
+    const s = r.stores.find(x => x.store_id === id);
+    const sell = r.sell.stores.find(x => x.store_id === id);
+    const buy = r.buy.find(x => x.store_id === id);
+    const thai = r.thailand.find(x => x.store_id === id);
+    const inv = r.invoices.filter(i => i.store_id === id);
+    const tier = (t: string | null) => r.sell.tiers.find(x => x.id === t)?.name ?? "";
+    if (!s) return null;
+    return (
+        <div className="space-y-4">
+            <Button variant="outline" size="sm" onClick={back}><ArrowLeft className="mr-1 h-4 w-4" />Back</Button>
+            <div><h3 className="text-xl font-black text-slate-900">{s.store_name}</h3><p className="text-sm text-slate-500">{[place(s), s.type, OPTION[s.option ?? ""] ?? "No option chosen", takesPart(r, s)].filter(Boolean).join(" · ")}</p></div>
+            <div className="grid gap-4 lg:grid-cols-3">
+                {sell && <Rule title="Sell More Earn More"><Figs rows={r.sell.months.filter(m => sell.months[m.key]).map(m => { const x = sell.months[m.key]; return [m.label, `${num(x.calculated)} pts`, `${tier(x.tier)} · ${x.warranties} warranties · target ${x.target ? num(x.target) : "not set"} · ${pct(x.calculated, x.target)} · ${x.earned_sets ? `${x.earned_sets} sets${x.reward ? ` (${x.reward === "sent" ? "given" : "asked"})` : ""}` : "no reward yet"}`] as [string, React.ReactNode, React.ReactNode]; })} /></Rule>}
+                {buy && (
+                    <Rule title="Buy More Get More">
+                        <p>Available: <b>{short(buy.available)}</b> = {tot(buy.available)} sets</p>
+                        <p className="pt-1 text-xs font-bold">OLD rule (live): {buy.old.free} free</p>{buy.old.how.map(l => <p key={l} className="text-xs">{l}</p>)}
+                        <p className="pt-1 text-xs font-bold">NEW rule (draft): {buy.new.free} free</p>{buy.new.how.map(l => <p key={l} className="text-xs">{l}</p>)}
+                        <p className="pt-1 font-semibold">Receives (NEW): {receives(buy.new)}</p>
+                        {(buy.requested > 0 || buy.given > 0) && <p className="text-xs">Asked {buy.requested} · given {buy.given}</p>}
+                    </Rule>
+                )}
+                {thai && <Rule title="Thailand Scheme"><Figs rows={[["Sportz · any", `${thai.sportz} · ${thai.any}`], ["Option 1 · Option 2", `${thai.option1} · ${thai.option2}`], ["Qualifications", thai.qualifications], ["FOC 2 Row Amaze sets", thai.amaze]]} /></Rule>}
+            </div>
+            <section className="rounded-xl border border-slate-200 bg-white">
+                <h3 className="border-b border-slate-200 px-4 py-3 text-sm font-bold text-slate-900">Invoices ({inv.length})</h3>
+                <div className="p-3"><InvoiceList list={inv} /></div>
+            </section>
+        </div>
+    );
+}
+
+export function ProgramReport({ schemeId, open, onClose }: { schemeId: string; open: boolean; onClose: () => void }) {
+    const [r, setR] = useState<Report | null>(null);
+    const [err, setErr] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [tab, setTab] = useState<Tab>("summary");
+    const [q, setQ] = useState("");
+    const [focus, setFocus] = useState<string | null>(null);
+    /* Each view hands over how to export what it shows now. */
+    const exporter = useRef<(() => void) | null>(null);
+    const exp = (f: () => void) => { exporter.current = f; };
+    const load = () => {
+        setBusy(true); setErr(null);
+        api.get(`/schemes/admin/${schemeId}/program/report`).then(x => setR(x.data)).catch(e => setErr(getErrorMessage(e, "Try again"))).finally(() => setBusy(false));
+    };
+    useEffect(() => { if (open && !r) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open]);
+    const go = (t: Tab) => { setTab(t); setFocus(null); };
+    return (
+        <Dialog open={open} onOpenChange={v => !v && onClose()}>
+            <DialogContent className="flex h-[94vh] w-[98vw] max-w-[98vw] flex-col gap-0 overflow-hidden rounded-2xl p-0">
+                <DialogHeader className="border-b border-slate-200 px-5 pb-3 pt-4 text-left">
+                    <DialogTitle className="text-xl font-black">Sell More Earn More · detailed view</DialogTitle>
+                    <DialogDescription>{r ? `Who did what, how it is counted and what each store receives. Figures as of ${new Date(r.generated_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : "Loading the whole program…"}</DialogDescription>
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                        <div className="flex flex-1 gap-1 overflow-x-auto">
+                            {TABS.map(([k, l]) => <button key={k} type="button" aria-pressed={tab === k && !focus} onClick={() => go(k)} className={cn("whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-semibold", tab === k && !focus ? "bg-orange-100 text-orange-800" : "text-slate-600 hover:bg-slate-100")}>{l}</button>)}
+                        </div>
+                        {tab !== "summary" && !focus && (
+                            <div className="relative w-full sm:w-64"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store, code, city or invoice" className="h-9 pl-8" aria-label="Search stores" /></div>
+                        )}
+                        {tab !== "summary" && tab !== "leaders" && !focus && <Button variant="outline" size="sm" onClick={() => exporter.current?.()} disabled={!r}><Download className="mr-1 h-4 w-4" />Export</Button>}
+                        <Button variant="outline" size="sm" onClick={load} disabled={busy}><RefreshCw className={cn("mr-1 h-4 w-4", busy && "animate-spin")} />Refresh</Button>
+                    </div>
+                </DialogHeader>
+                <div className="flex-1 overflow-y-auto bg-slate-50 p-4">
+                    {!r && !err && <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-orange-500" /></div>}
+                    {err && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">Could not load the detailed view: {err}. <button type="button" className="font-semibold underline" onClick={load}>Try again</button></div>}
+                    {r && focus && <StorePanel r={r} id={focus} back={() => setFocus(null)} />}
+                    {r && !focus && tab === "summary" && <Summary r={r} />}
+                    {r && !focus && tab === "sell" && <SellView r={r} q={q} open={setFocus} exp={exp} />}
+                    {r && !focus && tab === "buy" && <BuyView r={r} q={q} open={setFocus} exp={exp} />}
+                    {r && !focus && tab === "thailand" && <ThaiView r={r} q={q} open={setFocus} exp={exp} />}
+                    {r && !focus && tab === "leaders" && <Leaders r={r} q={q} open={setFocus} />}
+                    {r && !focus && tab === "invoices" && <Invoices r={r} q={q} open={setFocus} exp={exp} />}
+                    {r && !focus && tab === "who" && <Who r={r} q={q} open={setFocus} exp={exp} />}
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
