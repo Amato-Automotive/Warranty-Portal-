@@ -314,6 +314,9 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
         }
     };
 
+    /* A store that is both kinds signs in to each side with its own number; they may be the same. */
+    const isBothKinds = Boolean(vendor.is_franchise) && Boolean(vendor.is_distributor) && Boolean(vendor.distributor_phone);
+
     // Edit Profile State
     const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
     const [editProfileForm, setEditProfileForm] = useState({
@@ -321,6 +324,7 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
         contact_name: '',
         email: '',
         phone_number: '',
+        distributor_phone: '',
         address: '',
         city: '',
         state: '',
@@ -335,6 +339,7 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
             contact_name: vendor.contact_name || '',
             email: vendor.email || '',
             phone_number: vendor.phone_number || '',
+            distributor_phone: vendor.distributor_phone || '',
             address: vendor.address || '',
             city: vendor.city || '',
             state: vendor.state || '',
@@ -345,17 +350,19 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
     };
 
     const handleSaveProfile = async () => {
-        if (!editProfileForm.store_name || !editProfileForm.contact_name || !editProfileForm.email || !editProfileForm.phone_number) {
+        if (!editProfileForm.store_name || !editProfileForm.contact_name || !editProfileForm.email || !editProfileForm.phone_number || (isBothKinds && !editProfileForm.distributor_phone)) {
             toast({ title: 'Error', description: 'All fields are required', variant: 'destructive' });
             return;
         }
 
         setSavingProfile(true);
         try {
-            const response = await api.put(`/admin/vendors/${vendor.user_id}/profile`, editProfileForm);
+            const { distributor_phone, ...profile } = editProfileForm;
+            const changes = isBothKinds ? { ...profile, distributor_phone } : profile;
+            const response = await api.put(`/admin/vendors/${vendor.user_id}/profile`, changes);
             if (response.data.success) {
                 toast({ title: 'Success', description: 'Profile updated successfully' });
-                setVendor((prev: any) => ({ ...prev, ...editProfileForm }));
+                setVendor((prev: any) => ({ ...prev, ...changes }));
                 setIsEditProfileOpen(false);
             }
         } catch (error: any) {
@@ -751,7 +758,12 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
                             </div>
                             <div>
                                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Phone</p>
-                                <p className="font-semibold text-slate-700">{vendor.phone_number || vendor.phone || 'N/A'}</p>
+                                {isBothKinds && vendor.distributor_phone !== vendor.phone_number ? (
+                                    <>
+                                        <p className="font-semibold text-slate-700">{vendor.phone_number} <span className="text-xs font-normal text-slate-500">Franchise</span></p>
+                                        <p className="font-semibold text-slate-700">{vendor.distributor_phone} <span className="text-xs font-normal text-slate-500">Distributor</span></p>
+                                    </>
+                                ) : <p className="font-semibold text-slate-700">{vendor.phone_number || vendor.phone || 'N/A'}</p>}
                             </div>
                         </div>
                     </div>
@@ -795,13 +807,23 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label htmlFor="phone_number">Phone Number *</Label>
+                                <Label htmlFor="phone_number">{isBothKinds ? "Franchise sign-in number *" : "Phone Number *"}</Label>
                                 <Input
                                     id="phone_number"
                                     value={editProfileForm.phone_number}
                                     onChange={(e) => setEditProfileForm({ ...editProfileForm, phone_number: e.target.value })}
                                 />
                             </div>
+                            {isBothKinds && (
+                                <div className="space-y-2">
+                                    <Label htmlFor="distributor_phone">Distributor sign-in number *</Label>
+                                    <Input
+                                        id="distributor_phone"
+                                        value={editProfileForm.distributor_phone}
+                                        onChange={(e) => setEditProfileForm({ ...editProfileForm, distributor_phone: e.target.value })}
+                                    />
+                                </div>
+                            )}
                         </div>
 
                         <div className="space-y-2">

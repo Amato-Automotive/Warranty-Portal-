@@ -210,7 +210,7 @@ const Login = () => {
     if (countdown > 0 || resendLoading) return;
     setResendLoading(true);
     try {
-      const response = await api.post("/auth/resend-otp", { userId });
+      const response = await api.post("/auth/resend-otp", { userId, ...(selectedRole === 'vendor' && side ? { as: side } : {}) });
       const data = response.data;
       if (data.success) {
         setCountdown(30);
