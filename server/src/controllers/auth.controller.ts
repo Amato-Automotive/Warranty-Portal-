@@ -1,4 +1,5 @@
 import { withEmailBrand } from '../services/emailBrand.js';
+import { distributorAccount, numberTaken } from '../services/partnerNumbers.js';
 import { brandOfEmail, brandOfStore, brandOfUser, brandOfWarranty } from '../services/storeBrand.js';
 import { Request, Response, CookieOptions } from 'express';
 import jwt from 'jsonwebtoken';
@@ -204,7 +205,8 @@ export class AuthController {
         [cleanedPhone]
       );
 
-      if (existingPhones.length > 0) {
+      // A new store can't take a number a distributor already signs in with.
+      if (existingPhones.length > 0 || (role === 'vendor' && await numberTaken((sql, params) => db.execute(sql, params) as any, cleanedPhone))) {
         return res.status(400).json({ error: 'Phone number already registered' });
       }
 
@@ -301,11 +303,26 @@ export class AuthController {
         } else if (cleanedPhone.length === 11 && cleanedPhone.startsWith('0')) {
           cleanedPhone = cleanedPhone.substring(1);
         }
-        const [result]: any = await executeWithRetry(
-          'SELECT * FROM profiles WHERE phone_number = ?',
-          [cleanedPhone]
-        );
-        users = result;
+        // The distributor side has its own number, which may or may not be the
+        // franchise side's (12 Dec 2026); the code goes to the number typed.
+        const side = role === 'vendor' ? req.body.as : undefined;
+        const distributor = side ? await distributorAccount(executeWithRetry, cleanedPhone) : null;
+        if (side === 'distributor' && distributor) {
+          users = [distributor];
+        } else {
+          const [result]: any = await executeWithRetry(
+            'SELECT * FROM profiles WHERE phone_number = ?',
+            [cleanedPhone]
+          );
+          users = result;
+          if (side === 'franchise' && !users.length && distributor) {
+            return res.status(403).json({ error: 'This number is registered as a distributor. Please sign in as Distributor.' });
+          }
+          if (side === 'distributor' && users.length) {
+            // Found only as a franchise number, so it can't open the distributor side.
+            return res.status(403).json({ error: 'This number is not registered as a distributor. Please sign in as Franchise.' });
+          }
+        }
       }
 
       if (users.length === 0) {
@@ -817,6 +834,12 @@ export class AuthController {
         userName = users[0].name;
         userPhone = users[0].phone_number;
         userRole = users[0].role;
+
+        // Signing in as distributor: the new code goes to the distributor number too.
+        if (userRole === 'vendor' && req.body.as === 'distributor') {
+          const [[dist]]: any = await db.execute('SELECT phone_number FROM distributors WHERE profile_id = ? LIMIT 1', [userId]);
+          if (dist?.phone_number) userPhone = dist.phone_number;
+        }
       }
 
       // Invalidate all existing unused OTPs for this user

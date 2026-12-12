@@ -77,6 +77,8 @@ export const loginSchema = z.object({
     email: z.string().min(1).optional(),
     // 'asm' is used only by the ASM login page, which the main login never links to.
     role: z.enum(['customer', 'vendor', 'admin', 'asm']),
+    // The Partner Portal side. Anything not named here is dropped before the controller sees it.
+    as: z.enum(['franchise', 'distributor']).optional(),
 }).refine(data => data.identifier || data.email, {
     message: 'Email or Mobile Number is required',
     path: ['identifier'],
@@ -89,6 +91,7 @@ export const verifyOTPSchema = z.object({
 
 export const resendOTPSchema = z.object({
     userId: z.string().min(1, 'User ID is required'),
+    as: z.enum(['franchise', 'distributor']).optional(),
 });
 
 export const updateProfileSchema = z.object({

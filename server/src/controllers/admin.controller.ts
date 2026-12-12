@@ -1,5 +1,6 @@
 ﻿import { withEmailBrand } from '../services/emailBrand.js';
 import { brandOfEmail, brandOfStore, brandOfUser, brandOfWarranty } from '../services/storeBrand.js';
+import { cleanMobile, distributorNumberAfter, isMobile, numberTaken } from '../services/partnerNumbers.js';
 import { getRatingDisplay, saveRatingDisplay } from '../services/storeRatings.service.js';
 import { Request, Response } from 'express';
 import db, { getISTTimestamp } from '../config/database.js';
@@ -304,6 +305,7 @@ export class AdminController {
                     p.name as contact_name,
                     p.email,
                     p.phone_number,
+                    dist.phone_number AS distributor_phone,
                     vd.store_name,
                     vd.store_email,
                     vd.city,
@@ -423,6 +425,9 @@ export class AdminController {
                     p.name AS contact_name,
                     p.email,
                     p.phone_number,
+                    dist.phone_number AS distributor_phone,
+                    COALESCE(vd.is_distributor, false) AS is_distributor,
+                    COALESCE(vd.is_franchise, true) AS is_franchise,
                     dist.id AS distributor_id,
                     vd.id AS vendor_details_id,
                     vd.store_name,
@@ -1474,6 +1479,13 @@ export class AdminController {
 
             const vendorData = vendor[0];
 
+            // Its distributor side starts on the store's own number, so no other
+            // distributor may already sign in with it.
+            if (is_distributor && await numberTaken((sql, params) => connection.execute(sql, params) as any, vendorData.phone_number || '', id)) {
+                await connection.rollback();
+                return res.status(400).json({ error: 'Another distributor already signs in with this store\'s number. Change one of them first.' });
+            }
+
             // 1. Update is_distributor in vendor_details
             await connection.execute(
                 'UPDATE vendor_details SET is_distributor = ? WHERE user_id = ?',
@@ -1771,6 +1783,11 @@ export class AdminController {
             // The ASM dropdown replaced the free-text Area Head (Oct 2026), so the
             // form no longer sends it. Absent means "leave it", not "clear it".
             const keepAreaHead = area_head_name === undefined;
+            // A store that is both kinds may sign in as distributor with another number.
+            const distributorPhone = req.body.distributor_phone ? cleanMobile(req.body.distributor_phone) : undefined;
+            if (distributorPhone && !isMobile(distributorPhone)) {
+                return res.status(400).json({ error: 'Please enter a valid 10-digit distributor sign-in number.' });
+            }
             area_head_name = area_head_name ? String(area_head_name).substring(0, 255) : null;
 
             if (!store_name || !contact_name || !email || !phone_number) {
@@ -1801,7 +1818,8 @@ export class AdminController {
                 const [beforeRows]: any = await connection.execute(
                     `SELECT p.name AS contact_name, p.email, p.phone_number,
                             vd.store_name, vd.address, vd.city, vd.state, vd.pincode, vd.gst_number,
-                            dist.area_head_name
+                            dist.area_head_name, dist.phone_number AS distributor_phone,
+                            COALESCE(vd.is_franchise, true) AS is_franchise, COALESCE(vd.is_distributor, false) AS is_distributor
                      FROM profiles p
                      LEFT JOIN vendor_details vd ON vd.user_id = p.id
                      LEFT JOIN distributors dist ON dist.profile_id = p.id
@@ -1829,12 +1847,21 @@ export class AdminController {
                     return res.status(400).json({ error: 'Email already in use by another store' });
                 }
 
-                const [existingPhone]: any = await connection.execute(
-                    'SELECT id FROM profiles WHERE phone_number = ? AND id != ?',
-                    [phone_number, id]
-                );
-                if (existingPhone.length > 0) {
+                const run = (sql: string, params: any[]) => connection.execute(sql, params) as any;
+                if (phone_number !== before.phone_number && await numberTaken(run, phone_number, id)) {
+                    await connection.rollback();
                     return res.status(400).json({ error: 'Phone number already in use by another account' });
+                }
+                // The franchise and distributor numbers are changed one at a time:
+                // changing one used to change both (12 Dec 2026).
+                const isBoth = Boolean(before.is_franchise) && Boolean(before.is_distributor);
+                const distNumber = distributorNumberAfter({
+                    isFranchise: Boolean(before.is_franchise), accountNumber: phone_number,
+                    current: before.distributor_phone ?? null, sent: distributorPhone,
+                });
+                if (isBoth && distNumber !== before.distributor_phone && await numberTaken(run, distNumber, id)) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: 'Distributor sign-in number already in use by another account' });
                 }
 
                 /* A store's address, city, state and pincode can't be blank (NOT NULL in
@@ -1863,7 +1890,7 @@ export class AdminController {
                 // only update profiles/vendor_details it will continue showing stale data.
                 await connection.execute(
                     'UPDATE distributors SET name = ?, email = ?, phone_number = ?, address = ?, city = ?, state = ?, pincode = ?, gst_number = ?, area_head_name = ? WHERE profile_id = ?',
-                    [store_name, email, phone_number, address, city, state, pincode, gst_number, area_head_name, id]
+                    [store_name, email, distNumber, address, city, state, pincode, gst_number, area_head_name, id]
                 );
 
                 await connection.commit();
@@ -1881,6 +1908,7 @@ export class AdminController {
                         changes: fieldChanges(before, {
                             contact_name, email, phone_number, store_name,
                             address, city, state, pincode, gst_number,
+                            ...(isBoth ? { distributor_phone: distNumber } : {}),
                             // Only distributors carry an area head; a franchise
                             // has none, so don't log null → null noise for it.
                             ...(before.area_head_name != null || area_head_name ? { area_head_name } : {}),
@@ -4423,7 +4451,7 @@ export class AdminController {
                 'SELECT id FROM profiles WHERE phone_number = ?',
                 [cleanedPhone]
             );
-            if (existingPhone.length > 0) {
+            if (existingPhone.length > 0 || await numberTaken((sql, params) => connection.execute(sql, params) as any, cleanedPhone)) {
                 await connection.rollback();
                 return res.status(400).json({ error: 'Phone number is already registered.' });
             }

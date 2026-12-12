@@ -323,7 +323,7 @@ export const AdminDistributors = () => {
                 "Brand": v.distributor_allowed_brands || "AF",
                 "Store Email": v.store_email,
                 "Contact Person": v.contact_name,
-                "Phone": v.phone_number,
+                "Phone": v.distributor_phone || v.phone_number,
                 "Email": v.email,
                 "City": v.city,
                 "State": v.state,
@@ -374,6 +374,7 @@ export const AdminDistributors = () => {
                 vendor.contact_name?.toLowerCase().includes(term) ||
                 vendor.store_email?.toLowerCase().includes(term) ||
                 vendor.phone_number?.includes(term) ||
+                vendor.distributor_phone?.includes(term) ||
                 vendor.city?.toLowerCase().includes(term)
             );
         })
@@ -632,7 +633,7 @@ export const AdminDistributors = () => {
                                                 <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Contact</div>
                                                 <div className="text-sm font-medium text-slate-700">{vendor.contact_name}</div>
                                                 <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                                    <Phone className="h-3 w-3" /> {vendor.phone_number}
+                                                    <Phone className="h-3 w-3" /> {vendor.distributor_phone || vendor.phone_number}
                                                 </div>
                                             </div>
                                             <div className="space-y-1 text-right">
@@ -723,7 +724,7 @@ export const AdminDistributors = () => {
                                             <td className="px-6 py-4 whitespace-nowrap">
                                                 <div className="font-medium text-slate-700">{vendor.contact_name}</div>
                                                 <div className="text-xs text-slate-500 flex items-center gap-1 mt-1">
-                                                    <Phone className="h-3 w-3 shrink-0" /> {vendor.phone_number}
+                                                    <Phone className="h-3 w-3 shrink-0" /> {vendor.distributor_phone || vendor.phone_number}
                                                 </div>
                                             </td>
                                             <td className="px-6 py-4 whitespace-nowrap">
