@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2, Clock, Search, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Search, SlidersHorizontal, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -34,6 +34,7 @@ export function BuyMoreInvoices({ invoices, onSendAgain }: { invoices: BuyMoreIn
     const [sort, setSort] = useState<"new" | "old">("new");
     const [by, setBy] = useState<By>("invoice");
     const [limit, setLimit] = useState(PAGE);
+    const [filters, setFilters] = useState(false);
 
     const shown = useMemo(() => {
         const needle = q.trim().toLowerCase();
@@ -55,6 +56,7 @@ export function BuyMoreInvoices({ invoices, onSendAgain }: { invoices: BuyMoreIn
         for (const i of shown) for (const k of SET_KINDS) t[k] += i.sets[k] || 0;
         return t;
     }, [shown]);
+    const filterCount = [from || to, kind, sort === "old", by !== "invoice"].filter(Boolean).length;
     const filtered = Boolean(q.trim() || from || to || kind);
     const clear = () => { setQ(""); setFrom(""); setTo(""); setKind(""); setLimit(PAGE); };
     const active = rangeKeyOf(from, to);
@@ -79,39 +81,46 @@ export function BuyMoreInvoices({ invoices, onSendAgain }: { invoices: BuyMoreIn
                 ))}
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                <label className="relative block">
+            <div className="flex gap-2">
+                <label className="relative block min-w-0 flex-1">
                     <span className="sr-only">{tr("Invoice number", "इनवॉइस नंबर")}</span>
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <Input value={q} onChange={e => { setQ(e.target.value); setLimit(PAGE); }} placeholder={tr("Invoice number", "इनवॉइस नंबर")} className="h-10 pl-9" />
                 </label>
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">{tr("From", "से")}
-                    <Input type="date" value={from} max={to || undefined} onChange={e => { setFrom(e.target.value); setLimit(PAGE); }} className="h-10 min-w-0 flex-1" />
-                </label>
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">{tr("To", "तक")}
-                    <Input type="date" value={to} min={from || undefined} onChange={e => { setTo(e.target.value); setLimit(PAGE); }} className="h-10 min-w-0 flex-1" />
-                </label>
-                <select value={kind} onChange={e => { setKind(e.target.value as SetKind | ""); setLimit(PAGE); }} aria-label={tr("Has sets of", "इन सेट वाले")} className="h-10 rounded-md border border-input bg-white px-3 text-sm">
-                    <option value="">{tr("All series", "सभी सीरीज़")}</option>
-                    {SET_KINDS.map(k => <option key={k} value={k}>{k === "other" ? tr("Any other", "कोई अन्य") : SET_LABEL[k]}</option>)}
-                </select>
-                <select value={sort} onChange={e => setSort(e.target.value as "new" | "old")} aria-label={tr("Order", "क्रम")} className="h-10 rounded-md border border-input bg-white px-3 text-sm">
-                    <option value="new">{tr("Newest first", "नया पहले")}</option>
-                    <option value="old">{tr("Oldest first", "पुराना पहले")}</option>
-                </select>
+                <Button type="button" variant="outline" className={cn("h-10 shrink-0 bg-white", filters && "border-slate-900")} aria-expanded={filters} onClick={() => setFilters(v => !v)}>
+                    <SlidersHorizontal className="mr-1.5 h-4 w-4" />{tr("Filters", "फ़िल्टर")}{filterCount > 0 && <span className="ml-1.5 rounded-full bg-orange-500 px-1.5 text-xs font-bold text-white">{filterCount}</span>}
+                </Button>
             </div>
+            {filters && <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">{tr("From", "से")}
+                        <Input type="date" value={from} max={to || undefined} onChange={e => { setFrom(e.target.value); setLimit(PAGE); }} className="h-10 min-w-0 flex-1" />
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">{tr("To", "तक")}
+                        <Input type="date" value={to} min={from || undefined} onChange={e => { setTo(e.target.value); setLimit(PAGE); }} className="h-10 min-w-0 flex-1" />
+                    </label>
+                    <select value={kind} onChange={e => { setKind(e.target.value as SetKind | ""); setLimit(PAGE); }} aria-label={tr("Has sets of", "इन सेट वाले")} className="h-10 rounded-md border border-input bg-white px-3 text-sm">
+                        <option value="">{tr("All series", "सभी सीरीज़")}</option>
+                        {SET_KINDS.map(k => <option key={k} value={k}>{k === "other" ? tr("Any other", "कोई अन्य") : SET_LABEL[k]}</option>)}
+                    </select>
+                    <select value={sort} onChange={e => setSort(e.target.value as "new" | "old")} aria-label={tr("Order", "क्रम")} className="h-10 rounded-md border border-input bg-white px-3 text-sm">
+                        <option value="new">{tr("Newest first", "नया पहले")}</option>
+                        <option value="old">{tr("Oldest first", "पुराना पहले")}</option>
+                    </select>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-                <select value={by} onChange={e => { setBy(e.target.value as By); setLimit(PAGE); }} aria-label={tr("Dates by", "तारीख़ किसकी")} className="h-8 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700">
-                    <option value="invoice">{tr("By invoice date", "इनवॉइस की तारीख़ से")}</option>
-                    <option value="sent">{tr("By date sent", "भेजने की तारीख़ से")}</option>
-                    <option value="reviewed">{tr("By date approved / rejected", "मंज़ूर / अस्वीकृत होने की तारीख़ से")}</option>
-                </select>
-                {ranges.map(([k, text]) => (
-                    <button key={k} type="button" aria-pressed={active === k} onClick={() => quick(k)}
-                        className={cn("h-8 rounded-full border px-3 text-xs font-semibold", active === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300")}>{text}</button>
-                ))}
-            </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <select value={by} onChange={e => { setBy(e.target.value as By); setLimit(PAGE); }} aria-label={tr("Dates by", "तारीख़ किसकी")} className="h-8 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700">
+                        <option value="invoice">{tr("By invoice date", "इनवॉइस की तारीख़ से")}</option>
+                        <option value="sent">{tr("By date sent", "भेजने की तारीख़ से")}</option>
+                        <option value="reviewed">{tr("By date approved / rejected", "मंज़ूर / अस्वीकृत होने की तारीख़ से")}</option>
+                    </select>
+                    {ranges.map(([k, text]) => (
+                        <button key={k} type="button" aria-pressed={active === k} onClick={() => quick(k)}
+                            className={cn("h-8 rounded-full border px-3 text-xs font-semibold", active === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300")}>{text}</button>
+                    ))}
+                </div>
+            </div>}
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-sm">
                 <p className="text-slate-700">

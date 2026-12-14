@@ -58,8 +58,8 @@ async function schemesFor(storeIds: Set<string>) {
         approved_sets: setsTotal(x.approved as Sets), available_sets: x.eligibility?.total ?? 0,
         offer1: x.eligibility?.offer1 ?? null, offer2_ready: Boolean(x.eligibility?.offer2_ready),
         ready: Boolean(x.eligibility?.offer1?.ready || x.eligibility?.offer2_ready),
-        /* Free sets each offer makes now. */
-        offer1_count: Number(x.eligibility?.offer1?.count) || 0, offer2_count: Number(x.eligibility?.offer2_count) || 0,
+        /* Free sets ready now: 7+1 first, then 12+1 from what is left, no set counted twice. */
+        offer1_count: Number(x.eligibility?.split?.twelve) || 0, offer2_count: Number(x.eligibility?.split?.mixes) || 0,
         asked: asked.get(x.store_id) ?? null,
         free_sets: x.rewards ?? 0, waiting_sets: x.waiting_sets ?? 0, requests: x.requests ?? 0,
     }));

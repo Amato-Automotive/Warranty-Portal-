@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import api, { getErrorMessage } from "@/lib/api";
 import { cn, formatToIST } from "@/lib/utils";
-import { answerText, dateText, monthName, type FeedbackAnswer, type FeedbackQuestion, type FormState } from "@/lib/feedback";
+import { answerText, dateText, monthName, type FeedbackAnswer, type FeedbackQuestion, type FeedbackSide, type FormState } from "@/lib/feedback";
 
 interface Current {
     month: string; enabled: boolean; state?: FormState; title: string; intro: string;
@@ -205,10 +205,10 @@ export function QuestionCard({ q, n, value, files, onChange, onFiles, flash, car
 }
 
 /**
- * The store's monthly Review & Feedback: this month's questions until it is
+ * The store's (or distributor's) monthly Review & Feedback: this month's questions until it is
  * sent, then what was sent; and the earlier months below.
  */
-export default function FeedbackModule() {
+export default function FeedbackModule({ side = "franchise" }: { side?: FeedbackSide }) {
     const { toast } = useToast();
     const [cur, setCur] = useState<Current | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -223,10 +223,10 @@ export default function FeedbackModule() {
 
     const load = () => {
         setError(null);
-        api.get("/feedback/current").then(r => setCur(r.data.data)).catch(e => setError(getErrorMessage(e, "Could not load the form")));
-        api.get("/feedback/mine").then(r => setPast(r.data.data || [])).catch(() => setPast([]));
+        api.get("/feedback/current", { params: { side } }).then(r => setCur(r.data.data)).catch(e => setError(getErrorMessage(e, "Could not load the form")));
+        api.get("/feedback/mine", { params: { side } }).then(r => setPast(r.data.data || [])).catch(() => setPast([]));
     };
-    useEffect(load, []);
+    useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     if (error) return <div className="rounded-2xl border border-slate-100 bg-white p-10 text-center text-sm text-slate-500">{error} <Button variant="link" onClick={load}>Try again</Button></div>;
     if (!cur) return <div className="flex justify-center p-12"><Loader2 className="h-7 w-7 animate-spin text-brand-orange" /></div>;
@@ -259,7 +259,7 @@ export default function FeedbackModule() {
             const fd = new FormData();
             fd.append("answers", JSON.stringify(values));
             for (const [qid, fl] of Object.entries(files)) fl.forEach(f => fd.append(`q_${qid}`, f));
-            await api.post("/feedback", fd, { headers: { "Content-Type": "multipart/form-data" } });
+            await api.post("/feedback", fd, { params: { side }, headers: { "Content-Type": "multipart/form-data" } });
             toast({ title: "Thank you!", description: `Your feedback for ${monthName(cur.month)} is sent.` });
             setConfirm(false);
             load();
@@ -302,7 +302,7 @@ export default function FeedbackModule() {
                         : cur.state?.why === "closed" && cur.state.opens_on
                             ? `This month's feedback has closed. The next one opens on ${dateText(cur.state.opens_on)}.`
                             : cur.state?.why === "not_for_you"
-                                ? "There's no feedback form for your store right now."
+                                ? "There's no feedback form for you right now."
                                 : "The feedback form isn't open right now. We'll let you know when it is."}
                 </div>
             ) : (

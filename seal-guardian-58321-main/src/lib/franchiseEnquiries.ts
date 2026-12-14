@@ -28,6 +28,14 @@ export const FEE_STATUS = ["Full fee received", "Partially received", "Not yet"]
 
 export const MAX_STORE_IMAGES = 4;
 
+/** States and union territories, spelt as the server spells them (server: indianStates.ts). */
+export const STATES = [
+    "Andaman & Nicobar", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chandigarh", "Chhattisgarh", "Dadra & Nagar Haveli and Daman & Diu",
+    "Delhi", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jammu & Kashmir", "Jharkhand", "Karnataka", "Kerala", "Ladakh", "Lakshadweep",
+    "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan", "Sikkim",
+    "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
+];
+
 export type EnquiryStatus = "new" | "contacted" | "form_sent" | "form_filled" | "approved" | "closed";
 export const STATUSES: { id: EnquiryStatus; label: string; tone: string }[] = [
     { id: "new", label: "New", tone: "bg-blue-50 text-blue-700 ring-blue-200" },
@@ -53,10 +61,12 @@ export interface Assessment {
     nearest_dealer: string | null; nearest_dealer_km: number | null; distributor_go_ahead: string | null; legal_agreement: string | null; fee_status?: string | null; fee_received_amount?: number | null;
 }
 
-export interface HistoryEntry { at: string; what: string; ok?: boolean; by?: string; from?: string; to?: string; note?: string; asm?: string | null; from_asm?: string | null; pincode?: string }
+export interface HistoryEntry { at: string; what: string; ok?: boolean; by?: string; from?: string; to?: string; note?: string; asm?: string | null; from_asm?: string | null; pincode?: string; place?: string }
 
 export interface Enquiry {
     id: string; enquiry_no: string | null; source: string; name: string | null; mobile: string | null; email: string | null;
+    /** Asked since December 2026; older enquiries have a pincode or only a typed place. */
+    state?: string | null; city?: string | null;
     pincode: string | null; location: string | null; store_name: string | null; store_area: string | null; category: string | null;
     site_status: string | null; received_at: string | null; asm_id: string | null; asm_name: string | null; asm_by: string | null;
     admin_only: boolean; status: EnquiryStatus; applied_brand?: string | null; filled_by: "applicant" | "asm" | null; filled_at: string | null; form_sent_at: string | null;
@@ -71,7 +81,12 @@ export interface EnquiryDetail extends Enquiry {
 export interface SyncState {
     key_set: boolean; enabled: boolean; since: string | null; last_run_at: string | null;
     last_result: { ok?: boolean; error?: string; added?: number; updated?: number; fetched?: number } | null;
+    /** Who the form message names when the state has no ASM. */
+    contact?: { name: string; phone: string } | null;
 }
+
+/** "Jaipur, Rajasthan", else the place as it was typed. */
+export const placeText = (e: Pick<Enquiry, "city" | "state" | "location">) => (e.city && e.state ? `${e.city}, ${e.state}` : e.location ?? e.state ?? null);
 
 /** "30 Nov, 10:42 am" in India time. */
 export const when = (iso: string | null | undefined) => {
@@ -85,7 +100,7 @@ export const when = (iso: string | null | undefined) => {
 export function historyText(h: HistoryEntry): string {
     switch (h.what) {
         case "received": return h.from === "manual" ? "Added by hand" : "Received from the website";
-        case "asm": return h.asm ? `Given to ${h.asm}${h.pincode ? ` by pincode ${h.pincode}` : ""}` : "ASM removed";
+        case "asm": return h.asm ? `Given to ${h.asm}${h.place ? ` by state (${h.place})` : h.pincode ? ` by pincode ${h.pincode}` : ""}` : "ASM removed";
         case "status": return `Status: ${statusOf(h.to ?? "").label}`;
         case "note": return h.note ?? "";
         case "form_sent": return h.by === "Automatic" ? "Application form sent automatically on WhatsApp" : "Application form sent on WhatsApp";

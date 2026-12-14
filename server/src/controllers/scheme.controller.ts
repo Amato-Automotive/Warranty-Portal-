@@ -10,16 +10,14 @@ import {
     type SchemeWindow, type EntryLine, type Club, type ImportRow, type InvoiceIn,
 } from '../services/schemeRules.js';
 import { correctEntry, type EntryEdit } from '../services/schemeCorrection.js';
-import { THAILAND, BUY_MORE_ONLY, readThailandSets, thailandQualifications, type Track } from '../services/thailandScheme.js';
-import { oldSplit, valueSplit } from '../services/programReport.js';
-/** FOC 2 Row Amaze sets that come with each Thailand qualification (8 Dec 2026). */
-const THAILAND_AMAZE = { option1: 2, option2: 3 } as const;
+import { THAILAND, BUY_MORE_ONLY, readThailandSets, thailandQualifications, amazeFor, COVERS_PER_QUALIFICATION, thailandStanding, thailandClaimProblem, thailandApprovalProblem, type ThailandClaim, type ThailandSets, type Track } from '../services/thailandScheme.js';
+import { buySold, foc, mergeSold, oldSplit, sellSold, thailandSold, valueSplit } from '../services/programReport.js';
 import {
     readSettings, settingsProblems, stepProblems, readSteps, periodsOf, targetResult, planTargetImport,
     stepsFor, growthTarget, windowPeriods, basisRange, averagePerMonth, pointsByProduct, roundPoints, tierOf,
     type TargetStep, type TargetImportRow, type TargetChange, type StoreTerms, type Period, type AverageBasis,
 } from '../services/schemeTargets.js';
-import { addSets, earned, eligibility, groupOf, inAudience, invoiceProblems, isOffer, isSellMore, noSets, offerCount, readPick, pickTotal, pickSize, pickProblem, pickLimits, setsForPick, type Pick, optionAllowed, optionOf, readAudience, readSets, redeemProblem, SELL_MORE_PROGRAM, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, usedProblem, worthOf, rewardSlab, setsForPoints, type AssignedOption, type Sets, type WarrantyRow } from '../services/sellMoreEarnMore.js';
+import { addSets, earned, eligibility, groupOf, inAudience, invoiceProblems, isOffer, isSellMore, noSets, offerCount, readPick, pickTotal, pickSize, pickProblem, pickLimits, setsForPick, type Pick, optionAllowed, optionOf, readAudience, readSets, redeemProblem, SELL_MORE_PROGRAM, seriesInMonth, setsForOffer, setsTotal, subtractSets, tierIdForMonth, approvalProblem, overused, worthOf, rewardSlab, setsForPoints, type AssignedOption, type Sets, type WarrantyRow } from '../services/sellMoreEarnMore.js';
 
 /**
  * Offers & Schemes. The admin builds and runs schemes; franchises join them
@@ -704,7 +702,7 @@ const readInvoice = (r: any) => ({
 });
 
 /** Every Option 1 store with its months as the admin sees them: category, target, points, reward. */
-async function sellMoreAdminStores(scheme: Scheme) {
+async function sellMoreAdminStores(scheme: Scheme, withProducts = false) {
     const [parts]: any = await db.execute(
         `SELECT sp.store_id, sp.joined_at, sp.terms, vd.store_name, vd.store_code, vd.city, vd.state, COALESCE(vd.allowed_brands, 'AF') AS brand
            FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id
@@ -718,6 +716,14 @@ async function sellMoreAdminStores(scheme: Scheme) {
     const rows = await sellMoreRows(scheme, ids);
     const rewards = await sellMoreRewards(scheme.id, ids);
     const monthTerms = await sellMoreMonthTerms(scheme.id, ids);
+    /* Each product's own spelling and series, for the detailed view. */
+    const known = new Map<string, { name: string; series: string }>();
+    for (const s of rule.series) for (const n of s.products) { const k = n.trim().toLowerCase(); if (k && !known.has(k)) known.set(k, { name: n.trim(), series: s.name }); }
+    const productsIn = (list: WarrantyRow[], m: Period, tier: ReturnType<typeof tierOf>) => {
+        const worth = worthOf(rule, tier), n = new Map<string, number>();
+        for (const r of list) if (r.d && r.d >= scheme.starts_on && r.d <= scheme.ends_on && r.d.slice(0, 7) === m.key) { const k = String(r.pn ?? '').trim().toLowerCase(); n.set(k, (n.get(k) ?? 0) + r.n); }
+        return [...n].map(([k, w]) => ({ series: known.get(k)?.series ?? null, product: known.get(k)?.name ?? (k || 'No product name'), warranties: w, points: roundPoints((worth.get(k) ?? 0) * w) }));
+    };
     const stores = opted.map((p: any) => {
         const id = String(p.store_id);
         const data = months.map(m => [m, adminMonth(scheme, rows.get(id) ?? [], m, months, monthTerms.get(id))] as const);
@@ -734,6 +740,8 @@ async function sellMoreAdminStores(scheme: Scheme) {
                 /* Sets the month has earned in all, by the table, once its target is reached (0 with no target). */
                 earned_sets: d.target && d.calc.points >= d.target ? Math.max(setsForPoints(d.target), setsForPoints(d.calc.points)) : 0,
                 claimed_sets: (mine?.get(m.key) ?? []).reduce((n: number, r: any) => n + (Number(r.sets) || 0), 0),
+                sent_sets: (mine?.get(m.key) ?? []).filter((r: any) => r.status === 'sent').reduce((n: number, r: any) => n + (Number(r.sets) || 0), 0),
+                ...(withProducts ? { products: productsIn(rows.get(id) ?? [], m, d.tier_obj) } : {}),
             }])),
         };
     });
@@ -772,6 +780,73 @@ async function buyMoreForStore(scheme: Scheme, storeId: string) {
         claims: claimRows.map((c: any) => ({ ...c, used: c.used ? readSets(json(c.used, {})) : null })),
         products: await seatCoverNames(scheme),
     };
+}
+
+/* ─── The Thailand scheme: what a store qualifies for, and its reward requests ─── */
+
+const readThailandClaim = (c: any) => ({
+    id: String(c.id), store_id: String(c.store_id), status: c.status as ThailandClaim['status'],
+    qualifications: Number(c.qualifications) || 0, trips: Number(c.trips) || 0, amaze: Number(c.amaze) || 0,
+    note: c.note ?? null, requested_at: c.requested_at, reviewed_at: c.reviewed_at ?? null, reviewed_by_name: c.reviewed_by_name ?? null,
+});
+
+/** Approved Thailand invoices, added up as head office counted them. */
+const thailandSetsOf = (invoices: { status: string; thailand_sets: ThailandSets | null }[]): ThailandSets =>
+    invoices.filter(i => i.status === 'approved' && i.thailand_sets)
+        .reduce((t, i) => ({ sportz: t.sportz + i.thailand_sets!.sportz, any: t.any + i.thailand_sets!.any }), { sportz: 0, any: 0 });
+
+/** The Thailand scheme for each of these stores that has an invoice in it; the others are left out. */
+async function thailandForStores(scheme: Scheme, storeIds: string[]) {
+    const out = new Map<string, any>();
+    if (!storeIds.length) return out;
+    const [rows]: any = await db.query("SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id IN (?) AND track = 'thailand' ORDER BY created_at DESC", [scheme.id, storeIds]);
+    const [claimRows]: any = await db.query('SELECT * FROM scheme_thailand_claims WHERE scheme_id = ? AND store_id IN (?) ORDER BY requested_at DESC', [scheme.id, storeIds]);
+    const claims = claimRows.map(readThailandClaim);
+    for (const id of storeIds) {
+        const invoices = rows.filter((x: any) => String(x.store_id) === id).map((x: any) => {
+            const i = readInvoice(x);
+            return {
+                id: i.id, invoice_no: i.invoice_no, invoice_date: i.invoice_date, status: i.status, review_note: i.review_note, created_at: i.created_at,
+                files: i.files.map(({ sha256: _h, ...f }: any) => f), thailand_sets: readThailandSets(x.thailand_sets),
+            };
+        });
+        if (!invoices.length) continue;
+        const mine = claims.filter((c: any) => c.store_id === id);
+        out.set(id, { ...thailandStanding(thailandSetsOf(invoices), mine), invoices, claims: mine.map(({ reviewed_by_name: _by, store_id: _s, ...c }: any) => c) });
+    }
+    return out;
+}
+
+/** One change at a time to a store's rewards, so two clicks or two admins can't spend the same sets twice. */
+async function withStoreLock<T>(storeId: string, run: () => Promise<T>): Promise<T> {
+    const conn = await (db as any).getConnection();
+    const name = `scheme-reward:${storeId}`;
+    try {
+        const [[l]]: any = await conn.query('SELECT GET_LOCK(?, 10) AS ok', [name]);
+        if (Number(l?.ok) !== 1) throw new Error('This store is being updated, try again');
+        try { return await run(); } finally { await conn.query('SELECT RELEASE_LOCK(?)', [name]); }
+    } finally { conn.release(); }
+}
+
+/**
+ * Why these invoices can't change, or null. An approved reward has used its
+ * invoices: rejecting one, cutting its sets or moving it to the other scheme
+ * must leave enough behind, or the same sets would pay twice.
+ */
+async function rewardBlocks(scheme: Scheme, storeId: string, changes: Map<string, { status?: string; sets?: Sets; thailand_sets?: ThailandSets | null; track?: string }>): Promise<string | null> {
+    const [freeRows]: any = await db.execute("SELECT used FROM scheme_free_sets WHERE scheme_id = ? AND store_id = ? AND status = 'approved'", [scheme.id, storeId]);
+    const [thaiRows]: any = await db.execute("SELECT * FROM scheme_thailand_claims WHERE scheme_id = ? AND store_id = ? AND status = 'approved'", [scheme.id, storeId]);
+    if (!freeRows.length && !thaiRows.length) return null;
+    const [rows]: any = await db.execute('SELECT id, status, sets, thailand_sets, track FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id = ?', [scheme.id, storeId]);
+    const after = rows.map((x: any) => ({ status: x.status, sets: readSets(json(x.sets, {})), thailand_sets: readThailandSets(x.thailand_sets), track: x.track, ...changes.get(String(x.id)) }));
+    const approved = after.filter((i: any) => i.track !== 'thailand' && i.status === 'approved').reduce((t: Sets, i: any) => addSets(t, i.sets), noSets());
+    const used = freeRows.reduce((t: Sets, c: any) => addSets(t, readSets(json(c.used, {}))), noSets());
+    if (overused(approved, used)) return 'These sets were already used for a free set in Buy More. Undo that reward first';
+    const given = thaiRows.map(readThailandClaim);
+    const q = thailandQualifications(thailandSetsOf(after.filter((i: any) => i.track === 'thailand')));
+    const sum = (k: 'qualifications' | 'amaze') => given.reduce((n: number, c: any) => n + c[k], 0);
+    if (given.length && (q.total < sum('qualifications') || amazeFor(q) < sum('amaze'))) return 'This store already has an approved Thailand reward on these sets. Undo that reward first';
+    return null;
 }
 
 /** The distributor record of the signed-in user, if they are one. */
@@ -1537,8 +1612,8 @@ export class SchemeController {
 
     /**
      * The detailed view (11 Dec 2026): everything about the program on one
-     * screen, read only. Option 1 by month, Option 2 counted by the live rule
-     * and by the draft value rule side by side, the Thailand scheme, every
+     * screen, read only. Option 1 by month, Option 2 counted by the old rule
+     * and by the value rule side by side, the Thailand scheme, every
      * invoice, and who takes part in what.
      */
     static async adminProgramReport(req: Request, res: Response) {
@@ -1550,6 +1625,8 @@ export class SchemeController {
                    FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id WHERE sp.scheme_id = ?`, [scheme.id]);
             const [invRows]: any = await db.execute('SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? ORDER BY created_at DESC', [scheme.id]);
             const [claimRows]: any = await db.execute('SELECT id, store_id, offer, offer1_qty, offer2_qty, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ?', [scheme.id]);
+            const [thaiClaimRows]: any = await db.execute('SELECT * FROM scheme_thailand_claims WHERE scheme_id = ? ORDER BY requested_at DESC', [scheme.id]);
+            const thaiClaims = thaiClaimRows.map(readThailandClaim);
             const [dists]: any = await db.execute('SELECT id, name FROM distributors');
             const distName = new Map<string, string>(dists.map((d: any) => [String(d.id), String(d.name)]));
             const store = new Map<string, any>(parts.map((p: any) => [String(p.store_id), p]));
@@ -1575,31 +1652,53 @@ export class SchemeController {
                 const claims = claimRows.filter((c: any) => String(c.store_id) === id);
                 const b = buyBalance(mine, claims);
                 const count = (st: string) => mine.filter((i: any) => i.status === st).length;
+                const now = valueSplit(b.available);
+                const requested = claims.filter((c: any) => c.status === 'requested').reduce((n: number, c: any) => n + pickTotal(pickOf(c)), 0);
+                /* A waiting request's sets are still in the free sets the rule counts now. */
+                const asked = Math.min(now.free, requested);
+                const given = claims.filter((c: any) => c.status === 'approved').map((c: any) => ({ sets: pickTotal(pickOf(c)), used: readSets(json(c.used, {})) }));
                 return {
                     ...info(id), sent: mine.length, approved_invoices: count('approved'), waiting: count('pending'), rejected: count('rejected'),
-                    approved: b.approved, used: b.used, available: b.available, old: oldSplit(b.available), new: valueSplit(b.available),
-                    requested: claims.filter((c: any) => c.status === 'requested').reduce((n: number, c: any) => n + pickTotal(pickOf(c)), 0),
-                    given: b.rewards,
+                    approved: b.approved, used: b.used, available: b.available, old: oldSplit(b.available), new: now,
+                    requested, given: b.rewards,
+                    foc: foc(b.rewards, asked, now.free - asked), sold: buySold(b.approved, given, now),
                 };
             });
 
             const thai = ids.map(id => {
                 const mine = invoices.filter((i: any) => i.store_id === id && i.track === 'thailand');
                 if (!mine.length) return null;
-                const sets = mine.filter((i: any) => i.status === 'approved').reduce((t: any, i: any) => ({ sportz: t.sportz + (i.thailand_sets?.sportz ?? 0), any: t.any + (i.thailand_sets?.any ?? 0) }), { sportz: 0, any: 0 });
-                const q = thailandQualifications(sets);
+                const claims = thaiClaims.filter((c: any) => c.store_id === id);
+                const q = thailandStanding(thailandSetsOf(mine), claims);
+                const sum = (st: ThailandClaim['status'], k: 'qualifications' | 'trips' | 'amaze') => claims.filter((c: any) => c.status === st).reduce((n: number, c: any) => n + c[k], 0);
+                const chosen = (st: ThailandClaim['status']) => ({ trips: sum(st, 'trips'), covers: (sum(st, 'qualifications') - sum(st, 'trips')) * COVERS_PER_QUALIFICATION });
+                const got = foc(sum('approved', 'amaze'), sum('requested', 'amaze'), q.amaze_left);
                 return {
                     ...info(id), sent: mine.length, approved_invoices: mine.filter((i: any) => i.status === 'approved').length,
                     waiting: mine.filter((i: any) => i.status === 'pending').length, rejected: mine.filter((i: any) => i.status === 'rejected').length,
-                    sportz: sets.sportz, any: sets.any, option1: q.option1, option2: q.option2, qualifications: q.total,
-                    amaze: q.option1 * THAILAND_AMAZE.option1 + q.option2 * THAILAND_AMAZE.option2,
+                    sportz: q.sportz, any: q.any, option1: q.option1, option2: q.option2, qualifications: q.qualifications,
+                    amaze: q.amaze, left: q.left, approved_reward: chosen('approved'), waiting_reward: chosen('requested'),
+                    foc: got, sold: thailandSold(q, got.total),
                     buy_more_invoices: invoices.filter((i: any) => i.store_id === id && i.track === 'buy_more' && i.status !== 'rejected').length,
                 };
             }).filter(Boolean);
 
+            const sell = await sellMoreAdminStores(scheme, true);
+            const sellStores = sell.stores.map((s: any) => {
+                const list = Object.values(s.months) as any[];
+                /* A month never owes less than what was already asked for or sent. */
+                const ready = (m: any) => Math.max(0, m.earned_sets - m.claimed_sets);
+                const add = (f: (m: any) => number) => list.reduce((n, m) => n + f(m), 0);
+                return {
+                    ...s, months: Object.fromEntries(Object.entries(s.months).map(([k, { products: _p, ...m }]: any) => [k, m])),
+                    foc: foc(add(m => m.sent_sets), add(m => m.claimed_sets - m.sent_sets), add(ready)),
+                    sold: mergeSold(list.flatMap(m => sellSold(m.products, m.claimed_sets + ready(m)))),
+                };
+            });
+
             res.json({
                 success: true, generated_at: new Date().toISOString(),
-                sell: await sellMoreAdminStores(scheme),
+                sell: { ...sell, stores: sellStores },
                 buy, thailand: thai, invoices,
                 stores: ids.map(id => info(id)),
             });
@@ -1725,7 +1824,7 @@ export class SchemeController {
                             approved_sets: approved,
                             waiting_sets: mine.filter((i: any) => i.status === 'pending').reduce((n: number, i: any) => n + setsTotal(i.sets), 0),
                             available_sets: ids.reduce((n, id) => n + balanceOf(id).eligibility.total, 0),
-                            ready: ids.filter(id => balanceOf(id).eligibility.offer1.ready || balanceOf(id).eligibility.offer2_ready).length,
+                            ready: ids.filter(id => balanceOf(id).eligibility.split.free > 0).length,
                             free_sets: ids.reduce((n, id) => n + balanceOf(id).rewards, 0),
                             invoices_added: invoices.filter((i: any) => i.added_by_distributor_id === r.id).length,
                             invoices_by_stores: mine.filter((i: any) => !i.added_by_distributor_id && !i.added_by_admin).length,
@@ -1771,9 +1870,20 @@ export class SchemeController {
             const distName = new Map<string, string>(dists.map((d: any) => [String(d.id), String(d.name)]));
             const [open]: any = await db.execute("SELECT store_id, COUNT(*) AS n FROM scheme_free_sets WHERE scheme_id = ? AND status IN ('requested', 'approved') GROUP BY store_id", [scheme.id]);
             const requests = new Map<string, number>(open.map((r: any) => [String(r.store_id), Number(r.n)]));
+            const [claimRows]: any = await db.execute(
+                `SELECT c.*, vd.store_name, vd.store_code, vd.city FROM scheme_thailand_claims c LEFT JOIN vendor_details vd ON vd.id = c.store_id COLLATE utf8mb4_unicode_ci
+                  WHERE c.scheme_id = ? ORDER BY c.status = 'requested' DESC, c.requested_at DESC`, [scheme.id]);
+            const setsFor = (id: string) => thailandSetsOf(rows.filter((r: any) => String(r.store_id) === id && r.track === 'thailand').map((r: any) => ({ status: r.status, thailand_sets: readThailandSets(r.thailand_sets) })));
+            const allClaims = claimRows.map(readThailandClaim);
             res.json({
                 success: true,
                 scheme: { name: THAILAND.name, invoice_date: THAILAND.invoice_date },
+                claims: claimRows.map((r: any) => {
+                    const c = readThailandClaim(r);
+                    /* What the store's approved invoices leave for this request, beside its other ones. */
+                    const s = thailandStanding(setsFor(c.store_id), allClaims.filter((x: any) => x.store_id === c.store_id && x.id !== c.id));
+                    return { ...c, store_name: String(r.store_name ?? 'Store').trim(), store_code: r.store_code ?? null, city: r.city ?? null, sportz: s.sportz, any: s.any, option1: s.option1, option2: s.option2, max_amaze: s.amaze_left };
+                }),
                 invoices: rows.map((r: any) => {
                     const i = readInvoice(r);
                     return {
@@ -1809,6 +1919,10 @@ export class SchemeController {
                 'SELECT id, store_id, invoice_no, track FROM scheme_buy_invoices WHERE scheme_id = ? AND id IN (?)', [scheme.id, ids]);
             if (found.length !== ids.length) return res.status(404).json({ error: 'Some of those invoices were not found' });
             const user = (req as any).user;
+            for (const storeId of new Set<string>(found.map((f: any) => String(f.store_id)))) {
+                const problem = await rewardBlocks(scheme, storeId, new Map(found.filter((f: any) => String(f.store_id) === storeId).map((f: any) => [String(f.id), { track: to }])));
+                if (problem) return res.status(400).json({ error: problem });
+            }
             await db.query(
                 'UPDATE scheme_buy_invoices SET track = ?, track_note = ?, track_by_name = ?, track_at = NOW() WHERE scheme_id = ? AND id IN (?)',
                 [to, note, String(user?.name ?? '').slice(0, 120) || null, scheme.id, ids]
@@ -1832,12 +1946,14 @@ export class SchemeController {
             if (!['approved', 'rejected', 'pending'].includes(status)) return res.status(400).json({ error: 'Pick a status' });
             const note = String(req.body?.note ?? '').trim().slice(0, 3000) || null; // room for head office's standard rejection messages
             if (status === 'rejected' && !note) return res.status(400).json({ error: 'Give a reason; the store sees it' });
-            const [[inv]]: any = await db.execute('SELECT id, sets, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
+            const [[inv]]: any = await db.execute('SELECT id, store_id, sets, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
             if (!inv) return res.status(404).json({ error: 'Invoice not found' });
             /* A Thailand scheme invoice: head office approves it with the Sportz series and any other series sets it counted (9 Dec 2026). */
             if (inv.track === 'thailand') {
                 const thai = status === 'approved' ? readThailandSets(req.body?.thailand_sets) : null;
                 if (status === 'approved' && (!thai || thai.sportz + thai.any <= 0)) return res.status(400).json({ error: 'Enter the Sportz series and any other series sets' });
+                const blocked = await rewardBlocks(scheme, String(inv.store_id), new Map([[String(inv.id), { status, ...(thai ? { thailand_sets: thai } : {}) }]]));
+                if (blocked) return res.status(400).json({ error: blocked });
                 const name = String((req as any).user?.name ?? '').slice(0, 120) || null;
                 await db.execute(
                     `UPDATE scheme_buy_invoices SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ${status === 'pending' ? 'NULL' : 'NOW()'}${thai ? ', thailand_sets = ?, thailand_sets_by = ?, thailand_sets_at = NOW()' : ''} WHERE id = ?`,
@@ -1848,6 +1964,8 @@ export class SchemeController {
             }
             const sets = status === 'approved' ? readSets(req.body?.sets) : readSets(json(inv.sets, {}));
             if (status === 'approved' && setsTotal(sets) <= 0) return res.status(400).json({ error: 'Enter the sets on this invoice' });
+            const blocked = await rewardBlocks(scheme, String(inv.store_id), new Map([[String(inv.id), { status, sets }]]));
+            if (blocked) return res.status(400).json({ error: blocked });
             const by = (req as any).user?.id ?? null;
             await db.execute(
                 `UPDATE scheme_buy_invoices SET status = ?, sets = ?, review_note = ?, reviewed_by = ?, reviewed_at = ${status === 'pending' ? 'NULL' : 'NOW()'} WHERE id = ?`,
@@ -1937,6 +2055,54 @@ export class SchemeController {
         }
     }
 
+    /**
+     * Approve a store's Thailand reward request (with the Amaze sets to send, the
+     * rule's number or fewer), reject it with a reason, or undo either.
+     */
+    static async adminThailandClaim(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const status = String(req.body?.status ?? '');
+            if (!['approved', 'rejected', 'requested'].includes(status)) return res.status(400).json({ error: 'Pick a status' });
+            const note = status === 'requested' ? null : String(req.body?.note ?? '').trim().slice(0, 500) || null;
+            if (status === 'rejected' && !note) return res.status(400).json({ error: 'Give a reason; the store sees it' });
+            const [[found]]: any = await db.execute('SELECT store_id FROM scheme_thailand_claims WHERE id = ? AND scheme_id = ?', [req.params.claimId, scheme.id]);
+            if (!found) return res.status(404).json({ error: 'Not found' });
+            const storeId = String(found.store_id);
+            await withStoreLock(storeId, async () => {
+                const mine = (await thailandForStores(scheme, [storeId])).get(storeId);
+                const claims: any[] = mine?.claims ?? [];
+                const claim = claims.find(c => c.id === req.params.claimId);
+                if (!claim) return res.status(400).json({ error: 'This store has no Thailand invoices now' });
+                if ((claim.status === 'requested') === (status === 'requested')) return res.status(400).json({ error: status === 'requested' ? 'This request is already waiting' : 'This request was already decided. Undo it first' });
+                const others = claims.filter(c => c.id !== claim.id);
+                const sets = { sportz: mine.sportz, any: mine.any };
+                let amaze = claim.amaze;
+                if (status === 'approved') {
+                    amaze = Number(req.body?.amaze);
+                    if (!Number.isInteger(amaze) || amaze < 0) return res.status(400).json({ error: 'Enter the Amaze sets to send' });
+                }
+                /* Undone: the request goes back to the full number the rule gives. */
+                if (status === 'requested') amaze = thailandStanding(sets, others).amaze_left;
+                if (status !== 'rejected') {
+                    const problem = thailandApprovalProblem(sets, others, { ...claim, status: 'approved', amaze });
+                    if (problem) return res.status(400).json({ error: problem });
+                }
+                const user = (req as any).user;
+                const undo = status === 'requested';
+                await db.execute(
+                    `UPDATE scheme_thailand_claims SET status = ?, amaze = ?, note = ?, reviewed_at = ${undo ? 'NULL' : 'NOW()'}, reviewed_by_name = ? WHERE id = ?`,
+                    [status, amaze, note, undo ? null : String(user?.name ?? '').slice(0, 120) || null, claim.id]);
+                log(req, 'SCHEME_THAILAND_REWARD_REVIEWED', scheme, { claim_id: claim.id, store_id: storeId, status, was: claim.status, qualifications: claim.qualifications, trips: claim.trips, amaze, amaze_asked: claim.amaze, note });
+                res.json({ success: true });
+            });
+        } catch (error: any) {
+            console.error('[Schemes] thailand reward:', error);
+            res.status(500).json({ error: 'Could not update the request' });
+        }
+    }
+
     static async adminBuyMoreFreeSet(req: Request, res: Response) {
         try {
             const scheme = await loadScheme(req.params.id);
@@ -1947,6 +2113,9 @@ export class SchemeController {
             if (status === 'rejected' && !note) return res.status(400).json({ error: 'Give a reason; the store sees it' });
             const [[claim]]: any = await db.execute('SELECT id, store_id, status, offer, offer1_qty, offer2_qty FROM scheme_free_sets WHERE id = ? AND scheme_id = ?', [req.params.claimId, scheme.id]);
             if (!claim) return res.status(404).json({ error: 'Not found' });
+            await withStoreLock(String(claim.store_id), async () => {
+            const [[now]]: any = await db.execute('SELECT status FROM scheme_free_sets WHERE id = ?', [claim.id]);
+            if (now?.status !== 'requested' && status !== 'requested') return res.status(400).json({ error: 'This request was already decided. Undo it first' });
             let used: Sets | null = null;
             /* The free sets this request gives, of each offer; the admin may change them when approving. */
             let pick = pickOf(claim);
@@ -1954,8 +2123,7 @@ export class SchemeController {
                 const mine = await buyMoreForStore(scheme, String(claim.store_id));
                 used = readSets(req.body?.used);
                 if (req.body?.offer1 !== undefined || req.body?.offer2 !== undefined) pick = readPick(req.body);
-                if (pickTotal(pick) < 1) return res.status(400).json({ error: 'Give at least one free set' });
-                const problem = usedProblem(used, mine.available, pickSize(pick));
+                const problem = approvalProblem(used, mine.available, pick);
                 if (problem) return res.status(400).json({ error: problem });
             }
             const by = (req as any).user?.id ?? null;
@@ -1965,6 +2133,7 @@ export class SchemeController {
             );
             log(req, 'SCHEME_BUY_REWARD_REVIEWED', scheme, { claim_id: claim.id, store_id: String(claim.store_id), status, pick, used, note });
             res.json({ success: true });
+            });
         } catch (error: any) {
             console.error('[Schemes] buy reward:', error);
             res.status(500).json({ error: 'Could not update the request' });
@@ -2753,7 +2922,7 @@ export class SchemeController {
                 return res.status(404).json({ error: 'Scheme not found' });
             }
             if (isSellMore(scheme.id)) {
-                return res.json({ success: true, scheme: sellMoreVisible(scheme), joined: true, can_submit: false, sell_more: { ...(await sellMoreForStore(scheme, store.id)), only_option: store.is_franchise ? null : 'buy_more' } });
+                return res.json({ success: true, scheme: sellMoreVisible(scheme), joined: true, can_submit: false, sell_more: { ...(await sellMoreForStore(scheme, store.id)), thailand: (await thailandForStores(scheme, [store.id])).get(store.id) ?? null, only_option: store.is_franchise ? null : 'buy_more' } });
             }
             if (scheme.settings.run === 'targets') {
                 const { eligibility: _e, ...visible } = scheme;
@@ -2902,11 +3071,12 @@ export class SchemeController {
             const scheme = await loadScheme(req.params.id);
             if (!dist || !scheme || !isSellMore(scheme.id) || scheme.status === 'draft') return res.status(404).json({ error: 'Scheme not found' });
             const mine = await distributorStores(scheme, dist.id);
+            const thailand = await thailandForStores(scheme, mine.map((m: { store_id: string }) => m.store_id));
             const stores = [];
             for (const st of mine) {
                 const b = await buyMoreForStore(scheme, st.store_id);
                 stores.push({
-                    ...st, approved: b.approved, used: b.used, available: b.available, eligibility: b.eligibility, rewards: b.rewards, waiting_sets: b.waiting_sets,
+                    ...st, thailand: thailand.get(st.store_id) ?? null, approved: b.approved, used: b.used, available: b.available, eligibility: b.eligibility, rewards: b.rewards, waiting_sets: b.waiting_sets,
                     invoices: b.invoices,
                 });
             }
@@ -2952,6 +3122,7 @@ export class SchemeController {
             }
             const [[p]]: any = await db.execute('SELECT terms FROM scheme_participants WHERE scheme_id = ? AND store_id = ?', [scheme.id, store.id]);
             if (optionOf(json<any>(p?.terms, {})) !== 'buy_more') return res.status(400).json({ error: 'Choose Buy More Get More first' });
+            await withStoreLock(store.id, async () => {
             const mine = await buyMoreForStore(scheme, store.id);
             /*
              * How many free sets of each offer: the store chooses, and can take
@@ -2968,9 +3139,33 @@ export class SchemeController {
             await db.execute('INSERT INTO scheme_free_sets (id, scheme_id, store_id, offer, offer1_qty, offer2_qty) VALUES (?, ?, ?, ?, ?, ?)',
                 [uuidv4(), scheme.id, store.id, pick.offer1 ? 'offer1' : 'offer2', pick.offer1, pick.offer2]);
             res.json({ success: true, pick });
+            });
         } catch (error: any) {
             console.error('[Schemes] claim free set:', error);
             res.status(500).json({ error: 'Could not send your claim' });
+        }
+    }
+
+    /** The Thailand scheme: the store's reward for every qualification it has not chosen yet, one trip at most and steering covers for the rest. */
+    static async storeThailandClaim(req: Request, res: Response) {
+        try {
+            const store = await myStore(req);
+            if (!store) return res.status(404).json({ error: 'Store not found' });
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id) || scheme.status === 'draft' || !canSee(scheme, store)) return res.status(404).json({ error: 'Scheme not found' });
+            await withStoreLock(store.id, async () => {
+                const mine = (await thailandForStores(scheme, [store.id])).get(store.id);
+                if (!mine) return res.status(400).json({ error: 'You have no Thailand invoices' });
+                const trips = req.body?.trips;
+                const problem = thailandClaimProblem(mine, trips, req.body?.qualifications);
+                if (problem) return res.status(400).json({ error: problem });
+                await db.execute('INSERT INTO scheme_thailand_claims (id, scheme_id, store_id, qualifications, trips, amaze) VALUES (?, ?, ?, ?, ?, ?)',
+                    [uuidv4(), scheme.id, store.id, mine.left, trips, mine.amaze_left]);
+                res.json({ success: true });
+            });
+        } catch (error: any) {
+            console.error('[Schemes] thailand claim:', error);
+            res.status(500).json({ error: 'Could not send your choice' });
         }
     }
 

@@ -70,7 +70,7 @@ const PERMISSION_GROUPS: { label: string; modules: PermissionModule[] }[] = [
             { key: "posm_plant", label: "POSM Dispatch: Plant", description: "Only the plant's FRP / jacket lines: status, dates, docket, courier, reason" },
             { key: "posm_limits", label: "POSM: Limit raiser", description: "Raise one item's limit for one franchise store, with a reason" },
             { key: "schemes", label: "Offers & Schemes", description: "Create schemes, review entries, payouts" },
-            { key: "feedback", label: "Review & Feedback", description: "Monthly franchise questions, answers and reminder" },
+            { key: "feedback", label: "Review & Feedback", description: "Monthly questions for franchises and distributors, answers and reminder" },
             { key: "store_ratings", label: "Store Ratings", description: "Customer ratings of stores and the rating display" },
             { key: "franchise_forms", label: "Franchise Forms", description: "Targeted forms to franchises and their responses" },
             { key: "whatsapp_settings", label: "WhatsApp Settings", description: "Which WhatsApp messages go out, and when" },

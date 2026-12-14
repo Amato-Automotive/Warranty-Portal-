@@ -8,7 +8,8 @@ import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { cn, downloadCSV } from "@/lib/utils";
 import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
-import { SET_LABEL, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreInvoice, type BuyMoreInvoice } from "@/lib/sellMore";
+import { SET_LABEL, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreInvoice, type AdminThailandReward, type BuyMoreInvoice } from "@/lib/sellMore";
+import { ThailandRewards } from "./ThailandRewards";
 import { AdminAddInvoice, StoreInvoices, type Review } from "./BuyMoreTab";
 
 /*
@@ -43,7 +44,7 @@ const qualify = (s: ThailandSets) => {
 /* Approved invoices with quantities entered, added up. */
 const counted = (list: ThailandInvoice[]) => list.filter(i => i.status === "approved" && i.thailand_sets)
     .reduce((t, i) => ({ sportz: t.sportz + i.thailand_sets!.sportz, any: t.any + i.thailand_sets!.any }), { sportz: 0, any: 0 });
-interface ThailandData { scheme: { name: string; invoice_date: string }; invoices: ThailandInvoice[] }
+interface ThailandData { scheme: { name: string; invoice_date: string }; invoices: ThailandInvoice[]; claims?: AdminThailandReward[] }
 
 const total = (s: Sets) => SET_KINDS.reduce((n, k) => n + (s[k] || 0), 0);
 const sum = (list: ThailandInvoice[]) => Object.fromEntries(SET_KINDS.map(k => [k, list.reduce((n, i) => n + (i.sets[k] || 0), 0)])) as Sets;
@@ -55,6 +56,8 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     const { toast } = useToast();
     const [d, setD] = useState<ThailandData | null>(null);
     const [view, setView] = useState<Track>("buy_more");
+    /* The stores' reward requests, instead of the invoices. */
+    const [rewards, setRewards] = useState(false);
     const [q, setQ] = useState("");
     const [status, setStatus] = useState<"all" | "approved" | "pending" | "rejected">("all");
     const [move, setMove] = useState<{ ids: string[]; to: Track; title: string } | null>(null);
@@ -153,9 +156,11 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-100 bg-white p-3">
                 <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold">
                     {([["buy_more", `Still in Buy More (${inBuyMore.length})`], ["thailand", `Moved to Thailand (${thailand.length})`]] as const).map(([k, l]) => (
-                        <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k}
-                            className={cn("rounded-md px-3 py-1.5", view === k ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-800")}>{l}</button>
+                        <button key={k} type="button" onClick={() => { setView(k); setRewards(false); }} aria-pressed={!rewards && view === k}
+                            className={cn("rounded-md px-3 py-1.5", !rewards && view === k ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-800")}>{l}</button>
                     ))}
+                    <button type="button" onClick={() => setRewards(true)} aria-pressed={rewards}
+                        className={cn("rounded-md px-3 py-1.5", rewards ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-800")}>Reward requests ({(d.claims ?? []).filter(c => c.status === "requested").length})</button>
                 </div>
                 <div className="relative min-w-[200px] flex-1">
                     <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -171,7 +176,9 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                 <Button size="sm" className="bg-orange-500 font-bold hover:bg-orange-600" onClick={openAdd}><Plus className="mr-1 h-4 w-4" />Add invoice</Button>
             </div>
 
-            {!stores.length ? (
+            {rewards ? (
+                <ThailandRewards schemeId={schemeId} claims={d.claims ?? []} reload={load} onInvoices={id => { setView("thailand"); setChecking({ store: id, id: null }); }} />
+            ) : !stores.length ? (
                 <p className="rounded-2xl border border-slate-100 bg-white py-10 text-center text-sm text-slate-400">No invoices</p>
             ) : stores.map(list => {
                 const s = list[0];

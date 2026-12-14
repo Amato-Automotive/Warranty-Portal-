@@ -107,7 +107,7 @@ describe('website lead fields', () => {
 describe('readManualLead', () => {
     const need = { name: 'Rohit Yadav', pincode: '122001' };
 
-    test('name, WhatsApp number and pincode are enough', () => {
+    test('name, WhatsApp number and pincode are enough (a screen from before December 2026)', () => {
         const r = readManualLead({ ...need, mobile: '98765 43210' });
         assert.ok('value' in r);
         assert.equal(r.value.mobile, '9876543210');
@@ -115,10 +115,10 @@ describe('readManualLead', () => {
         assert.equal(r.value.store_area, null);
     });
 
-    test('says the name and pincode are missing', () => {
+    test('says the name, state and city are missing', () => {
         const r = readManualLead({ mobile: '9876543210' });
         assert.ok('errors' in r);
-        assert.deepEqual(r.errors, ['Enter the name', 'Enter the 6-digit pincode']);
+        assert.deepEqual(r.errors, ['Enter the name', 'Pick the state', 'Enter the city']);
     });
 
     test('takes +91 and a leading 0 off', () => {

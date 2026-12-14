@@ -1,0 +1,217 @@
+import { useState } from "react";
+import { CheckCircle2, Circle, Gift, Loader2, Package, Plane } from "lucide-react";
+import api, { getErrorMessage } from "@/lib/api";
+import { useToast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useLanguage } from "@/contexts/LanguageContext";
+import { cn } from "@/lib/utils";
+import { shortDay, stampDay, type StoreBuyMore, type StoreThailand, type ThailandInvoiceRow } from "@/lib/sellMore";
+import { COVERS_PER_QUALIFICATION, OPTION1_SPORTZ, OPTION2_ANY } from "../../../../server/src/services/thailandScheme";
+import { FocTotal } from "./FocTotal";
+import { Card, ProgressRow, StatusPill } from "./schemeUi";
+import { RejectionNote } from "./RejectionNote";
+
+/**
+ * The Thailand scheme for a store with invoices in it (24 Nov 2026): how often
+ * its approved sets qualify, its reward choice, and its invoices. Head office
+ * adds and counts these invoices, so there is nothing to add here. For each
+ * qualification the store takes the trip (one at most) or 180 steering covers;
+ * the free Amaze sets come with either.
+ */
+
+type T = (en: string, hi: string) => string;
+
+/** "Thailand trip × 1 + 180 Unstitch Steering Covers + 5 FOC 2-row Amaze seat covers". */
+export const rewardText = (tr: T, qualifications: number, trips: number, amaze: number) => [
+    trips && tr(`Thailand trip × ${trips}`, `थाईलैंड ट्रिप × ${trips}`),
+    qualifications - trips > 0 && `${(qualifications - trips) * COVERS_PER_QUALIFICATION} ${tr("Unstitch Steering Covers", "Unstitch स्टीयरिंग कवर")}`,
+    amaze && `${amaze} ${tr("FOC 2-row Amaze seat covers", "FOC 2-रो Amaze सीट कवर")}`,
+].filter(Boolean).join(" + ");
+
+export function ClaimPill({ status }: { status: "requested" | "approved" | "rejected" }) {
+    const { tr } = useLanguage();
+    return (
+        <StatusPill status={status === "approved" ? "good" : status === "rejected" ? "bad" : "wait"}>
+            {status === "approved" ? tr("Approved", "मंज़ूर") : status === "rejected" ? tr("Rejected", "अस्वीकृत") : tr("With head office", "हेड ऑफिस के पास")}
+        </StatusPill>
+    );
+}
+
+/** Thailand on the overview: where the store stands, and the way to its choice. */
+export function ThailandSummary({ data, onOpen }: { data: StoreThailand; onOpen: () => void }) {
+    const { tr } = useLanguage();
+    const live = data.claims.filter(c => c.status !== "rejected");
+    return (
+        <Card className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900"><Plane className="h-5 w-5 text-sky-600" />{tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")}</h2>
+                {live[0] && !data.left && <ClaimPill status={live[0].status} />}
+            </div>
+            {data.qualifications > 0 ? (
+                <div>
+                    <p className="text-xl font-bold text-emerald-700">{tr(`You qualify × ${data.qualifications}`, `आप क्वालिफ़ाई × ${data.qualifications}`)}</p>
+                    {live.map(c => <p key={c.id} className="mt-0.5 text-sm text-slate-700">{rewardText(tr, c.qualifications, c.trips, c.amaze)}</p>)}
+                </div>
+            ) : (
+                <>
+                    <ProgressRow label={`${tr("Option 1", "विकल्प 1")} · Sportz`} have={data.sportz} need={OPTION1_SPORTZ} />
+                    <ProgressRow label={`${tr("Option 2", "विकल्प 2")} · ${tr("any series", "कोई भी सीरीज़")}`} have={data.sportz + data.any} need={OPTION2_ANY} />
+                </>
+            )}
+            <p className="text-sm text-slate-600">{data.sportz + data.any} {tr("sets approved", "सेट मंज़ूर")}</p>
+            <div className="mt-auto pt-1">
+                {data.left > 0
+                    ? <Button className="h-10 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={onOpen}>{tr("Choose your reward", "अपना रिवॉर्ड चुनें")}</Button>
+                    : <Button variant="outline" className="h-10" onClick={onOpen}>{tr("See details", "पूरी जानकारी")}</Button>}
+            </div>
+        </Card>
+    );
+}
+
+export function ThailandInvoices({ list }: { list: ThailandInvoiceRow[] }) {
+    const { tr } = useLanguage();
+    return (
+        <ul className="divide-y divide-slate-100">
+            {list.map(i => (
+                <li key={i.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
+                    <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">{i.invoice_no}</p>
+                        <p className="text-slate-600">{shortDay(i.invoice_date)}{i.status === "approved" && i.thailand_sets ? ` · Sportz × ${i.thailand_sets.sportz}, ${tr("Any other", "कोई और")} × ${i.thailand_sets.any}` : ""}</p>
+                        {i.status === "rejected" && i.review_note && <RejectionNote note={i.review_note} className="text-rose-700" />}
+                        <p className="flex flex-wrap gap-3 text-xs">{i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="break-all font-medium text-orange-700 underline">{f.name}</a>)}</p>
+                    </div>
+                    <StatusPill status={i.status === "approved" ? "good" : i.status === "rejected" ? "bad" : "wait"}>
+                        {i.status === "approved" ? tr("Approved", "मंज़ूर") : i.status === "rejected" ? tr("Rejected", "अस्वीकृत") : tr("Waiting for approval", "मंज़ूरी बाकी")}
+                    </StatusPill>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+export function ThailandCard({ schemeId, data, buyMore, reload }: { schemeId: string; data: StoreThailand; buyMore?: StoreBuyMore | null; reload: () => Promise<unknown> }) {
+    const { toast } = useToast();
+    const { t, tr, locale } = useLanguage();
+    /* What is chosen for each qualification still open, by its place in the list. */
+    const [picks, setPicks] = useState<Record<number, "trip" | "covers">>({});
+    const [asking, setAsking] = useState(false);
+    const [sending, setSending] = useState(false);
+    const all = data.sportz + data.any;
+    const places = Array.from({ length: data.left }, (_, i) => i);
+    const trips = places.filter(i => picks[i] === "trip").length;
+    const ready = data.left > 0 && places.every(i => picks[i]);
+    /* Only one trip: taking it here clears the place it was chosen at before. */
+    const choose = (i: number, what: "trip" | "covers") => setPicks(p => ({
+        ...(what === "trip" ? Object.fromEntries(Object.entries(p).filter(([, v]) => v !== "trip")) : p), [i]: what,
+    }));
+    const send = async () => {
+        setSending(true);
+        try {
+            await api.post(`/schemes/${schemeId}/thailand/claims`, { trips, qualifications: data.left });
+            toast({ title: tr("Your choice is sent to head office", "आपका चुनाव हेड ऑफिस को भेज दिया गया") });
+        } catch (e) {
+            toast({ title: tr("Could not send your choice", "आपका चुनाव नहीं भेजा जा सका"), description: getErrorMessage(e, t("Try again")), variant: "destructive" });
+        } finally {
+            setAsking(false); setPicks({});
+            await reload();
+            setSending(false);
+        }
+    };
+    const choice = (i: number, what: "trip" | "covers", label: string) => {
+        const on = picks[i] === what;
+        const Icon = what === "trip" ? Plane : Package;
+        return (
+            <button type="button" aria-pressed={on} onClick={() => choose(i, what)}
+                className={cn("flex min-h-14 items-center gap-3 rounded-xl border-2 px-4 py-3 text-left text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2",
+                    on ? "border-orange-500 bg-orange-50 text-slate-900" : "border-slate-200 bg-white text-slate-800 hover:border-slate-400")}>
+                <Icon className={cn("h-5 w-5 shrink-0", on ? "text-orange-600" : "text-slate-500")} />
+                <span className="flex-1">{label}</span>
+                {on ? <CheckCircle2 className="h-5 w-5 shrink-0 text-orange-600" /> : <Circle className="h-5 w-5 shrink-0 text-slate-300" />}
+            </button>
+        );
+    };
+    const option = (name: string, rule: string, times: number, have: number, need: number) => (
+        <div className={cn("rounded-xl border p-4", times ? "border-emerald-300 bg-emerald-50" : "border-slate-200")}>
+            <div className="flex items-start justify-between gap-3">
+                <div><p className="text-sm font-bold text-slate-900">{name}</p><p className="text-sm text-slate-600">{rule}</p></div>
+                {times > 0 && <p className="shrink-0 text-xl font-bold tabular-nums text-emerald-700">× {times}</p>}
+            </div>
+            {!data.qualifications && <div className="mt-3"><ProgressRow label={tr("Sets", "सेट")} have={have} need={need} /></div>}
+        </div>
+    );
+
+    return (
+        <div className="space-y-4">
+            <Card>
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 className="text-base font-bold text-slate-900">{tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")}</h2>
+                        <p className="mt-0.5 text-sm text-slate-600">{all} {tr("sets approved", "सेट मंज़ूर")} · Sportz {data.sportz} · {tr("Any other", "कोई और")} {data.any}</p>
+                    </div>
+                    <p className={cn("text-lg font-bold", data.qualifications ? "text-emerald-700" : "text-slate-600")}>
+                        {data.qualifications ? tr(`You qualify × ${data.qualifications}`, `आप क्वालिफ़ाई × ${data.qualifications}`) : tr("Not qualified", "क्वालिफ़ाई नहीं")}
+                    </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                    {option(tr("Option 1", "विकल्प 1"), `${OPTION1_SPORTZ} ${tr("Sportz sets", "Sportz सेट")}`, data.option1, data.sportz, OPTION1_SPORTZ)}
+                    {option(tr("Option 2", "विकल्प 2"), `${OPTION2_ANY} ${tr("sets, any series", "सेट, कोई भी सीरीज़")}`, data.option2, all, OPTION2_ANY)}
+                </div>
+            </Card>
+
+            {data.left > 0 && (
+                <Card title={<>{tr("Choose your reward", "अपना रिवॉर्ड चुनें")}{data.left > 1 && data.trips_left > 0 && <span className="font-normal text-slate-600"> · {tr("one trip per store", "हर स्टोर को एक ट्रिप")}</span>}</>}>
+                    <div className="space-y-4">
+                        {places.map(i => (
+                            <div key={i} role="group" aria-label={`${tr("Qualification", "क्वालिफ़िकेशन")} ${i + 1}`} className="space-y-2">
+                                {data.left > 1 && <p className="text-sm font-semibold text-slate-700">{tr("Qualification", "क्वालिफ़िकेशन")} {i + 1}</p>}
+                                <div className={cn("grid grid-cols-1 gap-2", data.trips_left > 0 && "sm:grid-cols-2")}>
+                                    {data.trips_left > 0 && choice(i, "trip", tr("Thailand trip", "थाईलैंड ट्रिप"))}
+                                    {choice(i, "covers", `${COVERS_PER_QUALIFICATION} ${tr("Unstitch Steering Covers", "Unstitch स्टीयरिंग कवर")}`)}
+                                </div>
+                            </div>
+                        ))}
+                        <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                            {data.amaze_left > 0 && <p className="flex items-center gap-2 text-sm font-semibold text-emerald-700"><Gift className="h-5 w-5 shrink-0" />+ {data.amaze_left} {tr("FOC 2-row Amaze seat covers", "FOC 2-रो Amaze सीट कवर")}</p>}
+                            <Button className="h-11 bg-orange-500 px-6 font-semibold hover:bg-orange-600 sm:ml-auto" disabled={!ready} onClick={() => setAsking(true)}>{tr("Send my choice", "मेरा चुनाव भेजें")}</Button>
+                        </div>
+                    </div>
+                </Card>
+            )}
+
+            {data.claims.length > 0 && (
+                <Card title={tr("My reward", "मेरा रिवॉर्ड")}>
+                    <ul className="-my-3 divide-y divide-slate-100">
+                        {data.claims.map(c => (
+                            <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
+                                <div className="min-w-0">
+                                    <p className="font-semibold text-slate-900">{rewardText(tr, c.qualifications, c.trips, c.amaze)}</p>
+                                    <p className="text-slate-600">{stampDay(c.reviewed_at ?? c.requested_at, locale)}</p>
+                                    {c.note && <p className="mt-1 text-slate-700">{c.note}</p>}
+                                </div>
+                                <ClaimPill status={c.status} />
+                            </li>
+                        ))}
+                    </ul>
+                </Card>
+            )}
+
+            <Card title={tr("Thailand invoices", "थाईलैंड इनवॉइस")}><div className="-my-3"><ThailandInvoices list={data.invoices} /></div></Card>
+
+            <Dialog open={asking} onOpenChange={v => !sending && setAsking(v)}>
+                <DialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-y-auto rounded-2xl sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle className="text-xl font-black">{tr("Send this choice?", "यह चुनाव भेजें?")}</DialogTitle>
+                        <DialogDescription>{rewardText(tr, data.left, trips, data.amaze_left)}</DialogDescription>
+                    </DialogHeader>
+                    {buyMore && <FocTotal buyMore={buyMore} thailand={data} />}
+                    <p className="text-sm text-slate-700">{tr("You can't change it after sending.", "भेजने के बाद इसे बदला नहीं जा सकता।")}</p>
+                    <DialogFooter className="gap-2">
+                        <Button variant="outline" disabled={sending} onClick={() => setAsking(false)}>{t("Cancel")}</Button>
+                        <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={sending || !ready} onClick={send}>{sending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{tr("Send", "भेजें")}</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}

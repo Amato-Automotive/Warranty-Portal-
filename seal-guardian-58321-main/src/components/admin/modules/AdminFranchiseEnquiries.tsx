@@ -10,12 +10,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/ApplicationSummary";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
-import { STATUSES, historyText, sentBy, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
+import { STATUSES, historyText, placeText, sentBy, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
 
 /**
  * Franchise Enquiries (1 Dec 2026): the website's franchise leads, for head
- * office. Leads with a pincode go to that pincode's ASM; older ones, from
- * before the website asked for a pincode, stay here only unless given to an ASM.
+ * office. A lead goes to the ASM of its state; a state with no ASM stays here,
+ * and so do the older ones with no place, unless given to an ASM.
  */
 
 type Asm = { id: string; name: string; active: boolean };
@@ -45,7 +45,7 @@ export function AdminFranchiseEnquiries() {
         const t = q.trim().toLowerCase();
         return (rows ?? []).filter(e => (!status || e.status === status)
             && (!asm || (asm === "none" ? !e.asm_id && !e.admin_only : asm === "ho" ? e.admin_only && !e.asm_id : e.asm_id === asm))
-            && (!t || [e.name, e.mobile, e.email, e.store_name, e.location, e.pincode, e.enquiry_no].some(v => String(v ?? "").toLowerCase().includes(t))));
+            && (!t || [e.name, e.mobile, e.email, e.store_name, e.location, e.city, e.state, e.pincode, e.enquiry_no].some(v => String(v ?? "").toLowerCase().includes(t))));
     }, [rows, status, asm, q]);
     useEffect(() => { setPage(0); }, [status, asm, q]);
 
@@ -76,10 +76,10 @@ export function AdminFranchiseEnquiries() {
 
             <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[240px] flex-1"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-                    <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Name, mobile, email, store, place or pincode" className="h-9 pl-8" aria-label="Search" /></div>
+                    <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Name, mobile, email, store, city, state or pincode" className="h-9 pl-8" aria-label="Search" /></div>
                 <select value={asm} onChange={e => setAsm(e.target.value)} className={sel} aria-label="ASM">
                     <option value="">All ASMs</option>
-                    <option value="none">No ASM for the pincode</option>
+                    <option value="none">No ASM</option>
                     <option value="ho">Head office only (older leads)</option>
                     {asms.map(a => <option key={a.id} value={a.id}>{a.name}{a.active ? "" : " (inactive)"}</option>)}
                 </select>
@@ -95,10 +95,10 @@ export function AdminFranchiseEnquiries() {
                             <tr key={e.id} onClick={() => setOpenId(e.id)} className="cursor-pointer align-top hover:bg-orange-50/40">
                                 <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{when(e.received_at)}<span className="block text-xs text-slate-400">{e.enquiry_no}{e.source !== "website" && ` · ${sourceLabel(e.source)}`}</span></td>
                                 <td className="px-3 py-2.5"><span className="font-semibold text-slate-900">{e.name || "—"}</span><span className="block text-xs tabular-nums text-slate-500">{e.mobile}</span></td>
-                                <td className="max-w-[240px] px-3 py-2.5">{e.location || "—"}<span className="block text-xs tabular-nums text-slate-500">{e.pincode ?? "No pincode"}</span></td>
+                                <td className="max-w-[240px] px-3 py-2.5">{placeText(e) || "—"}{e.pincode && <span className="block text-xs tabular-nums text-slate-500">{e.pincode}</span>}</td>
                                 <td className="px-3 py-2.5">{e.store_name || "—"}{e.store_area && <span className="block text-xs text-slate-500">{e.store_area} sq ft</span>}</td>
                                 <td className="px-3 py-2.5 text-slate-600">{e.category}</td>
-                                <td className="px-3 py-2.5">{e.asm_name ? e.asm_name : e.admin_only ? <span className="text-slate-500">Head office only</span> : <span className="font-semibold text-rose-600">{e.source === "website" ? "No ASM for pincode" : "No ASM"}</span>}</td>
+                                <td className="px-3 py-2.5">{e.asm_name ? e.asm_name : e.admin_only ? <span className="text-slate-500">Head office only</span> : <span className="font-semibold text-rose-600">No ASM</span>}</td>
                                 <td className="px-3 py-2.5"><Pill s={e.status} /></td>
                                 <td className="px-3 py-2.5 text-xs text-slate-500">{e.filled_at ? (e.filled_by === "asm" ? "By ASM" : "By applicant") : e.form_sent_at ? `Sent ${when(e.form_sent_at)}` : "—"}{e.applied_brand && <StoreTypeTag b={e.applied_brand} />}</td>
                             </tr>
@@ -126,7 +126,7 @@ export function AdminFranchiseEnquiries() {
                     </DialogContent>
                 </Dialog>
             )}
-            {openId && <EnquiryDialog id={openId} asms={asms} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={load} />}
+            {openId && <EnquiryDialog id={openId} asms={asms} contactName={sync?.contact?.name ?? null} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={load} />}
         </div>
     );
 }
@@ -168,11 +168,12 @@ function SyncBar({ sync, canWrite, onChanged }: { sync: SyncState; canWrite: boo
                     </>
                 )}
             </div>
+            <ContactLine contact={sync.contact ?? null} canWrite={canWrite} onChanged={onChanged} />
             {preview && !sync.enabled && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-orange-50 px-3 py-2 text-orange-900">
                     <span><b className="tabular-nums">{preview.added}</b> new enquiries{preview.updated ? <>, <b className="tabular-nums">{preview.updated}</b> already here</> : null}:</span>
-                    <span><b className="tabular-nums">{preview.to_asm}</b> to an ASM by pincode</span>
-                    <span><b className="tabular-nums">{preview.no_asm}</b> with no ASM for the pincode</span>
+                    <span><b className="tabular-nums">{preview.to_asm}</b> to an ASM by state</span>
+                    <span><b className="tabular-nums">{preview.no_asm}</b> with no ASM in the state</span>
                     <span><b className="tabular-nums">{preview.admin_only}</b> older, head office only</span>
                     <Button size="sm" className="ml-auto bg-orange-500 font-bold hover:bg-orange-600" disabled={!!busy}
                         onClick={() => run("on", async () => { const r = await api.post("/franchise-enquiries/admin/sync", { on: true }); setPreview(null); toast({ title: r.data.result?.error ? `Sync on; first run failed: ${r.data.result.error}` : `Sync on: ${r.data.result?.added ?? 0} enquiries brought in` }); onChanged(); })}>
@@ -183,7 +184,39 @@ function SyncBar({ sync, canWrite, onChanged }: { sync: SyncState; canWrite: boo
     );
 }
 
-function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string; asms: Asm[]; canWrite: boolean; onClose: () => void; onChanged: () => void }) {
+/** Who the application form message names for a state with no ASM; without one, those applicants get no form. */
+function ContactLine({ contact, canWrite, onChanged }: { contact: SyncState["contact"] | null; canWrite: boolean; onChanged: () => void }) {
+    const { toast } = useToast();
+    const [edit, setEdit] = useState<{ name: string; phone: string } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const save = async () => {
+        if (!edit) return;
+        setBusy(true);
+        try { await api.put("/franchise-enquiries/admin/contact", edit); toast({ title: "Contact saved" }); setEdit(null); onChanged(); }
+        catch (e) { toast({ title: "Could not save", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
+        finally { setBusy(false); }
+    };
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-100 pt-2">
+            <span className="font-semibold text-slate-700">Form contact for states with no ASM</span>
+            {edit ? (
+                <>
+                    <Input value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} placeholder="Name" aria-label="Contact name" maxLength={80} className="h-9 w-44" />
+                    <Input value={edit.phone} onChange={e => setEdit({ ...edit, phone: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="10-digit mobile" aria-label="Contact mobile" inputMode="numeric" className="h-9 w-40 tabular-nums" />
+                    <Button size="sm" disabled={busy} onClick={save}>{busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Save</Button>
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEdit(null)}>Cancel</Button>
+                </>
+            ) : (
+                <>
+                    {contact ? <span className="text-slate-900">{contact.name} · <span className="tabular-nums">{contact.phone}</span></span> : <span className="font-semibold text-rose-600">Not set: the form is not sent to them</span>}
+                    {canWrite && <Button size="sm" variant="outline" onClick={() => setEdit({ name: contact?.name ?? "", phone: contact?.phone ?? "" })}>{contact ? "Change" : "Add"}</Button>}
+                </>
+            )}
+        </div>
+    );
+}
+
+function EnquiryDialog({ id, asms, contactName, canWrite, onClose, onChanged }: { id: string; asms: Asm[]; contactName: string | null; canWrite: boolean; onClose: () => void; onChanged: () => void }) {
     const { toast } = useToast();
     const [d, setD] = useState<EnquiryDetail | null>(null);
     const [note, setNote] = useState("");
@@ -230,7 +263,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                                     {STATUSES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                                 </select>
                             </label>
-                            {d.asm_by && d.asm_name && <span className="text-xs text-slate-500">{d.asm_by === "pincode" ? `Given by pincode ${d.pincode}` : d.asm_by === "asm" ? "Added by the ASM" : "Given by head office"}</span>}
+                            {d.asm_by && d.asm_name && <span className="text-xs text-slate-500">{d.asm_by === "state" ? `Given by state: ${d.state ?? ""}` : d.asm_by === "pincode" ? `Given by pincode ${d.pincode}` : d.asm_by === "asm" ? "Added by the ASM" : "Given by head office"}</span>}
                         </div>
                         {canWrite && !d.filled_at && (
                             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
@@ -239,7 +272,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                                 <span className="ml-auto flex flex-wrap items-center gap-2">
                                     {sending === "confirm" || sending === "send" ? (
                                         <>
-                                            <span className="text-slate-700">Send to <b className="tabular-nums">{d.mobile}</b>{d.asm_name ? <> as from <b>{d.asm_name}</b></> : null}?</span>
+                                            <span className="text-slate-700">Send to <b className="tabular-nums">{d.mobile}</b>{d.asm_name ?? contactName ? <> as from <b>{d.asm_name ?? contactName}</b></> : null}?</span>
                                             <Button size="sm" className="bg-green-600 font-bold hover:bg-green-700" disabled={sending === "send"} onClick={sendForm}>
                                                 {sending === "send" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}Send</Button>
                                             <Button size="sm" variant="ghost" disabled={sending === "send"} onClick={() => setSending(null)}>Cancel</Button>
@@ -260,7 +293,7 @@ function EnquiryDialog({ id, asms, canWrite, onClose, onChanged }: { id: string;
                                 <section className="grid gap-2">
                                     <h3 className="text-sm font-black uppercase tracking-wide text-slate-500">{d.source === "website" ? "From the website" : "Enquiry"}</h3>
                                     <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-                                        {([["Mobile", d.mobile], ["Email", d.email], ["Place", d.location], ["Pincode", d.pincode ?? (d.source === "website" ? "Not asked then" : null)], ["Proposed store", d.store_name], ["Store area", d.store_area && `${d.store_area} sq ft`], ["Type", d.category]] as [string, string | null][])
+                                        {([["Mobile", d.mobile], ["Email", d.email], ["City", d.city ?? null], ["State", d.state ?? null], ["Place", d.city && d.state && d.location === `${d.city}, ${d.state}` ? null : d.location], ["Pincode", d.pincode], ["Proposed store", d.store_name], ["Store area", d.store_area && `${d.store_area} sq ft`], ["Type", d.category]] as [string, string | null][])
                                             .filter(([, v]) => v).map(([k, v]) => <div key={k} className="contents"><dt className="text-slate-500">{k}</dt><dd className="break-words text-slate-900">{v}</dd></div>)}
                                     </dl>
                                 </section>

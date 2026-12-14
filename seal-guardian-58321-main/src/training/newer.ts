@@ -5,6 +5,7 @@ import { usageFrom } from "../../../server/src/services/posmCatalog";
 import {
     SELL_MORE_ID, SELL_MORE_PROGRAM, eligibility, subtractSets, addSets, setsTotal, noSets, readSets, invoiceProblems,
 } from "../../../server/src/services/sellMoreEarnMore";
+import { thailandView } from "./sellMore";
 import { FIRST_NAMES, LAST_NAMES, iso, istDay, type Mode } from "./seed";
 import { LIVE_POSM_CATALOG } from "./posmCatalog";
 
@@ -202,6 +203,8 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
             approved, used, available, eligibility: eligibility(available), rewards: b.freeSets.reduce((n: number, c: any) => n + (c.offer1_qty ?? 0) + (c.offer2_qty ?? 0), 0),
             waiting_sets: b.invoices.filter((i: any) => i.status === "pending").reduce((n: number, i: any) => n + setsTotal(i.sets), 0),
             invoices: b.invoices,
+            /* The first store is in the Thailand scheme too. */
+            thailand: b.store_id === S.distBuyMore[0]?.store_id ? thailandView([]) : null,
         };
     };
     const PRODUCTS = ["Velora", "Doble", "Signature", "Emporio", "Amaze", "Sportz", "D3", "D5", "U-FOCUS"];

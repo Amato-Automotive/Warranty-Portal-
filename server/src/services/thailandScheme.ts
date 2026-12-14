@@ -12,7 +12,9 @@
  *   'buy_more'   Buy More Get More (also NULL: every invoice until moved)
  *
  * The admin moves invoice by invoice or store by store, and can move back.
- * Stores and distributors are not shown the Thailand scheme.
+ * A store with Thailand invoices sees them, what it qualifies for and its reward
+ * choice; its distributors see the same, read only (14 Dec 2026). Only head
+ * office adds these invoices.
  */
 
 export const THAILAND = {
@@ -58,4 +60,48 @@ export function thailandQualifications(s: ThailandSets): { option1: number; opti
         if (a + b > best.option1 + best.option2) best = { option1: a, option2: b };
     }
     return { ...best, total: best.option1 + best.option2 };
+}
+
+/* ─── The reward for each qualification (14 Dec 2026) ─────────────────────── */
+
+/** 2 Row Amaze sets that come with each qualification, whatever reward is chosen. */
+export const AMAZE_FREE = { option1: 2, option2: 3 } as const;
+/** Unstitch steering covers for each qualification not taken as the trip. */
+export const COVERS_PER_QUALIFICATION = 180;
+/** Trips a store can take, however often it qualifies. */
+export const MAX_TRIPS = 1;
+
+export type ThailandClaimStatus = 'requested' | 'approved' | 'rejected';
+/** One request: the qualifications it covers, how many are taken as the trip, and the Amaze sets with them. */
+export interface ThailandClaim { status: ThailandClaimStatus; qualifications: number; trips: number; amaze: number }
+
+export const amazeFor = (q: { option1: number; option2: number }) => q.option1 * AMAZE_FREE.option1 + q.option2 * AMAZE_FREE.option2;
+
+/** What the store qualifies for, what its requests (waiting or approved) took, and what it can still choose. */
+export function thailandStanding(sets: ThailandSets, claims: ThailandClaim[]) {
+    const q = thailandQualifications(sets);
+    const live = claims.filter(c => c.status !== 'rejected');
+    const sum = (k: 'qualifications' | 'trips' | 'amaze') => live.reduce((n, c) => n + c[k], 0);
+    const amaze = amazeFor(q);
+    const left = Math.max(0, q.total - sum('qualifications'));
+    return {
+        sportz: sets.sportz, any: sets.any, option1: q.option1, option2: q.option2, qualifications: q.total, amaze,
+        left, trips_left: Math.min(left, Math.max(0, MAX_TRIPS - sum('trips'))), amaze_left: left ? Math.max(0, amaze - sum('amaze')) : 0,
+    };
+}
+
+/** Why a store can't send this choice, or null. `expected` is the number of qualifications its screen showed. */
+export function thailandClaimProblem(s: ReturnType<typeof thailandStanding>, trips: unknown, expected: unknown): string | null {
+    if (s.left < 1) return s.qualifications ? 'You have already chosen your rewards' : 'You have not qualified yet';
+    if (Number(expected) !== s.left) return 'Your qualifications have changed. Refresh the page and choose again';
+    if (trips !== 0 && trips !== 1) return 'Choose your reward';
+    return trips > s.trips_left ? 'A store can take the Thailand trip only once' : null;
+}
+
+/** Why head office can't approve (or put back) this request beside the store's other ones, or null. */
+export function thailandApprovalProblem(sets: ThailandSets, others: ThailandClaim[], claim: ThailandClaim): string | null {
+    const s = thailandStanding(sets, others);
+    if (claim.qualifications > s.left) return `The store's approved invoices leave only ${s.left} qualification${s.left === 1 ? '' : 's'} for this request`;
+    if (claim.trips > s.trips_left) return 'This store already has a Thailand trip';
+    return claim.amaze > s.amaze_left ? `This can have at most ${s.amaze_left} Amaze sets` : null;
 }

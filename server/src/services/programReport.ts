@@ -3,8 +3,8 @@
  * Buy More Get More counted two ways, side by side, with the counting written
  * out so head office can check every store.
  *
- *  OLD rule (live): each place in the 7+1 mix must be its own series.
- *  NEW rule (draft, not live): a set of higher value can fill a place of lower
+ *  OLD rule (until Dec 2026): each place in the 7+1 mix must be its own series.
+ *  NEW rule (live, as sellMoreEarnMore.ts counts): a set of higher value can fill a place of lower
  *  value. By 2 Row dealer price: Velora < Doble < Signature < Emporio (OE
  *  Riviera is counted as Emporio). "Other" never fills a mix place.
  *
@@ -109,3 +109,68 @@ export function valueSplit(a: Sets): Split {
 
 /** "4 Emporio as Signature, 1 Signature as Doble". */
 export const stoodInText = (s: Split['stood_in']) => s.map(x => `${x.n} ${NAME[x.set]} as ${NAME[x.place]}`).join(', ');
+
+/* ─── Sold against FOC (14 Dec 2026) ──────────────────────────────────────── */
+
+/** FOC 2 Row Amaze sets by where they stand: approved or given, asked and waiting, earned but not asked for yet. */
+export interface Foc { approved: number; waiting: number; ready: number; total: number }
+export const foc = (approved: number, waiting: number, ready: number): Foc => ({ approved, waiting, ready, total: approved + waiting + ready });
+
+/**
+ * One store's sets of one product in one scheme: sold, the part that earned
+ * FOC sets, and the FOC sets they earned. A free set is earned by several
+ * products together, so each takes its share (4 Velora of a 7+1 = 4/7 of the
+ * set); the shares of a scheme always add up to its whole FOC sets.
+ */
+export interface SoldLine { scheme: 'sell_more' | 'buy_more' | 'thailand'; series: string; product: string | null; sold: number; used: number; foc: number }
+
+/** Approved Buy More sets: those given rewards used, and those the live rule counts now. */
+export function buySold(approved: Sets, given: { sets: number; used: Sets }[], now: Split): SoldLine[] {
+    const used = noSets(), share = noSets();
+    for (const g of given) {
+        const n = setsTotal(g.used);
+        if (!n) { share.other += g.sets; continue; }
+        for (const k of KINDS) { used[k] += g.used[k]; share[k] += g.sets * g.used[k] / n; }
+    }
+    for (const k of KINDS) {
+        used[k] += now.mix_used[k] + now.twelve_used[k];
+        share[k] += now.mix_used[k] / 7 + now.twelve_used[k] / 12;
+    }
+    return KINDS.filter(k => approved[k] || share[k]).map(k => ({ scheme: 'buy_more', series: NAME[k], product: null, sold: approved[k], used: used[k], foc: share[k] }));
+}
+
+/**
+ * Approved Thailand sets. Option 1 takes 24 Sportz; Option 2 takes the other
+ * series first and then Sportz. `amaze` is what the store really gets, which
+ * head office may have lowered below the rule's number.
+ */
+export function thailandSold(s: { sportz: number; any: number; option1: number; option2: number }, amaze: number): SoldLine[] {
+    const need = s.option2 * 36;
+    const any = Math.min(s.any, need);
+    const sportz2 = need - any, sportz1 = s.option1 * 24;
+    const rule = s.option1 * 2 + s.option2 * 3;
+    const scale = rule ? amaze / rule : 0;
+    return ([
+        { scheme: 'thailand', series: 'Sportz', product: null, sold: s.sportz, used: sportz1 + sportz2, foc: (sportz1 * 2 / 24 + sportz2 * 3 / 36) * scale },
+        { scheme: 'thailand', series: 'Any other series', product: null, sold: s.any, used: any, foc: any * 3 / 36 * scale },
+    ] as SoldLine[]).filter(l => l.sold);
+}
+
+/** One Sell More month: the month's reward sets shared by the category points each product earned. */
+export function sellSold(products: { series: string | null; product: string; warranties: number; points: number }[], sets: number): SoldLine[] {
+    const all = products.reduce((n, p) => n + p.points, 0);
+    return products.map(p => ({
+        scheme: 'sell_more', series: p.series ?? 'No series', product: p.product, sold: p.warranties,
+        used: sets && p.points ? p.warranties : 0, foc: all ? sets * p.points / all : 0,
+    }));
+}
+
+/** Lines of the same product put together. */
+export function mergeSold(lines: SoldLine[]): SoldLine[] {
+    const by = new Map<string, SoldLine>();
+    for (const l of lines) {
+        const k = [l.scheme, l.series, l.product].join('|'), at = by.get(k);
+        if (at) { at.sold += l.sold; at.used += l.used; at.foc += l.foc; } else by.set(k, { ...l });
+    }
+    return [...by.values()];
+}

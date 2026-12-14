@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rewardSlab, setsForPoints, earned, eligibility, groupOf, inAudience, invoiceProblems, isSellMore, optionAllowed, readAudience, noSets, optionOf, rateFor, readSets, redeemProblem, SELL_MORE_ID, seriesInMonth, setsForOffer, setsTotal, offerCount, readCount, pickProblem, setsForPick, pickLimits, bestPick, subtractSets, tierIdForMonth, usedProblem, worthOf } from '../sellMoreEarnMore.js';
+import { rewardSlab, setsForPoints, earned, eligibility, groupOf, inAudience, invoiceProblems, isSellMore, optionAllowed, readAudience, noSets, optionOf, rateFor, readSets, redeemProblem, SELL_MORE_ID, seriesInMonth, setsForOffer, setsTotal, offerCount, readCount, pickProblem, setsForPick, pickLimits, bestPick, subtractSets, tierIdForMonth, usedProblem, worthOf, mixCount, approvalProblem, overused, addSets } from '../sellMoreEarnMore.js';
+import { valueSplit } from '../programReport.js';
 import { periodsOf } from '../schemeTargets.js';
 
 const rule = {
@@ -103,16 +104,20 @@ test("Offer 1 counts every 12 sets: 39 sets make 3 free sets and 3 towards the n
     assert.equal(offerCount(e, "offer1"), 3);
 });
 
-test("Offer 2 counts whole mixes, limited by the scarcest kind", () => {
+test("a 7+1 counts mixes by value: a costlier set fills a cheaper place, never the other way", () => {
     const e = eligibility(sets({ velora: 9, doble: 3, signature: 2, emporio: 5 }));
     assert.equal(e.offer2_count, 2);
     assert.equal(offerCount(e, "offer2"), 2);
-    assert.deepEqual(e.offer2.map(r => [r.kind, r.next_have]), [["velora", 1], ["doble", 1], ["signature", 0], ["emporio", 1]]);
+    /* 2 mixes take 8V 2D 2S 2E; 1V 1D 3E is left, and an Emporio fills the Signature place. */
+    assert.deepEqual(e.offer2.map(r => [r.kind, r.next_have]), [["velora", 2], ["doble", 1], ["signature", 1], ["emporio", 1]]);
     assert.equal(eligibility(sets({ velora: 60 })).offer2_count, 0);
+    assert.equal(eligibility(sets({ velora: 20, doble: 10, signature: 10 })).offer2_count, 0);
+    assert.equal(eligibility(sets({ doble: 1, signature: 1, emporio: 5 })).offer2_count, 1);
+    assert.equal(eligibility(sets({ emporio: 1, other: 50 })).offer2_count, 0);
 });
 
 test("several free sets in one request use that many times the sets", () => {
-    assert.deepEqual(setsForOffer(sets({ velora: 20 }), "offer2", 2), sets({ velora: 8, doble: 2, signature: 2, emporio: 2 }));
+    assert.deepEqual(setsForOffer(sets({ velora: 20, doble: 2, signature: 2, emporio: 2 }), "offer2", 2), sets({ velora: 8, doble: 2, signature: 2, emporio: 2 }));
     const used = setsForOffer(sets({ other: 5, velora: 35, signature: 1 }), "offer1", 3);
     assert.equal(setsTotal(used), 36);
     assert.equal(used.other, 5);
@@ -136,7 +141,7 @@ test("one request can take both offers: the mixes first, Offer 1 from the rest",
 test("a pick the sets cannot cover says why", () => {
     const have = sets({ velora: 30, doble: 1, signature: 1, emporio: 1 });
     assert.equal(pickProblem(have, { offer1: 0, offer2: 0 }), "Choose at least one free set");
-    assert.match(pickProblem(have, { offer1: 0, offer2: 2 })!, /need 2 doble/);
+    assert.match(pickProblem(have, { offer1: 0, offer2: 2 })!, /make only 1 of the 7\+1/);
     assert.match(pickProblem(have, { offer1: 3, offer2: 0 })!, /needs 36 sets; you have 33/);
     assert.equal(pickProblem(have, { offer1: 2, offer2: 1 }), null);
 });
@@ -146,11 +151,12 @@ test("the biggest pick takes mixes first, then Offer 1", () => {
     assert.deepEqual(bestPick(sets({ velora: 20, doble: 2, signature: 2, emporio: 2, other: 10 })), { offer1: 1, offer2: 2 });
 });
 
-test('Offer 2 is ready at the mix and says what is missing', () => {
+test('a 7+1 is ready at the mix and says what is missing', () => {
     assert.equal(eligibility(sets({ velora: 4, doble: 1, signature: 1, emporio: 1 })).offer2_ready, true);
     const e = eligibility(sets({ velora: 3, doble: 1, emporio: 2 }));
     assert.equal(e.offer2_ready, false);
-    assert.deepEqual(e.offer2.map(r => [r.kind, r.have, r.more]), [['velora', 3, 1], ['doble', 1, 0], ['signature', 0, 1], ['emporio', 1, 0]]);
+    /* The second Emporio fills the Signature place, so one set is missing: a Velora or anything costlier. */
+    assert.deepEqual(e.offer2.map(r => [r.kind, r.have, r.more]), [['velora', 3, 1], ['doble', 1, 0], ['signature', 1, 0], ['emporio', 1, 0]]);
 });
 
 test('Offer 2 uses its mix and the rest carries forward', () => {
@@ -242,4 +248,78 @@ test('after a claim, more sets come due as points grow', () => {
     assert.deepEqual([claimed.slab, claimed.points, claimed.to_next, claimed.sets], [2, 60, 3, 1]);
     const more = rewardSlab(54, 72, 8, 1)!;
     assert.deepEqual([more.to_next, more.sets, more.total_sets], [0, 3, 11]);
+});
+
+/* ─── The value rule, checked against a count made another way ───────────── */
+
+/** Every combination of sets in a small range. */
+function* combos(max: [number, number, number, number, number]) {
+    for (let v = 0; v <= max[0]; v++) for (let d = 0; d <= max[1]; d++) for (let g = 0; g <= max[2]; g++) for (let e = 0; e <= max[3]; e++) for (let o = 0; o <= max[4]; o += 5)
+        yield sets({ velora: v, doble: d, signature: g, emporio: e, other: o });
+}
+/** Most mixes by trying every way to make one mix, then the next. */
+const memo = new Map<string, number>();
+function bruteMixes(v: number, d: number, g: number, e: number): number {
+    const key = `${v},${d},${g},${e}`;
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    let best = 0;
+    if (e > 0) for (const sig of ['g', 'e']) for (const dob of ['d', 'g', 'e']) for (let a = 0; a <= 4; a++) for (let b = 0; a + b <= 4; b++) for (let c = 0; a + b + c <= 4; c++) {
+        const left = [v - a, d - b - (dob === 'd' ? 1 : 0), g - c - (sig === 'g' ? 1 : 0) - (dob === 'g' ? 1 : 0), e - 1 - (4 - a - b - c) - (sig === 'e' ? 1 : 0) - (dob === 'e' ? 1 : 0)];
+        if (left.every(n => n >= 0)) best = Math.max(best, 1 + bruteMixes(left[0], left[1], left[2], left[3]));
+    }
+    memo.set(key, best);
+    return best;
+}
+
+test('mixes match a brute-force count', () => {
+    for (const a of combos([9, 5, 5, 8, 0])) assert.equal(mixCount(a), bruteMixes(a.velora, a.doble, a.signature, a.emporio), JSON.stringify(a));
+});
+
+test('the split counts no set twice, is the most free sets possible, and matches the admin report', () => {
+    for (const a of combos([14, 4, 4, 7, 15])) {
+        const { split } = eligibility(a);
+        assert.equal(split.mixes * 7 + split.twelve * 12 + setsTotal(split.carry), setsTotal(a));
+        const r = valueSplit(a);
+        assert.deepEqual([split.mixes, split.twelve, split.carry], [r.mixes, r.twelve, r.carry]);
+        for (let m = 0; m <= mixCount(a); m++) assert.ok(m + Math.floor((setsTotal(a) - m * 7) / 12) <= split.free);
+    }
+});
+
+test('every pick within the limits uses exactly its sets and can be approved; one more cannot', () => {
+    for (const a of combos([13, 3, 3, 5, 10])) for (let m = 0; m <= mixCount(a); m++) {
+        const most = pickLimits(a, { offer1: 0, offer2: m }).offer1;
+        for (let t = 0; t <= most; t++) {
+            const p = { offer1: t, offer2: m };
+            if (!m && !t) continue;
+            assert.equal(pickProblem(a, p), null);
+            const used = setsForPick(a, p);
+            assert.equal(setsTotal(used), t * 12 + m * 7);
+            assert.equal(approvalProblem(used, a, p), null);
+            assert.equal(overused(a, used), null);
+        }
+        assert.ok(pickProblem(a, { offer1: most + 1, offer2: m }));
+        assert.ok(pickProblem(a, { offer1: 0, offer2: mixCount(a) + 1 }));
+    }
+});
+
+test('adding the sets a store is told it needs does make the next 7+1', () => {
+    for (const a of combos([9, 3, 3, 4, 0])) {
+        const e = eligibility(a);
+        const add = noSets(); for (const r of e.offer2) add[r.kind] = r.need - r.next_have;
+        assert.equal(mixCount(addSets(a, add)), e.offer2_count + 1, JSON.stringify(a));
+    }
+});
+
+test('head office cannot approve a 7+1 with sets that do not make one, or with the wrong number of sets', () => {
+    const have = sets({ velora: 20, doble: 2, signature: 2, emporio: 2 });
+    assert.match(approvalProblem(sets({ velora: 7 }), have, { offer1: 0, offer2: 1 })!, /do not make 1 of the 7\+1/);
+    assert.match(approvalProblem(sets({ velora: 13 }), have, { offer1: 1, offer2: 0 })!, /exactly 12/);
+    assert.match(approvalProblem(sets({ velora: 11 }), have, { offer1: 1, offer2: 0 })!, /at least 12/);
+    assert.equal(approvalProblem(sets({ velora: 4, doble: 1, emporio: 2 }), have, { offer1: 0, offer2: 1 }), null);
+});
+
+test('approved sets may not drop below what rewards used', () => {
+    assert.equal(overused(sets({ velora: 12 }), sets({ velora: 12 })), null);
+    assert.equal(overused(sets({ velora: 11, other: 9 }), sets({ velora: 12 })), 'velora');
 });

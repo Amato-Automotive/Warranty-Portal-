@@ -14,8 +14,8 @@ import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
 import { REJECTION_REASONS, rejectionLetter } from "@/lib/rejectionReasons";
 import { RejectionNote } from "@/components/fms/RejectionNote";
 import { InvoiceForm } from "@/components/fms/BuyMoreView";
-import { pickLimits, setsForPick } from "../../../../../server/src/services/sellMoreEarnMore";
-import { buildActivity, freeSets, pickLabel, pickOf, readyAfter, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreDistributor, type AdminBuyMoreInvoice, type AdminBuyMoreStore, type AdminFreeSet, type OfferPick } from "@/lib/sellMore";
+import { approvalProblem, pickLimits, setsForPick } from "../../../../../server/src/services/sellMoreEarnMore";
+import { readyText, buildActivity, freeSets, pickLabel, pickOf, readyAfter, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreDistributor, type AdminBuyMoreInvoice, type AdminBuyMoreStore, type AdminFreeSet, type OfferPick } from "@/lib/sellMore";
 
 /**
  * Option 2, Buy More Get More, for the admin: invoices reviewed one at a time,
@@ -132,7 +132,6 @@ function DistributorsRanking({ rows, stores, schemeId, onChanged }: { rows: Admi
         .map(id => ({ s: storeById.get(id), shown: (r.shown_ids ?? []).includes(id) }))
         .filter((x): x is { s: AdminBuyMoreStore; shown: boolean } => Boolean(x.s))
         .sort((a, b) => Number(b.shown) - Number(a.shown) || total(b.s.approved) - total(a.s.approved) || a.s.store_name.localeCompare(b.s.store_name));
-    const readyText = (e: AdminBuyMoreStore["eligibility"]) => [e.offer1.count && `Offer 1 × ${e.offer1.count}`, e.offer2_count && `Offer 2 × ${e.offer2_count}`].filter(Boolean).join(", ");
     const exportStores = () => downloadCSV(sorted.flatMap(r => storesOf(r).map(({ s, shown }) => ({
         "Distributor": r.name, "Store": s.store_name, "Code": s.store_code ?? "", "City": s.city ?? "", "State": s.state ?? "", "Shown to distributor": shown ? "Yes" : "No",
         ...Object.fromEntries(SET_KINDS.map(k => [`Approved ${k === "other" ? "Any other" : k[0].toUpperCase() + k.slice(1)}`, s.approved[k]])),
@@ -454,7 +453,7 @@ function ReviewPanel({ inv, store, onReview, thailand = false }: { inv: AdminBuy
                     </tbody>
                 </table>
                 </>)}
-                {after && !thailand && <p className="text-sm text-slate-600">After approval this store has <b className="tabular-nums">{after.total}</b> available{after.offer1 || after.offer2 ? ` and can redeem ${[after.offer1 && `Offer 1 × ${after.offer1}`, after.offer2 && `Offer 2 × ${after.offer2}`].filter(Boolean).join(" or ")}` : ""}.</p>}
+                {after && !thailand && <p className="text-sm text-slate-600">After approval this store has <b className="tabular-nums">{after.total}</b> available{after.ready ? ` and can redeem ${after.ready}` : ""}.</p>}
                 {rejecting ? (
                     <div className="space-y-2">
                         <select value={reason} onChange={e => setReason(e.target.value)} aria-label="Rejection reason" className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm">
@@ -637,7 +636,8 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
     const [used, setUsed] = useState<Sets>(c.used);
     /* The free sets of each offer this request gives, as the store chose; the sets to use follow them. */
     const [pick, setPick] = useState<OfferPick>(c.pick ?? pickOf(c));
-    const size = pick.offer1 * 12 + pick.offer2 * 7;
+    /* The server refuses the same: sets the store does not have, the wrong number, or sets that do not make the 7+1. */
+    const problem = approvalProblem(used, c.available, pick);
     const limits = pickLimits(c.available, pick);
     const changePick = (offer: keyof OfferPick, v: string) => {
         const next = { ...pick, [offer]: Math.max(0, Math.min(limits[offer], Math.floor(Number(v) || 0))) };
@@ -661,11 +661,11 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
             </div>
             {c.status === "requested" ? (
                 <>
-                    <p className="text-xs text-slate-500">Available: {setsLine(c.available, "Other") || "none"} · makes up to Offer 1 × {c.limits.offer1} or Offer 2 × {c.limits.offer2}</p>
+                    <p className="text-xs text-slate-500">Available: {setsLine(c.available, "Other") || "none"} · makes up to 7+1 × {c.limits.offer2} or 12+1 × {c.limits.offer1}</p>
                     <div className="flex flex-wrap items-end gap-2">
-                        {(["offer1", "offer2"] as const).map(o => (
-                            <label key={o} className="space-y-1"><span className="block text-xs font-semibold text-slate-700">{o === "offer1" ? "Offer 1 free" : "Offer 2 free"}</span>
-                                <Input type="number" min={0} max={limits[o]} value={pick[o]} className="h-9 w-20 text-right font-bold" aria-label={`${o === "offer1" ? "Offer 1" : "Offer 2"} free sets to give ${c.store_name}`}
+                        {(["offer2", "offer1"] as const).map(o => (
+                            <label key={o} className="space-y-1"><span className="block text-xs font-semibold text-slate-700">{o === "offer1" ? "12+1 free" : "7+1 free"}</span>
+                                <Input type="number" min={0} max={limits[o]} value={pick[o]} className="h-9 w-20 text-right font-bold" aria-label={`${o === "offer1" ? "12+1" : "7+1"} free sets to give ${c.store_name}`}
                                     onChange={e => changePick(o, e.target.value)} /></label>
                         ))}
                         {SET_KINDS.map(k => (
@@ -675,6 +675,7 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
                         ))}
                         <p className="pb-2 text-sm font-bold tabular-nums">Total {total(used)}</p>
                     </div>
+                    {problem && <p className="text-sm font-semibold text-rose-700">{problem}</p>}
                     <p className="text-sm font-semibold text-slate-800">After approval: {setsLine(left, "Other") || "nothing left"}</p>
                     <div className="flex flex-col gap-2 sm:flex-row">
                         <Input value={note} onChange={e => setNote(e.target.value)} placeholder={rejecting ? "Why it is rejected. The store sees this." : "What was sent"} className="h-9" aria-label={rejecting ? "Rejection reason" : "What was sent"} />
@@ -685,7 +686,7 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
                             </>
                         ) : (
                             <>
-                                <Button size="sm" className="h-9 shrink-0 bg-emerald-600 hover:bg-emerald-700" disabled={busy || pick.offer1 + pick.offer2 < 1 || total(used) < size} onClick={() => go("approved")}>Approve {freeSets(pick.offer1 + pick.offer2)}</Button>
+                                <Button size="sm" className="h-9 shrink-0 bg-emerald-600 hover:bg-emerald-700" disabled={busy || Boolean(problem)} onClick={() => go("approved")}>Approve {freeSets(pick.offer1 + pick.offer2)}</Button>
                                 <Button size="sm" variant="outline" className="h-9 shrink-0 text-rose-600" disabled={busy} onClick={() => setRejecting(true)}>Reject</Button>
                             </>
                         )}
@@ -702,11 +703,11 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
 }
 
 /** What a store still needs for its closest offer, for the table. */
-function readyText(s: AdminBuyMoreStore) {
+function ReadyCell({ s }: { s: AdminBuyMoreStore }) {
     const e = s.eligibility;
-    const ready = [e.offer1.count && `Offer 1 × ${e.offer1.count}`, e.offer2_count && `Offer 2 × ${e.offer2_count}`].filter(Boolean).join(", ");
+    const ready = readyText(e);
     if (ready) return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">{ready}</span>;
-    return <span className="text-xs text-slate-500">{e.offer1.more} sets to Offer 1</span>;
+    return <span className="text-xs text-slate-500">{e.offer1.more} sets to a 12+1</span>;
 }
 
 /**
@@ -832,7 +833,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
         "Store": s.store_name, "Code": s.store_code ?? "", "City": s.city ?? "", "State": s.state ?? "", "Brand": s.brand, "Distributor": (s.distributors ?? []).join(", "), "Opted on": stampDay(s.opted_at),
         ...Object.fromEntries(SET_KINDS.map(k => [`${label(k)} available`, s.available[k]])),
         "Approved sets": total(s.approved), "Used sets": total(s.used), "Available sets": s.eligibility.total, "Waiting sets": s.waiting_sets,
-        "Offer 1 free sets ready": s.eligibility.offer1.count, "Offer 2 free sets ready": s.eligibility.offer2_count, "Free sets given": s.rewards,
+        "7+1 free sets ready": s.eligibility.split.mixes, "12+1 free sets ready": s.eligibility.split.twelve, "Free sets given": s.rewards,
     })), "buy_more_get_more.csv");
 
     const tabs = [["review", `Invoices to review (${pending.length})`], ["redeem", `Redeem requests (${requests.length})`], ["stores", `Stores (${d.stores.length})`], ["distributors", `Distributors (${(d.distributors ?? []).length})`], ["history", "All invoices"]] as const;
@@ -989,7 +990,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                                                         </button>
                                                     ) : <span className="text-slate-300">0</span>}
                                                 </td>
-                                                <td className="whitespace-nowrap px-3 py-2">{readyText(s)}</td>
+                                                <td className="whitespace-nowrap px-3 py-2"><ReadyCell s={s} /></td>
                                                 <td className="px-3 py-2 text-right font-bold tabular-nums">{s.rewards}</td>
                                                 <td className="px-2 py-2 text-right">
                                                     <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => setAdding(s.store_id)} aria-label={`Add an invoice for ${s.store_name}`} title="Add an invoice"><Plus className="h-4 w-4" /></Button>

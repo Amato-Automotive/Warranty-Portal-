@@ -80,6 +80,7 @@ router.put('/admin/:id/buy-more/invoices/:invoiceId', ...write, SchemeController
 router.get('/admin/:id/thailand', ...read, SchemeController.adminThailand);
 router.post('/admin/:id/thailand/move', ...write, SchemeController.adminThailandMove);
 router.post('/admin/:id/thailand/invoices', ...write, entryFiles, SchemeController.adminThailandAdd);
+router.put('/admin/:id/thailand/claims/:claimId', ...write, SchemeController.adminThailandClaim);
 router.put('/admin/:id/buy-more/free-sets/:claimId', ...write, SchemeController.adminBuyMoreFreeSet);
 router.get('/admin/:id/buy-more/distributors/:distributorId', ...read, SchemeController.adminDistributorStores);
 router.put('/admin/:id/buy-more/distributors/:distributorId', ...write, SchemeController.adminDistributorStoresSave);
@@ -97,6 +98,7 @@ router.post('/:id/opt', ...store, SchemeController.storeOpt);
 router.post('/:id/redeem', ...store, SchemeController.storeRedeem);
 router.post('/:id/invoices', ...store, entryFiles, SchemeController.storeBuyInvoice);
 router.post('/:id/claims', ...store, SchemeController.storeClaimFreeSet);
+router.post('/:id/thailand/claims', ...store, SchemeController.storeThailandClaim);
 router.post('/:id/entries', ...store, entryFiles, SchemeController.storeSubmit);
 
 export default router;

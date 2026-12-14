@@ -523,6 +523,22 @@ async function runMigrations() {
          KEY idx_sfs_scheme (scheme_id, status),
          KEY idx_sfs_store (store_id)
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    /* The Thailand scheme: a store's reward choice for its qualifications, approved by head office (services/thailandScheme.ts). */
+    await pool.query(`CREATE TABLE IF NOT EXISTS scheme_thailand_claims (
+         id CHAR(36) NOT NULL PRIMARY KEY,
+         scheme_id CHAR(36) NOT NULL,
+         store_id VARCHAR(36) NOT NULL,
+         qualifications INT NOT NULL,
+         trips INT NOT NULL DEFAULT 0,
+         amaze INT NOT NULL DEFAULT 0,
+         status VARCHAR(20) NOT NULL DEFAULT 'requested',
+         note TEXT NULL,
+         requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+         reviewed_at TIMESTAMP NULL,
+         reviewed_by_name VARCHAR(120) NULL,
+         KEY idx_stc_scheme (scheme_id, status),
+         KEY idx_stc_store (store_id)
+       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     /* Sell More Earn More, Option 1: each store's category and target, month by month. */
     await pool.query(`CREATE TABLE IF NOT EXISTS scheme_store_months (
          scheme_id CHAR(36) NOT NULL,
@@ -768,6 +784,7 @@ async function runMigrations() {
     }
 
     // Review & Feedback: the admin's form, and each store's answers (one a month).
+    // A distributor's answers are here too, with its distributor id in store_id.
     await pool.query(`CREATE TABLE IF NOT EXISTS feedback_settings (
          id TINYINT NOT NULL PRIMARY KEY,
          settings JSON NOT NULL,
@@ -861,6 +878,14 @@ async function runMigrations() {
          last_run_at DATETIME NULL,
          last_result JSON NULL
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    /* The website asks the state and city now; and who the form message names where a state has no ASM (14 Dec 2026). */
+    for (const [table, col, type] of [
+        ['franchise_enquiries', 'state', 'VARCHAR(60) NULL AFTER email'], ['franchise_enquiries', 'city', 'VARCHAR(120) NULL AFTER state'],
+        ['franchise_enquiry_sync', 'contact_name', 'VARCHAR(80) NULL'], ['franchise_enquiry_sync', 'contact_phone', 'VARCHAR(15) NULL'],
+    ]) {
+        const [c]: any = await pool.query(`SHOW COLUMNS FROM ${table} LIKE '${col}'`);
+        if (!c.length) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+    }
     await pool.query(`CREATE TABLE IF NOT EXISTS warranty_claims (
          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
          claim_no VARCHAR(20) NULL,
