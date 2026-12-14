@@ -2,12 +2,12 @@ import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
-import type { DistributorBuyMoreStore, StoreThailand } from "@/lib/sellMore";
+import type { DistributorThailandStore, StoreThailand } from "@/lib/sellMore";
 import { ClaimPill, rewardText, ThailandInvoices } from "./ThailandCard";
 import { Card, Kpi } from "./schemeUi";
 
 /** A distributor's stores in the Thailand scheme: what each qualifies for and its reward, read only; `action` adds an invoice for one. */
-export function ThailandStores({ stores, action }: { stores: DistributorBuyMoreStore[]; action?: ReactNode }) {
+export function ThailandStores({ stores, action }: { stores: DistributorThailandStore[]; action?: ReactNode }) {
     const { tr } = useLanguage();
     const [open, setOpen] = useState<string | null>(null);
     const rows = stores.flatMap(s => (s.thailand ? [{ s, t: s.thailand }] : []))

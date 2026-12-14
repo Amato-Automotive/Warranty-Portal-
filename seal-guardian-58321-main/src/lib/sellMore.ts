@@ -104,7 +104,7 @@ export interface FocSource { approved: number; waiting: number; ready: number; t
  * places: a waiting Buy More request's sets are still in split.free, and an
  * approved Thailand reward counts what head office approved, not the rule's most.
  */
-export function focTotals(b: Pick<StoreBuyMore, "eligibility" | "rewards" | "claims">, t?: Pick<StoreThailand, "amaze_left" | "claims"> | null) {
+export function focTotals(b: { eligibility: { split: { free: number } } } & Pick<StoreBuyMore, "rewards" | "claims">, t?: Pick<StoreThailand, "amaze_left" | "claims"> | null) {
     const source = (approved: number, waiting: number, ready: number): FocSource => ({ approved, waiting, ready, total: approved + waiting + ready });
     const free = b.eligibility.split.free;
     const asked = Math.min(free, b.claims.filter(c => c.status === "requested").reduce((n, c) => { const p = pickOf(c); return n + p.offer1 + p.offer2; }, 0));
@@ -137,7 +137,10 @@ export interface DistributorBuyMoreStore {
 export interface DistributorBuyMore {
     distributor: string; scheme: { id: string; title: string; starts_on: string; ends_on: string; status: string; terms?: string | null; banner_url?: string | null }; can_add: boolean; can_add_thailand?: boolean;
     stores: DistributorBuyMoreStore[]; products: string[];
+    /** Its Sell More stores, here for the Thailand scheme only. Missing from an older server. */
+    thailand_stores?: DistributorThailandStore[];
 }
+export type DistributorThailandStore = Pick<DistributorBuyMoreStore, "store_id" | "store_name" | "store_code" | "city" | "state" | "thailand">;
 
 /** The short version on the scheme's cards. */
 export interface SellMoreCard { opted: boolean; option: "sell_more" | "buy_more" | null; total: number; month_label: string | null; month_points: number; free_sets: number; approved_sets: number;
