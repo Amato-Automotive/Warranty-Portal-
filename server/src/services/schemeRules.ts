@@ -345,6 +345,22 @@ export interface EntryFile { name: string; url: string; size: number; ext: strin
 /** An invoice number as written, compared without case, spaces or punctuation. */
 export const invoiceKey = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+/** A bill a store already has in a scheme: its numbers (one field can hold several) and its files' fingerprints. */
+export interface BillInScheme { scheme: string; numbers: unknown[]; hashes: (string | undefined)[] }
+
+/** One bill counts in one scheme only (14 Dec 2026): why these numbers or files can't go in, or null. */
+export function billClash(elsewhere: BillInScheme[], numbers: unknown[], hashes: (string | undefined)[]): string | null {
+    const split = (list: unknown[]) => list.flatMap(n => String(n ?? '').split(/[,;&]+/)).map(n => n.trim()).filter(n => invoiceKey(n));
+    const wanted = new Map(split(numbers).map(n => [invoiceKey(n), n]));
+    const files = new Set(hashes.filter(Boolean));
+    for (const b of elsewhere) {
+        const no = split(b.numbers).map(n => wanted.get(invoiceKey(n))).find(Boolean);
+        if (no) return `Invoice ${no} is already in ${b.scheme}. One bill counts in one scheme only`;
+        if (b.hashes.some(h => h && files.has(h))) return `This bill is already in ${b.scheme}. One bill counts in one scheme only`;
+    }
+    return null;
+}
+
 const extOf = (name: string) => String(name ?? '').split('.').pop()?.toLowerCase() ?? '';
 
 /**
