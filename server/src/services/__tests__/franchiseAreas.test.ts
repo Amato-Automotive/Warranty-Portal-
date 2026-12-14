@@ -25,9 +25,16 @@ test('Faridabad goes with Delhi, in its own state only', () => {
 });
 
 test('states with no ASM stay with head office', () => {
-    for (const s of ['Andhra Pradesh', 'Telangana', 'Karnataka', 'Kerala', 'Goa', 'Assam', 'Arunachal Pradesh', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Sikkim', 'Tripura',
-        'Ladakh', 'Puducherry', 'Dadra & Nagar Haveli and Daman & Diu', 'Andaman & Nicobar', 'Lakshadweep']) assert.equal(asm(s), null, s);
+    for (const s of ['Andhra Pradesh', 'Telangana', 'Karnataka', 'Kerala', 'Andaman & Nicobar', 'Lakshadweep']) assert.equal(asm(s), null, s);
     assert.equal(asm(''), null);
+});
+
+test('the smaller places go with their neighbour', () => {
+    assert.equal(asm('Goa', 'Panaji'), S['Maharashtra']);
+    assert.equal(asm('Ladakh', 'Leh'), S['Jammu & Kashmir']);
+    assert.equal(asm('Puducherry'), S['Tamil Nadu']);
+    assert.equal(asm('Dadra & Nagar Haveli and Daman & Diu', 'Silvassa'), S['Gujarat']);
+    for (const s of ['Assam', 'Arunachal Pradesh', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Sikkim', 'Tripura']) assert.equal(asm(s), S['West Bengal'], s);
 });
 
 test('every state on the list is one the portal knows', () => {

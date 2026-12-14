@@ -7,8 +7,7 @@ import { canonicalState, norm } from './asmTerritory.js';
  *
  * The state decides; the city matters only for Faridabad, which is with Delhi.
  * A state that is not here has no ASM and stays with head office: Andhra
- * Pradesh, Telangana, Karnataka, Kerala, Goa, the North East, Ladakh,
- * Puducherry and the remaining union territories.
+ * Pradesh, Telangana, Karnataka, Kerala, Andaman & Nicobar and Lakshadweep.
  */
 const ANIL = '2e1b0c98-3aed-45ee-ba10-046568ce102e';
 const ANURAG = 'a47c9205-b854-4bac-a779-f50f706403da';
@@ -22,14 +21,16 @@ const TARIQ = 'd2301e79-07ec-4922-aefa-93e05fec5b45';
 
 export const FRANCHISE_STATE_ASM: Record<string, string> = {
     'Punjab': MANOJ, 'Haryana': MANOJ, 'Himachal Pradesh': MANOJ, 'Chandigarh': MANOJ,
-    'Jammu & Kashmir': TARIQ,
-    'Madhya Pradesh': ATUL, 'Chhattisgarh': ATUL, 'Maharashtra': ATUL,
+    'Jammu & Kashmir': TARIQ, 'Ladakh': TARIQ,
+    'Madhya Pradesh': ATUL, 'Chhattisgarh': ATUL, 'Maharashtra': ATUL, 'Goa': ATUL,
     'Rajasthan': ANIL, 'Delhi': ANIL,
-    'Gujarat': SHAILENDRA,
+    'Gujarat': SHAILENDRA, 'Dadra & Nagar Haveli and Daman & Diu': SHAILENDRA,
     'West Bengal': PROSENJIT, 'Odisha': PROSENJIT, 'Bihar': PROSENJIT, 'Jharkhand': PROSENJIT,
+    'Assam': PROSENJIT, 'Arunachal Pradesh': PROSENJIT, 'Manipur': PROSENJIT, 'Meghalaya': PROSENJIT,
+    'Mizoram': PROSENJIT, 'Nagaland': PROSENJIT, 'Sikkim': PROSENJIT, 'Tripura': PROSENJIT,
     'Uttar Pradesh': HAIDER,
     'Uttarakhand': ANURAG,
-    'Tamil Nadu': RAHEMAN,
+    'Tamil Nadu': RAHEMAN, 'Puducherry': RAHEMAN,
 };
 export const FARIDABAD_ASM = ANIL;
 
