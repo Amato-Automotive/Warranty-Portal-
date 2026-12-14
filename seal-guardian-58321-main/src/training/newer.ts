@@ -139,6 +139,8 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
     const stores: Store[] = (S.franchises ?? []).map((f: any) => ({ id: f.vendor_id, store_name: f.store_name, store_code: null, city: f.city }));
     S.distPosm ??= seedDistributorPosm(stores, posmLine);
     S.distBuyMore ??= seedDistributorBuyMore(stores);
+    /* A store of the distributor on Sell More: here for the Thailand scheme only. */
+    S.distSellMore ??= [{ store_id: "train-sell-more", store_name: "City Car Point", store_code: null, city: "Dewas", invoices: [], thaiInvoices: [] }];
 
     /* Old warranties: the store's own, with counts by year and by cover now. */
     on("GET", "/claims/store/old-warranties", ({ q }: any) => {
@@ -214,11 +216,14 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
     }));
     on("GET", "/schemes/distributor/:id", ({ p }: any) => {
         if (p[0] !== SELL_MORE_ID || d.mode !== "distributor") d.fail(404, "Scheme not found");
-        return { success: true, distributor: S.profile.store_name, scheme: scheme(), can_add: true, can_add_thailand: true, stores: S.distBuyMore.map(storeView), products: PRODUCTS };
+        return { success: true, distributor: S.profile.store_name, scheme: scheme(), can_add: true, can_add_thailand: true, stores: S.distBuyMore.map(storeView), thailand_stores: S.distSellMore.map((b: any) => ({
+            store_id: b.store_id, store_name: b.store_name, store_code: b.store_code, city: b.city, state: "Madhya Pradesh",
+            thailand: b.thaiInvoices.length ? { ...thailandStanding({ sportz: 0, any: 0 }, []), claims: [], invoices: b.thaiInvoices } : null,
+        })), products: PRODUCTS };
     });
     on("POST", "/schemes/distributor/:id/thailand/invoices", (c: any) => {
         if (c.p[0] !== SELL_MORE_ID || d.mode !== "distributor") d.fail(404, "Scheme not found");
-        const b = S.distBuyMore.find((x: any) => x.store_id === String(c.body.store_id ?? "")) ?? d.fail(400, "Pick one of your stores");
+        const b = [...S.distBuyMore, ...S.distSellMore].find((x: any) => x.store_id === String(c.body.store_id ?? "")) ?? d.fail(400, "Pick one of your stores");
         b.thaiInvoices = [thailandInvoiceFrom(c, [...b.invoices, ...(b.thaiInvoices ?? [])], d), ...(b.thaiInvoices ?? [])];
         return { success: true };
     });

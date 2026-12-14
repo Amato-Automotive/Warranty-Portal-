@@ -45,7 +45,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
     const [only, setOnly] = useState<"all" | "ready" | "waiting">("all");
     const [picking, setPicking] = useState(false);
     const [allRanked, setAllRanked] = useState(false);
-    const [tab, setTab] = useState(openOther ? "others" : "overview");
+    const [picked, setTab] = useState(openOther ? "others" : "overview");
     /* A link to one of the other schemes opens on them. */
     useEffect(() => { if (openOther) setTab("others"); }, [openOther]);
 
@@ -75,15 +75,23 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
 
     if (schemes === null || (schemeId && !d)) return <><div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>{children}</>;
     if (!schemes.length || !d) return <>{children}</>;
-    const adder = d.stores.find(s => s.store_id === adding);
+    /* The Thailand scheme also takes its Sell More stores; a distributor with only those has nothing in Buy More. */
+    const sellMore = d.thailand_stores ?? [];
+    const thailandStores = [...d.stores, ...sellMore];
+    const noBuyMore = !d.stores.length;
+    const tab = noBuyMore && (picked === "overview" || picked === "stores") ? "thailand" : picked;
+    const adder = thailandStores.find(s => s.store_id === adding);
     const pendingOf = (s: Store) => s.invoices.filter(i => i.status === "pending").length;
-    const foc = d.stores.map(s => ({ s, f: focTotals({ ...s, claims: [] }, s.thailand) }));
+    const foc = [
+        ...d.stores.map(s => ({ s: s as Pick<Store, "store_id" | "store_name" | "city">, f: focTotals({ ...s, claims: [] }, s.thailand) })),
+        ...sellMore.map(s => ({ s, f: focTotals({ eligibility: { split: { free: 0 } }, rewards: 0, claims: [] }, s.thailand) })),
+    ];
     const focSum = foc.reduce((n, x) => ({ buyMore: n.buyMore + x.f.buyMore.total, thailand: n.thailand + x.f.thailand.total }), { buyMore: 0, thailand: 0 });
     const ranked = foc.filter(x => x.f.total > 0).sort((a, b) => b.f.total - a.f.total || a.s.store_name.localeCompare(b.s.store_name));
     const longest = ranked[0]?.f.total ?? 1;
     /* Stores with some sets and no FOC set ready yet, the nearest first. */
     const near = d.stores.flatMap(s => { const c = s.eligibility.total ? closestReward(s.eligibility, tr) : null; return c ? [{ s, c }] : []; }).sort((a, b) => a.c.more - b.c.more).slice(0, 5);
-    const inThailand = d.stores.filter(s => s.thailand);
+    const inThailand = thailandStores.filter(s => s.thailand);
     const showThailand = inThailand.length > 0 || Boolean(d.can_add_thailand);
     const readyStores = d.stores.filter(s => s.eligibility.split.free > 0);
     /* From 3 letters, spelled loosely. */
@@ -103,8 +111,8 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
         <div className="mx-auto max-w-6xl space-y-4 pb-8">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">Buy More Get More</h1>
-                    <p className="mt-1 text-sm text-slate-600">{tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}</p>
+                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">{noBuyMore ? tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027") : "Buy More Get More"}</h1>
+                    <p className="mt-1 text-sm text-slate-600">{noBuyMore ? tr("One day offer · 24 Nov 2026", "एक दिन का ऑफ़र · 24 नवंबर 2026") : tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {schemes.length > 1 && (
@@ -112,14 +120,13 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                             {schemes.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
                         </select>
                     )}
-                    {d.can_add && tab !== "thailand" && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(false); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}</Button>}
+                    {d.can_add && !noBuyMore && tab !== "thailand" && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(false); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}</Button>}
                 </div>
             </div>
 
             <Tabs value={tab} onValueChange={setTab}>
                 <SchemeTabs tabs={[
-                    { id: "overview", label: tr("Overview", "सारांश") },
-                    { id: "stores", label: tr("Stores", "स्टोर"), count: d.stores.length },
+                    ...(noBuyMore ? [] : [{ id: "overview", label: tr("Overview", "सारांश") }, { id: "stores", label: tr("Stores", "स्टोर"), count: d.stores.length }]),
                     ...(showThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), count: inThailand.length }] : []),
                     ...(children ? [{ id: "others", label: tr("Other schemes", "दूसरी स्कीम") }] : []),
                     { id: "rules", label: tr("Rules", "नियम") },
@@ -227,12 +234,12 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                 </TabsContent>
 
                 {showThailand && <TabsContent value="thailand" className="mt-5">
-                    <ThailandStores stores={d.stores} action={d.can_add_thailand && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(true); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें")}</Button>} />
+                    <ThailandStores stores={thailandStores} action={d.can_add_thailand && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(true); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें")}</Button>} />
                 </TabsContent>}
                 {children && <TabsContent value="others" className="mt-5">{children}</TabsContent>}
 
                 <TabsContent value="rules" className="mt-5 space-y-4">
-                    {d.scheme.banner_url && <Banner url={d.scheme.banner_url} title={d.scheme.title} />}
+                    {!noBuyMore && <>{d.scheme.banner_url && <Banner url={d.scheme.banner_url} title={d.scheme.title} />}
                     <Card title={tr("Terms and conditions", "नियम और शर्तें")}>
                         <ol className="list-decimal space-y-2 pl-5 text-sm leading-6 text-slate-700">
                             {/* The franchise rules that also apply here: period, the two offers, no points, eligibility, claims. */}
@@ -242,7 +249,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                             {terms(tr, "buy_more").filter((_, i) => [6, 7, 8].includes(i)).map(line => <li key={line}>{line}</li>)}
                         </ol>
                         {d.scheme.terms && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{d.scheme.terms}</p>}
-                    </Card>
+                    </Card></>}
                     {showThailand && <ThailandRules />}
                 </TabsContent>
             </Tabs>
@@ -255,7 +262,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                     </DialogHeader>
                     <select value={pick} onChange={e => setPick(e.target.value)} aria-label={tr("Choose a store", "स्टोर चुनें")} className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900">
                         <option value="">{tr("Choose a store", "स्टोर चुनें")}</option>
-                        {d.stores.map(s => <option key={s.store_id} value={s.store_id}>{s.store_name}{s.city ? ` · ${s.city}` : ""}</option>)}
+                        {(forThailand ? thailandStores : d.stores).map(s => <option key={s.store_id} value={s.store_id}>{s.store_name}{s.city ? ` · ${s.city}` : ""}</option>)}
                     </select>
                     <DialogFooter className="gap-2">
                         <Button variant="outline" onClick={() => setPicking(false)}>{tr("Cancel", "रद्द करें")}</Button>

@@ -863,18 +863,22 @@ async function myDistributor(req: Request) {
     return d ? { id: String(d.id), name: String(d.name) } : null;
 }
 
-/** The stores the admin has switched on for a distributor in this scheme (they must be mapped and on Option 2). */
-async function distributorStores(scheme: Scheme, distributorId: string) {
+/**
+ * A distributor's stores on one option. On Option 2, those the admin has switched
+ * on for it; on Option 1, every store mapped to it, for Thailand invoices only
+ * (14 Dec 2026): the admin's switches are for Buy More stores.
+ */
+async function distributorStores(scheme: Scheme, distributorId: string, option: 'buy_more' | 'sell_more' = 'buy_more') {
     const [rows]: any = await db.execute(
         `SELECT vd.id AS store_id, vd.store_name, vd.store_code, vd.city, vd.state, sp.terms
            FROM franchise_distributors fd
            JOIN vendor_details vd ON vd.user_id = fd.franchise_user_id
            JOIN scheme_participants sp ON sp.store_id = vd.id AND sp.scheme_id = ?
-           JOIN scheme_distributor_stores sds ON sds.scheme_id = sp.scheme_id AND sds.distributor_id = fd.distributor_id AND sds.store_id = vd.id
+           ${option === 'buy_more' ? '' : 'LEFT '}JOIN scheme_distributor_stores sds ON sds.scheme_id = sp.scheme_id AND sds.distributor_id = fd.distributor_id AND sds.store_id = vd.id
           WHERE fd.distributor_id = ? ORDER BY vd.store_name`,
         [scheme.id, distributorId]
     );
-    return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === 'buy_more')
+    return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === option)
         .map((r: any) => ({ store_id: String(r.store_id), store_name: String(r.store_name ?? '').trim(), store_code: r.store_code ?? null, city: r.city ?? null, state: r.state ?? null }));
 }
 
@@ -3084,7 +3088,7 @@ export class SchemeController {
             for (const r of rows) {
                 const scheme = readScheme(r);
                 if (!isSellMore(scheme.id)) continue;
-                const stores = await distributorStores(scheme, dist.id);
+                const stores = [...await distributorStores(scheme, dist.id), ...await distributorStores(scheme, dist.id, 'sell_more')];
                 if (!stores.length) continue;
                 out.push({ id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status, stores: stores.length });
             }
@@ -3102,7 +3106,9 @@ export class SchemeController {
             const scheme = await loadScheme(req.params.id);
             if (!dist || !scheme || !isSellMore(scheme.id) || scheme.status === 'draft') return res.status(404).json({ error: 'Scheme not found' });
             const mine = await distributorStores(scheme, dist.id);
-            const thailand = await thailandForStores(scheme, mine.map((m: { store_id: string }) => m.store_id));
+            /* Its Sell More stores are here for the Thailand scheme only. */
+            const sellMore = await distributorStores(scheme, dist.id, 'sell_more');
+            const thailand = await thailandForStores(scheme, [...mine, ...sellMore].map((m: { store_id: string }) => m.store_id));
             const mayAdd = scheme.status === 'published' && await distributorMayAdd(scheme.id, dist.id);
             const stores = [];
             for (const st of mine) {
@@ -3118,7 +3124,8 @@ export class SchemeController {
                     id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status,
                     terms: scheme.terms, banner_url: scheme.settings.option_banners?.option2 || scheme.banner_url || null,
                 },
-                can_add: mayAdd, can_add_thailand: mayAdd, stores, products: await seatCoverNames(scheme),
+                can_add: mayAdd, can_add_thailand: mayAdd, stores,
+                thailand_stores: sellMore.map((st: { store_id: string }) => ({ ...st, thailand: thailand.get(st.store_id) ?? null })), products: await seatCoverNames(scheme),
             });
         } catch (error: any) {
             console.error('[Schemes] distributor buy more:', error);
@@ -3140,6 +3147,7 @@ export class SchemeController {
             if (!(await distributorMayAdd(scheme.id, dist.id))) return res.status(403).json({ error: 'Head office has not let you add invoices for now' });
             const storeId = String(req.body?.store_id ?? '');
             const mine = await distributorStores(scheme, dist.id);
+            if (thailand) mine.push(...await distributorStores(scheme, dist.id, 'sell_more'));
             if (!mine.some((s: { store_id: string }) => s.store_id === storeId)) return res.status(400).json({ error: 'This store is not one of yours in the scheme' });
             await saveBuyInvoice(req, res, scheme, storeId, dist.id, thailand);
         } catch (error: any) {
