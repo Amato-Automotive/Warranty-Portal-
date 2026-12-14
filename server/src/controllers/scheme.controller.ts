@@ -5,7 +5,7 @@ import { NotificationService } from '../services/notification.service.js';
 import { ActivityLogService } from '../services/activity-log.service.js';
 import {
     schemeProblems, schemeState, canSubmit, isEligible, entryProblems, entryScore, standings,
-    windowSpan, openWindow, nextWindow, istNow, linesScore, monthlyPoints, istMonth, planImport, sellThrough, productForWarranty, invoiceKey, invoicesScore,
+    windowSpan, openWindow, nextWindow, istNow, linesScore, monthlyPoints, istMonth, planImport, sellThrough, productForWarranty, invoiceKey, billClash, type BillInScheme, invoicesScore,
     type SchemeField, type ScoreRule, type RewardRule, type Eligibility, type SchemeStatus, type EntryFile,
     type SchemeWindow, type EntryLine, type Club, type ImportRow, type InvoiceIn,
 } from '../services/schemeRules.js';
@@ -294,6 +294,29 @@ async function alreadyCounted(schemeId: string, storeId: string, opts: { files?:
         }
     }
     return null;
+}
+
+/**
+ * Why a bill can't go in this scheme because the store has it in another one, or
+ * null. Buy More and Thailand share `scheme_buy_invoices`, which already takes a
+ * bill once; `from` 'buy' skips that table and looks only at the entry schemes.
+ */
+async function inAnotherScheme(from: 'buy' | string, storeId: string, numbers: unknown[], files: EntryFile[]): Promise<string | null> {
+    const bills: BillInScheme[] = [];
+    const [entries]: any = await db.execute(
+        `SELECT e.files, e.invoice_no, e.invoices, s.title FROM scheme_entries e JOIN schemes s ON s.id = e.scheme_id
+          WHERE e.store_id = ? AND e.scheme_id <> ? AND e.status <> 'rejected' AND s.deleted_at IS NULL`, [storeId, from]);
+    for (const e of entries) {
+        bills.push({
+            scheme: e.title, numbers: [e.invoice_no, ...json<{ invoice_no: string }[]>(e.invoices, []).map(i => i.invoice_no)],
+            hashes: Object.values(json<Record<string, EntryFile[]>>(e.files, {})).flat().map(f => f.sha256),
+        });
+    }
+    if (from !== 'buy') {
+        const [buy]: any = await db.execute("SELECT invoice_no, files, track FROM scheme_buy_invoices WHERE store_id = ? AND status <> 'rejected'", [storeId]);
+        for (const b of buy) bills.push({ scheme: b.track === THAILAND.track ? 'the Thailand scheme' : 'Buy More Get More', numbers: [b.invoice_no], hashes: json<EntryFile[]>(b.files, []).map(f => f.sha256) });
+    }
+    return billClash(bills, numbers, files.map(f => f.sha256));
 }
 
 const log = (req: Request, actionType: string, scheme: { id: string; title: string }, details: Record<string, unknown> = {}) => {
@@ -917,6 +940,8 @@ async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, store
         const same = json<EntryFile[]>(r.files, []).find(f => f.sha256 && hashes.has(f.sha256));
         if (same) return res.status(400).json({ error: `"${same.name}" was already sent on ${dayOf(r.created_at)}` });
     }
+    const elsewhere = await inAnotherScheme('buy', storeId, [invoice_no], files);
+    if (elsewhere) return res.status(400).json({ error: elsewhere });
     const id = uuidv4();
     const user = (req as any).user;
     const approved = Boolean(admin?.approve);
@@ -1960,8 +1985,13 @@ export class SchemeController {
             if (!['approved', 'rejected', 'pending'].includes(status)) return res.status(400).json({ error: 'Pick a status' });
             const note = String(req.body?.note ?? '').trim().slice(0, 3000) || null; // room for head office's standard rejection messages
             if (status === 'rejected' && !note) return res.status(400).json({ error: 'Give a reason; the store sees it' });
-            const [[inv]]: any = await db.execute('SELECT id, store_id, sets, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
+            const [[inv]]: any = await db.execute('SELECT id, store_id, status, invoice_no, files, sets, track, thailand_sets FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
             if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+            /* Approving it now: it may have gone in another scheme since it was sent. Correcting an approved one is not checked again. */
+            if (status === 'approved' && inv.status !== 'approved') {
+                const elsewhere = await inAnotherScheme('buy', String(inv.store_id), [inv.invoice_no], json<EntryFile[]>(inv.files, []));
+                if (elsewhere) return res.status(400).json({ error: elsewhere });
+            }
             /* A Thailand scheme invoice: head office approves it with the Sportz series and any other series sets it counted (9 Dec 2026). */
             if (inv.track === 'thailand') {
                 const thai = status === 'approved' ? readThailandSets(req.body?.thailand_sets) : null;
@@ -2442,7 +2472,10 @@ export class SchemeController {
             }
             if (status === 'approved') {
                 const nos = invoices?.length ? invoices.map(i => i.invoice_no) : invoiceNo ? [invoiceNo] : [];
-                const dup = await alreadyCounted(scheme.id, String(entry.store_id), { invoiceNos: nos, except: entry.id });
+                /* An approved entry is checked against the other schemes only for the numbers it did not have. */
+                const had = entry.status === 'approved' ? new Set([entry.invoice_no, ...json<{ invoice_no: string }[]>(entry.invoices, []).map(i => i.invoice_no)].map(invoiceKey)) : null;
+                const dup = await alreadyCounted(scheme.id, String(entry.store_id), { invoiceNos: nos, except: entry.id })
+                    ?? await inAnotherScheme(scheme.id, String(entry.store_id), had ? nos.filter(n => !had.has(invoiceKey(n))) : nos, had ? [] : Object.values(json<Record<string, EntryFile[]>>(entry.files, {})).flat());
                 if (dup) return res.status(409).json({ error: dup, problems: [dup] });
             }
 
@@ -2669,11 +2702,9 @@ export class SchemeController {
             /* The same invoice still counts once: new files, new invoice numbers, and the whole entry when it moves store. */
             const moved = toStore !== fromStore;
             const nos = entry.status !== 'approved' ? [] : invoices?.length ? invoices.map(i => i.invoice_no) : invoiceNo ? [invoiceNo] : [];
-            const dup = await alreadyCounted(scheme.id, toStore, {
-                files: moved ? r.files : added,
-                invoiceNos: moved || invoiceNo !== (entry.invoice_no ?? null) ? nos : [],
-                except: entry.id,
-            });
+            const checkFiles = moved ? r.files : added, checkNos = moved || invoiceNo !== (entry.invoice_no ?? null) ? nos : [];
+            const dup = await alreadyCounted(scheme.id, toStore, { files: checkFiles, invoiceNos: checkNos, except: entry.id })
+                ?? await inAnotherScheme(scheme.id, toStore, checkNos, Object.values(checkFiles ?? {}).flat());
             if (dup) return res.status(409).json({ error: dup, problems: [dup] });
             const admin = (req as any).user;
             const edit: EntryEdit = {
@@ -2734,7 +2765,8 @@ export class SchemeController {
 
             const answers = json<Record<string, unknown>>(req.body?.answers, {});
             const files = uploadedFiles(req);
-            const dup = await alreadyCounted(scheme.id, storeId, { files, invoiceNos: [String(req.body?.invoice_no ?? '')] });
+            const dup = await alreadyCounted(scheme.id, storeId, { files, invoiceNos: [String(req.body?.invoice_no ?? '')] })
+                ?? await inAnotherScheme(scheme.id, storeId, [req.body?.invoice_no], Object.values(files).flat());
             if (dup) return res.status(409).json({ error: dup, problems: [dup] });
             const clean: Record<string, string> = {};
             for (const f of scheme.fields) if (f.type !== 'file' && answers[f.id] !== undefined) clean[f.id] = String(answers[f.id]).trim();
@@ -2790,7 +2822,14 @@ export class SchemeController {
 
             const [done]: any = await db.execute('SELECT import_key FROM scheme_entries WHERE scheme_id = ? AND import_key IS NOT NULL', [scheme.id]);
             const already = new Set(done.map((d: any) => d.import_key));
-            const summary = plan.entries.map(e => {
+            /* A bill the store has in another scheme is left out and reported, like any other row that can't go in. */
+            const planned: typeof plan.entries = [];
+            for (const e of plan.entries) {
+                const elsewhere = e.invoice && !already.has(keyOf(e)) ? await inAnotherScheme(scheme.id, e.store_id, [e.invoice], []) : null;
+                if (elsewhere) plan.problems.push({ row: e.rows[0], message: `${names.get(e.store_id) ?? 'Store'}: ${elsewhere}` });
+                else planned.push(e);
+            }
+            const summary = planned.map(e => {
                 const r = linesScore((scheme.score_rule as any).products, e.lines);
                 return { store_id: e.store_id, store_name: names.get(e.store_id) ?? e.store_id, day: e.day, invoice: e.invoice, lines: r.lines, points: r.score, rows: e.rows, duplicate: already.has(keyOf(e)) };
             });
@@ -3270,7 +3309,7 @@ export class SchemeController {
                name is refused rather than stored. */
             const known = new Set(scheme.fields.map(f => f.id));
             if (Object.keys(files).some(k => !known.has(k))) return res.status(400).json({ error: 'A file was sent for a field this scheme does not have' });
-            const dup = await alreadyCounted(scheme.id, store.id, { files });
+            const dup = await alreadyCounted(scheme.id, store.id, { files }) ?? await inAnotherScheme(scheme.id, store.id, [], Object.values(files).flat());
             if (dup) return res.status(409).json({ error: dup, problems: [dup] });
             const clean: Record<string, string> = {};
             for (const f of scheme.fields) if (f.type !== 'file' && answers[f.id] !== undefined) clean[f.id] = String(answers[f.id]).trim();
