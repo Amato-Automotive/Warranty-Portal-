@@ -8,6 +8,9 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { points, shortDay, stampDay, type SellMoreMonth, type StoreSellMore } from "@/lib/sellMore";
 import { BuyMoreView } from "./BuyMoreView";
+import { Card, SchemeTabs } from "./schemeUi";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { ThailandCard } from "./ThailandCard";
 
 /**
  * Sell More Earn More for a franchise. First it chooses an option, once, with
@@ -23,8 +26,8 @@ type T = (en: string, hi: string) => string;
 export const terms = (tr: T, option: "sell_more" | "buy_more") => option === "buy_more" ? [
     tr("Program period: 1 Nov 2026 to 31 Mar 2027.", "प्रोग्राम अवधि: 1 नवंबर 2026 से 31 मार्च 2027।"),
     tr("A franchise can choose only one option: Sell More or Buy More. Once chosen, it can't be changed.", "फ्रैंचाइज़ी केवल एक विकल्प चुन सकती है: Sell More या Buy More। एक बार चुनने के बाद इसे बदला नहीं जा सकता।"),
-    tr("Offer 1: buy any 12 seat cover sets and get 1 set of 2-row Amaze free.", "ऑफ़र 1: कोई भी 12 सीट कवर सेट खरीदें और 1 सेट 2-रो Amaze मुफ़्त पाएँ।"),
-    tr("Offer 2: buy 4 Velora, 1 Doble, 1 Signature and 1 Emporio, 7 sets in total, and get 1 set of 2-row Amaze free.", "ऑफ़र 2: 4 Velora, 1 Doble, 1 Signature और 1 Emporio, कुल 7 सेट खरीदें और 1 सेट 2-रो Amaze मुफ़्त पाएँ।"),
+    tr("Premium mix 7 + 1: buy 4 Velora, 1 Doble, 1 Signature and 1 Emporio, 7 sets in total, and get 1 set of 2-row Amaze free. A costlier set can fill a cheaper place: Emporio, then Signature, then Doble, then Velora.", "प्रीमियम मिक्स 7 + 1: 4 Velora, 1 Doble, 1 Signature और 1 Emporio, कुल 7 सेट खरीदें और 1 सेट 2-रो Amaze मुफ़्त पाएँ। महँगा सेट सस्ते की जगह गिना जा सकता है: पहले Emporio, फिर Signature, फिर Doble, फिर Velora।"),
+    tr("Any 12 + 1: buy any 12 seat cover sets and get 1 set of 2-row Amaze free. A set counts only once, for one offer.", "कोई भी 12 + 1: कोई भी 12 सीट कवर सेट खरीदें और 1 सेट 2-रो Amaze मुफ़्त पाएँ। हर सेट एक ही ऑफ़र में, एक बार गिना जाता है।"),
     tr("Add your invoices on this page. Only sets on invoices approved by head office count.", "अपने इनवॉइस इसी पेज पर जोड़ें। हेड ऑफिस से मंज़ूर इनवॉइस के सेट ही गिने जाएँगे।"),
     tr("Redeem from this page when you have enough sets. When head office approves, those sets are used and the rest carry forward.", "पूरे सेट होने पर इसी पेज से रिडीम करें। हेड ऑफिस की मंज़ूरी पर वे सेट इस्तेमाल हो जाएँगे और बाकी आगे जुड़ेंगे।"),
     tr("No point system and no slabs.", "कोई पॉइंट सिस्टम और स्लैब नहीं।"),
@@ -50,7 +53,7 @@ export function Banner({ url, title, small }: { url: string; title: string; smal
     return (
         <>
             <button type="button" onClick={() => setOpen(true)} aria-label={t("See full poster")}
-                className={cn("group relative block w-full overflow-hidden bg-slate-100", small ? "h-36 rounded-2xl" : "h-44 rounded-3xl sm:h-64")}>
+                className={cn("group relative block w-full overflow-hidden bg-slate-100", small ? "h-36 rounded-2xl" : "h-44 rounded-2xl sm:h-64")}>
                 <img src={url} alt="" className="h-full w-full object-cover object-top" />
                 <span className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-black/65 px-3 py-1 text-xs font-medium text-white group-hover:bg-black/80">
                     <Maximize2 className="h-3.5 w-3.5" /> {t("See full poster")}
@@ -97,7 +100,7 @@ function ChooseOption({ scheme, only, reload }: { scheme: SellMoreScheme; only: 
     return (
         <>
             <div className={cn("grid gap-4", !only && "md:grid-cols-2")}>
-                {!only && <section className="flex flex-col gap-4 rounded-3xl border-2 border-orange-300 bg-white p-5 sm:p-6">
+                {!only && <section className="flex flex-col gap-4 rounded-2xl border-2 border-orange-300 bg-white p-5 sm:p-6">
                     {scheme.settings?.option_banners?.option1 && <Banner small url={scheme.settings.option_banners.option1} title="Sell More Earn More" />}
                     <div className="flex items-center gap-3">
                         <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-100 text-orange-700"><Trophy className="h-6 w-6" /></span>
@@ -116,7 +119,7 @@ function ChooseOption({ scheme, only, reload }: { scheme: SellMoreScheme; only: 
                     </Button>
                 </section>}
 
-                <section className="flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-5 sm:p-6">
+                <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
                     {scheme.settings?.option_banners?.option2 && <Banner small url={scheme.settings.option_banners.option2} title="Buy More Get More" />}
                     <div className="flex items-center gap-3">
                         <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-100 text-blue-700"><ShoppingCart className="h-6 w-6" /></span>
@@ -145,6 +148,13 @@ function ChooseOption({ scheme, only, reload }: { scheme: SellMoreScheme; only: 
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                         {tr("You can choose only one option. Once you confirm, you can't change it.", "आप केवल एक विकल्प चुन सकते हैं। पुष्टि के बाद इसे बदला नहीं जा सकता।")}
                     </p>}
+                    {choosing === "buy_more" && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                        <p className="flex gap-2 font-bold"><Gift className="mt-0.5 h-4 w-4 shrink-0" />{tr("You get FOC 2-row Amaze seat covers", "आपको FOC 2-रो Amaze सीट कवर मिलेंगे")}</p>
+                        <ul className="mt-1.5 space-y-1 pl-6">
+                            <li>{tr("Premium mix of 7 sets: 1 set FOC", "प्रीमियम मिक्स के 7 सेट: 1 सेट FOC")}</li>
+                            <li>{tr("Any 12 sets: 1 set FOC", "कोई भी 12 सेट: 1 सेट FOC")}</li>
+                        </ul>
+                    </div>}
                     <div>
                         <h3 className="mb-2 text-sm font-extrabold text-slate-900">{tr("Terms and conditions", "नियम और शर्तें")}</h3>
                         <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-700">
@@ -206,7 +216,7 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
     return (
         <>
             {month && (
-                <section className="flex flex-col gap-5 rounded-3xl bg-slate-900 p-6 text-white sm:flex-row sm:items-center sm:justify-between sm:p-8">
+                <section className="flex flex-col gap-5 rounded-2xl bg-slate-900 p-6 text-white sm:flex-row sm:items-center sm:justify-between sm:p-8">
                     <div>
                         <p className="text-sm font-semibold text-slate-300">{boosted ? `${month.category!.name} ${tr("points", "पॉइंट")}` : tr("Points earned", "मिले पॉइंट")} · {month.label}</p>
                         <p className="mt-1 text-6xl font-black leading-none tabular-nums text-orange-300">{points(month.category_points)}</p>
@@ -260,7 +270,7 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
                 </section>
             )}
 
-            <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-5">
+            <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h2 className="text-base font-extrabold text-slate-900">{t("Month by month")}</h2>
                     <p className="text-sm text-slate-600">{tr("All months", "सभी महीने")}: <b className="tabular-nums text-slate-900">{points(categoryTotal)}</b> {tr("points", "पॉइंट")}
@@ -284,7 +294,7 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
 
             {month && (
                 <div className="grid items-start gap-4 md:grid-cols-2">
-                    <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-5">
+                    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
                         <h2 className="text-base font-extrabold text-slate-900">{tr("What earned it", "किससे मिले")} · {month.label}</h2>
                         <table className="w-full text-sm">
                             <thead>
@@ -307,7 +317,7 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
                             </tbody>
                         </table>
                     </section>
-                    <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-5">
+                    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
                         <h2 className="text-base font-extrabold text-slate-900">{tr("Day by day", "दिन के हिसाब से")} · {month.label}</h2>
                         {month.days.length ? (
                             <table className="w-full text-sm">
@@ -334,23 +344,6 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
                     </section>
                 </div>
             )}
-
-            <section className="rounded-3xl border border-slate-200 bg-white p-5 text-sm leading-6 text-slate-700">
-                <h2 className="mb-3 text-base font-extrabold text-slate-900">Important Terms &amp; Conditions</h2>
-                <ol className="list-decimal space-y-1.5 pl-5">
-                    <li>All points will be calculated monthly only.</li>
-                    <li>Points will not be carried forward to the next month.</li>
-                    <li>{month?.target ? `If monthly achievement is below ${points(month.target)} points, no reward will be applicable.` : "If monthly achievement is below the monthly target points, no reward will be applicable."}</li>
-                    <li>Additional FOC rewards will be given for every complete 6 points earned above the monthly target.</li>
-                    <li>Rewards will be calculated and claimed on a monthly basis only.</li>
-                </ol>
-                <div className="mt-4 space-y-1">
-                    <p><b>Program Validity:</b> 1st November 2026 to 31st March 2027</p>
-                    <p className="mt-3 font-bold text-slate-900">Sell More, Earn More!</p>
-                    <p>Wishing you great success and higher sales!</p>
-                    <p className="pt-2">Thanks &amp; Regards,<br />Team AFAC</p>
-                </div>
-            </section>
 
             <Dialog open={asking} onOpenChange={v => !sending && setAsking(v)}>
                 <DialogContent className="max-w-[calc(100%-2rem)] rounded-2xl sm:max-w-md">
@@ -381,31 +374,76 @@ export function SellMoreView({ scheme, data, onBack, onRefresh }: {
     const { t, tr, locale } = useLanguage();
     const [refreshing, setRefreshing] = useState(false);
     const optionBanner = data.option === "buy_more" ? scheme.settings?.option_banners?.option2 : scheme.settings?.option_banners?.option1;
+    const poster = (data.option && optionBanner) || scheme.banner_url;
+    const started = data.months.filter(m => !m.future);
+    const rules = (
+        <div className="space-y-4">
+            {poster && <Banner url={poster} title={scheme.title} />}
+            {data.option === "buy_more" ? (
+                <Card title={tr("Terms and conditions", "नियम और शर्तें")}>
+                    <ol className="list-decimal space-y-2 pl-5 text-sm leading-6 text-slate-700">{terms(tr, "buy_more").filter((_, i) => !data.only_option || i !== 1).map(line => <li key={line}>{line}</li>)}</ol>
+                    {scheme.terms && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{scheme.terms}</p>}
+                </Card>
+            ) : <SellMoreRules target={started[started.length - 1]?.target ?? null} />}
+        </div>
+    );
     return (
-        <div className="mx-auto max-w-4xl space-y-5 pb-8">
-            <div className="flex items-center justify-between gap-2">
-                <button type="button" onClick={onBack} className="flex h-10 items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-orange-600"><ArrowLeft className="h-4 w-4" /> {t("All schemes")}</button>
-                <Button variant="outline" size="icon" disabled={refreshing} aria-label={t("Refresh")} onClick={() => { setRefreshing(true); onRefresh().finally(() => setRefreshing(false)); }}>
+        <div className="mx-auto max-w-5xl space-y-4 pb-8">
+            <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <button type="button" onClick={onBack} className="flex h-9 items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-orange-600"><ArrowLeft className="h-4 w-4" /> {t("All schemes")}</button>
+                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">{scheme.title}</h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                        {data.option ? (data.option === "buy_more" ? "Buy More Get More" : "Sell More Earn More") : data.only_option ? "Buy More Get More" : tr("Two options. Choose one.", "दो विकल्प। एक चुनें।")}
+                        {" · "}{tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}
+                    </p>
+                </div>
+                <Button variant="outline" size="icon" className="shrink-0" disabled={refreshing} aria-label={t("Refresh")} onClick={() => { setRefreshing(true); onRefresh().finally(() => setRefreshing(false)); }}>
                     <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
                 </Button>
             </div>
-            <div>
-                <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-orange-700">{tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}</p>
-                <h1 className="mt-1 text-2xl font-black text-slate-900 sm:text-4xl">{scheme.title}</h1>
-                <p className="mt-1 text-sm text-slate-600">
-                    {data.option
-                        ? `${tr("Your option", "आपका विकल्प")}: ${data.option === "buy_more" ? "Buy More Get More" : "Sell More Earn More"}${data.opted_at ? ` · ${tr("chosen on", "चुना")} ${stampDay(data.opted_at, locale)}` : ""}`
-                        : data.only_option ? "Buy More Get More" : tr("Two options. Choose one.", "दो विकल्प। एक चुनें।")}
-                </p>
-            </div>
-            {data.option
-                ? (optionBanner || scheme.banner_url) && <Banner url={(optionBanner || scheme.banner_url)!} title={scheme.title} />
-                : scheme.banner_url && <Banner url={scheme.banner_url} title={scheme.title} />}
-            {data.option === "buy_more" && data.buy_more
-                ? <BuyMoreView schemeId={scheme.id} data={data.buy_more} reload={onRefresh} />
-                : data.option
-                ? <Earned schemeId={scheme.id} data={data} reload={onRefresh} />
-                : <ChooseOption scheme={scheme} only={Boolean(data.only_option)} reload={onRefresh} />}
+            {data.option === "buy_more" && data.buy_more ? (
+                <BuyMoreView schemeId={scheme.id} data={data.buy_more} thailand={data.thailand} rules={rules} reload={onRefresh} />
+            ) : data.option ? (
+                <Tabs defaultValue="points">
+                    <SchemeTabs tabs={[
+                        { id: "points", label: tr("My points", "मेरे पॉइंट") },
+                        ...(data.thailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: data.thailand.left > 0 }] : []),
+                        { id: "rules", label: tr("Rules", "नियम") },
+                    ]} />
+                    <TabsContent value="points" className="mt-5 space-y-4"><Earned schemeId={scheme.id} data={data} reload={onRefresh} /></TabsContent>
+                    {data.thailand && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={scheme.id} data={data.thailand} reload={onRefresh} /></TabsContent>}
+                    <TabsContent value="rules" className="mt-5">{rules}</TabsContent>
+                </Tabs>
+            ) : (
+                <>
+                    {scheme.banner_url && <Banner url={scheme.banner_url} title={scheme.title} />}
+                    <ChooseOption scheme={scheme} only={Boolean(data.only_option)} reload={onRefresh} />
+                    {data.thailand && <ThailandCard schemeId={scheme.id} data={data.thailand} reload={onRefresh} />}
+                </>
+            )}
         </div>
+    );
+}
+
+/** Option 1's terms; the target in them is the running month's. */
+function SellMoreRules({ target }: { target: number | null }) {
+    return (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-6 text-slate-700">
+            <h2 className="mb-3 text-base font-extrabold text-slate-900">Important Terms &amp; Conditions</h2>
+            <ol className="list-decimal space-y-1.5 pl-5">
+                <li>All points will be calculated monthly only.</li>
+                <li>Points will not be carried forward to the next month.</li>
+                <li>{target ? `If monthly achievement is below ${points(target)} points, no reward will be applicable.` : "If monthly achievement is below the monthly target points, no reward will be applicable."}</li>
+                <li>Additional FOC rewards will be given for every complete 6 points earned above the monthly target.</li>
+                <li>Rewards will be calculated and claimed on a monthly basis only.</li>
+            </ol>
+            <div className="mt-4 space-y-1">
+                <p><b>Program Validity:</b> 1st November 2026 to 31st March 2027</p>
+                <p className="mt-3 font-bold text-slate-900">Sell More, Earn More!</p>
+                <p>Wishing you great success and higher sales!</p>
+                <p className="pt-2">Thanks &amp; Regards,<br />Team AFAC</p>
+            </div>
+        </section>
     );
 }

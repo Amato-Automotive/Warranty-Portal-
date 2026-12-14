@@ -3,6 +3,7 @@ import {
     SELL_MORE_ID, SELL_MORE_PROGRAM, rewardSlab, eligibility, subtractSets, addSets, setsTotal, noSets, readSets, invoiceProblems, readPick, pickProblem, setsForPick,
     type Sets,
 } from "../../../server/src/services/sellMoreEarnMore";
+import { thailandClaimProblem, thailandStanding } from "../../../server/src/services/thailandScheme";
 import { istDay, iso } from "./seed";
 
 /**
@@ -27,6 +28,8 @@ export interface SellMoreState {
     rewards: { status: "requested" | "sent"; note: string | null; requested_at: string; sent_at: string | null }[];
     invoices: any[];
     freeSets: any[];
+    /** Reward choices in the Thailand scheme; missing in a practice store saved before it. */
+    thailand?: any[];
 }
 
 export const seedSellMore = (): SellMoreState => ({ option: null, opted_at: null, rewards: [], invoices: [], freeSets: [] });
@@ -67,6 +70,18 @@ function buyMore(s: SellMoreState) {
     };
 }
 
+/** The Thailand scheme in the practice store: one approved invoice of 24 Sportz and 36 other sets, so two qualifications. */
+export function thailandView(claims: any[]) {
+    const sets = { sportz: 24, any: 36 };
+    return {
+        ...thailandStanding(sets, claims), claims,
+        invoices: [{
+            id: "thai-1", invoice_no: "INV-2031", invoice_date: "2026-11-24", status: "approved", review_note: null, created_at: "2026-11-24T06:30:00.000Z",
+            files: [{ name: "INV-2031.pdf", url: `${window.location.origin}/images/training/invoice.svg` }], thailand_sets: sets,
+        }],
+    };
+}
+
 /** Option 1 as the store sees it: this month's points against a target, and the reward ladder. */
 function months(s: SellMoreState) {
     const { today } = programDates();
@@ -102,7 +117,7 @@ export function storeSellMore(s: SellMoreState, onlyBuyMore: boolean) {
         const m = months(s);
         return { ...base, total: m[0].points, warranties: m[0].warranties, months: m };
     }
-    return { ...base, total: 0, warranties: 0, months: [], buy_more: s.option === "buy_more" ? buyMore(s) : null };
+    return { ...base, total: 0, warranties: 0, months: [], buy_more: s.option === "buy_more" ? buyMore(s) : null, thailand: s.option === "buy_more" ? thailandView(s.thailand ?? []) : null };
 }
 
 export function sellMoreCard(s: SellMoreState, onlyBuyMore: boolean) {
@@ -184,6 +199,17 @@ export function registerSellMoreRoutes(on: On, S: any, d: Deps) {
             status: "pending", review_note: null, reviewed_at: null, created_at: iso(d.now()),
         });
         return { success: true, message: "Sent for approval. In the live portal head office reviews it." };
+    });
+
+    on("POST", "/schemes/:id/thailand/claims", ({ p, body }: any) => {
+        check(p[0]);
+        const s = mine();
+        if (s.option !== "buy_more") d.fail(400, "You have no Thailand invoices");
+        const now = thailandView(s.thailand ?? []);
+        const problem = thailandClaimProblem(now, body.trips, body.qualifications);
+        if (problem) d.fail(400, problem);
+        s.thailand = [{ id: `th-${d.nextId()}`, status: "requested", qualifications: now.left, trips: body.trips, amaze: now.amaze_left, note: null, requested_at: iso(d.now()), reviewed_at: null }, ...(s.thailand ?? [])];
+        return { success: true };
     });
 
     on("POST", "/schemes/:id/claims", ({ p, body }: any) => {

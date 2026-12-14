@@ -3,42 +3,44 @@ import { MessageSquareHeart } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import api from "@/lib/api";
+import type { FeedbackSide } from "@/lib/feedback";
 
 interface Reminder { every: "login" | "day"; title: string; message: string; button: string }
 
 /* When the reminder was last shown, so "once a day" waits for tomorrow and
    "every login" waits for the next sign-in. Kept in the browser only. */
+const keyOf = (key: string, side: FeedbackSide) => (side === "distributor" ? `${key}.distributor` : key);
 const DAY_KEY = "feedback.reminder.shownOn";
 const SESSION_KEY = "feedback.reminder.shownThisLogin";
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
-const alreadyShown = (every: Reminder["every"]) => {
+const alreadyShown = (every: Reminder["every"], side: FeedbackSide) => {
     try {
-        return every === "day" ? localStorage.getItem(DAY_KEY) === todayIst() : sessionStorage.getItem(SESSION_KEY) === "1";
+        return every === "day" ? localStorage.getItem(keyOf(DAY_KEY, side)) === todayIst() : sessionStorage.getItem(keyOf(SESSION_KEY, side)) === "1";
     } catch { return false; }
 };
-const markShown = () => {
-    try { localStorage.setItem(DAY_KEY, todayIst()); sessionStorage.setItem(SESSION_KEY, "1"); } catch { /* not kept */ }
+const markShown = (side: FeedbackSide) => {
+    try { localStorage.setItem(keyOf(DAY_KEY, side), todayIst()); sessionStorage.setItem(keyOf(SESSION_KEY, side), "1"); } catch { /* not kept */ }
 };
 
 /**
- * The monthly feedback reminder for a store that has not filled it. What it
+ * The monthly feedback reminder for a store or distributor that has not filled it. What it
  * says, between which days, and how often are the admin's (Review & Feedback
  * → Reminder); the server decides whether it is due. It waits for any other
  * pop-up on the page to close first.
  */
-export function FeedbackReminder({ onFill }: { onFill: () => void }) {
+export function FeedbackReminder({ side = "franchise", onFill }: { side?: FeedbackSide; onFill: () => void }) {
     const [reminder, setReminder] = useState<Reminder | null>(null);
     const [open, setOpen] = useState(false);
 
     useEffect(() => {
         let alive = true;
-        api.get("/feedback/current").then(r => {
+        api.get("/feedback/current", { params: { side } }).then(r => {
             const rem: Reminder | null = r.data.data?.reminder ?? null;
-            if (alive && rem && !alreadyShown(rem.every)) setReminder(rem);
+            if (alive && rem && !alreadyShown(rem.every, side)) setReminder(rem);
         }).catch(() => { /* no reminder */ });
         return () => { alive = false; };
-    }, []);
+    }, [side]);
 
     // Open once no other dialog is on screen.
     useEffect(() => {
@@ -46,12 +48,12 @@ export function FeedbackReminder({ onFill }: { onFill: () => void }) {
         const t = window.setInterval(() => {
             if (!document.querySelector('[role="dialog"]')) {
                 window.clearInterval(t);
-                markShown();
+                markShown(side);
                 setOpen(true);
             }
         }, 1500);
         return () => window.clearInterval(t);
-    }, [reminder]);
+    }, [reminder, side]);
 
     if (!reminder) return null;
     return (

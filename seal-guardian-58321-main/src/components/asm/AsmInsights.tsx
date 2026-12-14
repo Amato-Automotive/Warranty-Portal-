@@ -116,8 +116,8 @@ type OtherRow = { store_id: string; store_name: string; city: string | null; ran
 type OtherScheme = { id: string; title: string; status: "published" | "ended"; starts_on: string | null; ends_on: string | null; stores_ranked: number; joined: number; entries_waiting: number; rows: OtherRow[]; not_started: { store_id: string; store_name: string; city: string | null }[] };
 type Schemes = { program: { title: string; live: boolean; starts_on: string | null; ends_on: string | null } | null; month: { key: string; label: string } | null; sell_more: SellRow[]; buy_more: BuyRow[]; invoices: Invoice[]; others?: OtherScheme[] };
 
-/** "Offer 1 × 2 · Offer 2 × 1". */
-const pickText = (p: Pick) => [p.offer1 && `Offer 1 × ${p.offer1}`, p.offer2 && `Offer 2 × ${p.offer2}`].filter(Boolean).join(" · ");
+/** "7+1 × 2 · 12+1 × 1". */
+const pickText = (p: Pick) => [p.offer2 && `7+1 × ${p.offer2}`, p.offer1 && `12+1 × ${p.offer1}`].filter(Boolean).join(" · ");
 const KIND_LABEL: Record<keyof Kinds, string> = { velora: "Velora", doble: "Doble", signature: "Signature", emporio: "Emporio", other: "Any other" };
 const kindsText = (k: Kinds) => (Object.keys(KIND_LABEL) as (keyof Kinds)[]).filter(x => k[x]).map(x => `${KIND_LABEL[x]} × ${k[x]}`).join(", ");
 
@@ -323,7 +323,7 @@ export function AsmSchemes() {
 
             {tab === "buy" && (
                 <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
-                    <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">Option 2: seat-cover sets bought (approved invoices) count towards free sets. Offer 1: any 12 sets. Offer 2: 4 Velora, 1 Doble, 1 Signature, 1 Emporio.</p>
+                    <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">Option 2: seat-cover sets bought (approved invoices) count towards free sets. 7+1: 4 Velora, 1 Doble, 1 Signature, 1 Emporio; a costlier set can fill a cheaper place. 12+1: any 12 of the sets left.</p>
                     <table className="w-full text-sm">
                         <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-4 py-2">Store</th><th className="px-3 py-2 text-right">Sets approved</th><th className="px-3 py-2 text-right">Available</th><th className="px-3 py-2 text-right">Waiting</th><th className="px-3 py-2">Free sets ready</th><th className="px-3 py-2 text-right">Free sets got</th></tr></thead>
                         <tbody className="divide-y divide-slate-100">

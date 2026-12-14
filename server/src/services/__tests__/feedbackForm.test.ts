@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFeedback, feedbackProblem, validateAnswers, reminderDue, summarize, monthOf, formState, inAudience, DEFAULT_FEEDBACK } from '../feedbackForm.js';
+import { readFeedback, feedbackProblem, validateAnswers, reminderDue, summarize, monthOf, formState, inAudience, withPortalAndDistributors, PORTAL_QUESTION, DEFAULT_FEEDBACK } from '../feedbackForm.js';
 
 const form = readFeedback({
     enabled: true,
@@ -116,4 +116,32 @@ test('summary: averages, yes/no, choices, NPS and comments', () => {
     assert.deepEqual(by('support_was').counts, { Good: 2, Average: 0, Poor: 1 });
     assert.equal(by('how_likely_to_recommend_us').nps, 33);
     assert.deepEqual(by('what_should_we_improve').texts, [{ store: 'A', text: 'Faster delivery' }, { store: 'C', text: 'More stock' }]);
+});
+
+test('distributors: only when the admin turns them on, whatever the franchises are narrowed to', () => {
+    const d = { id: 'd1', state: 'Punjab', allowed_brands: 'AC', distributor: true };
+    const off = readFeedback({ ...form, audience: { mode: 'all' } });
+    assert.equal(off.audience.distributors, false, 'a form saved before this stays with the franchises');
+    assert.equal(formState(off, new Date(), d).why, 'not_for_you');
+    assert.equal(reminderDue(off, false, new Date(), d), false);
+    const on = readFeedback({ ...form, audience: { mode: 'filter', brands: ['AF'], states: ['Goa'], distributors: true } });
+    assert.equal(formState(on, new Date(), d).open, true);
+    assert.equal(inAudience(on.audience, { id: 's1', state: 'Punjab', allowed_brands: 'AF' }), false, 'the franchises stay narrowed');
+});
+
+test('the portal question goes after the ratings, once, and the form opens to distributors', () => {
+    const live = readFeedback({
+        enabled: true, audience: { mode: 'filter', brands: ['AC', 'AF'] }, intro: 'It helps us support your store better.',
+        questions: [{ id: 'a', label: 'A', type: 'scale' }, { id: 'b', label: 'B', type: 'scale' }, { id: 'c', label: 'C', type: 'single', options: ['x', 'y'] }],
+    });
+    const next = withPortalAndDistributors(live);
+    assert.deepEqual(next.questions.map(q => q.id), ['a', 'b', 'portal', 'c']);
+    assert.equal(next.audience.distributors, true);
+    assert.deepEqual(next.audience.brands, ['AC', 'AF']);
+    assert.equal(next.enabled, true);
+    assert.equal(next.intro, 'It helps us support you better.');
+    assert.deepEqual(withPortalAndDistributors(next), next, 'running it again changes nothing');
+    assert.deepEqual(readFeedback(next), next, 'it is stored as it is read');
+    assert.match((validateAnswers({ a: 5, b: 5, c: 'x' }, next) as any).error, /Portal.*required/);
+    assert.equal(PORTAL_QUESTION.scale_max, 10);
 });

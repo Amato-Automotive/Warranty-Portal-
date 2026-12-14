@@ -72,6 +72,7 @@ const FranchiseDashboard = () => {
     const { fullHistory } = useNotifications();
     const { tr } = useLanguage();
     const { isDistributor, isFranchise, loadingProfile, isBoth, partnerSide, choosePartnerSide, vendorProfile } = useB2BCart();
+    const feedbackSide = isDistributor && !isFranchise ? 'distributor' : 'franchise';
     const distributorScheme = useDistributorHasScheme(isDistributor && !isFranchise);
     const context = useOutletContext<DashboardContext>();
     const [localActiveModule, setLocalActiveModule] = useState<FmsModule>('home');
@@ -88,7 +89,7 @@ const FranchiseDashboard = () => {
     const filteredMenuGroups = menuGroups.map(group => {
         if (isDistributor && !isFranchise) {
             const filteredItems = group.items.filter(item => {
-                const franchiseOnly = ['old-warranties', 'leads', 'register', 'manpower', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets', 'feedback'];
+                const franchiseOnly = ['old-warranties', 'leads', 'register', 'manpower', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets'];
                 return !franchiseOnly.includes(item.id);
             });
             return { ...group, items: filteredItems };
@@ -885,7 +886,7 @@ const FranchiseDashboard = () => {
                 return (
                     <div className="-mt-8 md:-mt-14">
                         {isDistributor
-                            ? <DistributorBuyMore><FranchiseSchemes key={openSchemeId ?? 'all'} initialOpenId={openSchemeId} /></DistributorBuyMore>
+                            ? <DistributorBuyMore openOther={openSchemeId}><FranchiseSchemes key={openSchemeId ?? 'all'} initialOpenId={openSchemeId} /></DistributorBuyMore>
                             : <FranchiseSchemes key={openSchemeId ?? 'all'} initialOpenId={openSchemeId} />}
                     </div>
                 );
@@ -910,7 +911,7 @@ const FranchiseDashboard = () => {
                     </div>
                 );
             case 'feedback':
-                return <FeedbackModule />;
+                return <FeedbackModule key={feedbackSide} side={feedbackSide} />;
             case 'franchise-forms':
                 return <FranchiseFormsModule />;
             case 'ecatalogue':
@@ -1025,8 +1026,8 @@ const FranchiseDashboard = () => {
         <div className="flex h-screen bg-[#fffaf5]">
             {/* One-time-per-login notice pointing franchises at the new Claim Process */}
             <ClaimProcessAnnouncement onView={() => setActiveModule('claim-process')} />
-            {/* The monthly feedback reminder, when the admin has it on and this store has not filled it. */}
-            {isFranchise && <FeedbackReminder onFill={() => setActiveModule('feedback')} />}
+            {/* The monthly feedback reminder, when the admin has it on and this store or distributor has not filled it. */}
+            {!loadingProfile && (isFranchise || isDistributor) && <FeedbackReminder key={feedbackSide} side={feedbackSide} onFill={() => setActiveModule('feedback')} />}
 
             <DashboardSidebar
                 activeModule={activeModule}

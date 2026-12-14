@@ -213,16 +213,17 @@ export function seedAsm(S: any) {
 
     /* Monthly review & feedback: three stores answered this month. */
     const fbMonth = istDay(now).slice(0, 7);
-    const answer = (stars: number, nps: number, stock: boolean, note: string) => [
+    const answer = (stars: number, nps: number, portal: number, stock: boolean, note: string) => [
         { qid: "rating", label: "How was the support from head office this month?", type: "rating", value: stars },
         { qid: "nps", label: "How likely are you to recommend Autoform to another store?", type: "nps", value: nps },
+        { qid: "portal", label: "Portal", type: "scale", value: portal },
         { qid: "stock", label: "Did you get your stock on time?", type: "yesno", value: stock },
         { qid: "suggestion", label: "Any suggestion/Feedback ?", type: "textarea", value: note },
     ];
     const feedback = [
-        { id: "tr-fb-1", store_id: sad.id, month: fbMonth, submitted: istDay(now - 2 * DAY), answers: answer(5, 9, true, "New designs are selling well. Please add more Velora colours.") },
-        { id: "tr-fb-2", store_id: rca.id, month: fbMonth, submitted: istDay(now - 4 * DAY), answers: answer(3, 7, false, "Mats came late twice this month.") },
-        { id: "tr-fb-3", store_id: STORES[0].id, month: fbMonth, submitted: istDay(now - 5 * DAY), answers: answer(4, 8, true, "") },
+        { id: "tr-fb-1", store_id: sad.id, month: fbMonth, submitted: istDay(now - 2 * DAY), answers: answer(5, 9, 9, true, "New designs are selling well. Please add more Velora colours.") },
+        { id: "tr-fb-2", store_id: rca.id, month: fbMonth, submitted: istDay(now - 4 * DAY), answers: answer(3, 7, 7, false, "Mats came late twice this month.") },
+        { id: "tr-fb-3", store_id: STORES[0].id, month: fbMonth, submitted: istDay(now - 5 * DAY), answers: answer(4, 8, 8, true, "") },
     ];
 
     /* Buy More (Option 2) and Sell More (Option 1). */
@@ -270,7 +271,7 @@ export function seedAsm(S: any) {
 
     /* Franchise enquiries given to the ASM. */
     const enquiry = (id: number, ago: number, name: string, mobile: string, pincode: string, location: string, status: string, extra: any = {}) => ({
-        id: String(id), enquiry_no: `FE-TR-${id}`, source: "website", name, mobile, email: `${name.split(" ")[0].toLowerCase()}@example.com`, pincode, location,
+        id: String(id), enquiry_no: `FE-TR-${id}`, source: "website", name, mobile, email: `${name.split(" ")[0].toLowerCase()}@example.com`, city: location.split(", ")[0], state: location.split(", ")[1], pincode, location,
         store_name: null, store_area: null, category: "4-Wheeler", site_status: "New", received_at: iso(now - ago * DAY), asm_id: "tr-asm", asm_name: "Practice ASM",
         asm_by: "Pincode", admin_only: false, status, applied_brand: null, filled_by: null, filled_at: null, form_sent_at: null, updated_at: iso(now - ago * DAY),
         application: null, assessment: null, history: [{ at: iso(now - ago * DAY), what: "Received from the website", from: "website", asm: "Practice ASM", pincode, ok: true }],
@@ -381,7 +382,7 @@ export function registerAsmRoutes(on: On, S: any, d: Deps) {
             const asked = claims.find((c: any) => c.status === "requested");
             return {
                 store_id: s.id, store_name: s.name, city: s.city, distributors: ["Practice Distributors"], approved_sets: setsTotal(approved), available_sets: e.total,
-                offer1: e.offer1, offer2_ready: e.offer2_ready, ready: e.offer1.ready || e.offer2_ready, offer1_count: e.offer1.count, offer2_count: e.offer2_count,
+                offer1: e.offer1, offer2_ready: e.offer2_ready, ready: e.offer1.ready || e.offer2_ready, offer1_count: e.split.twelve, offer2_count: e.split.mixes,
                 asked: asked ? asked.pick : null, free_sets: claims.filter((c: any) => c.status !== "rejected").reduce((n: number, c: any) => n + c.offer1_qty + c.offer2_qty, 0),
                 waiting_sets: mine.filter((i: any) => i.status === "pending").reduce((n: number, i: any) => n + setsTotal(i.sets), 0), requests: claims.filter((c: any) => c.status === "requested").length,
             };
@@ -741,11 +742,12 @@ export function registerAsmRoutes(on: On, S: any, d: Deps) {
         const mobile = String(body.mobile ?? "").replace(/\D/g, "").slice(-10);
         if (!String(body.name ?? "").trim()) d.fail(400, "Enter the name");
         if (mobile.length !== 10) d.fail(400, "Enter the 10-digit WhatsApp number");
-        if (!/^[1-9]\d{5}$/.test(String(body.pincode ?? ""))) d.fail(400, "Enter the 6-digit pincode");
+        if (!body.state) d.fail(400, "Pick the state");
+        if (!String(body.city ?? "").trim()) d.fail(400, "Enter the city");
         if (A.enquiries.some((e: any) => e.mobile === mobile)) d.fail(400, "An enquiry from this number is already there.");
         const id = String(52 + A.enquiries.filter((e: any) => Number(e.id) >= 52).length);
         const e = {
-            id, enquiry_no: `FE-TR-${id}`, source: "manual", name: String(body.name).trim(), mobile, email: body.email || null, pincode: body.pincode, location: `${STATE}`,
+            id, enquiry_no: `FE-TR-${id}`, source: "manual", name: String(body.name).trim(), mobile, email: body.email || null, city: String(body.city).trim(), state: body.state, pincode: body.pincode || null, location: `${String(body.city).trim()}, ${body.state}`,
             store_name: body.store_name || null, store_area: body.store_area || null, category: body.category || null, site_status: null, received_at: iso(d.now()),
             asm_id: "tr-asm", asm_name: ASM_NAME(), asm_by: "Added by the ASM", admin_only: false, status: "new", applied_brand: null, filled_by: null, filled_at: null,
             form_sent_at: null, updated_at: iso(d.now()), application: null, assessment: null, history: [] as any[], filled_by_name: null, form_sent_by: null, form_link: null,

@@ -11,12 +11,12 @@ import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/Ap
 import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
 import {
     APPROACHES, AREA_POTENTIAL, FEE_STATUS, GO_AHEAD, LEGAL_AGREEMENT, REPUTATION, SHOP_CATEGORIES, STATUSES,
-    blankApplication, blankAssessment, historyText, sentBy, sourceLabel, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
+    blankApplication, blankAssessment, historyText, sentBy, placeText, sourceLabel, statusOf, toFields, when, type Enquiry, type EnquiryDetail,
 } from "@/lib/franchiseEnquiries";
 
 /**
  * The ASM's franchise enquiries (1 Dec 2026), phone first and in the look of
- * My Leads: the website's franchise leads of their pincodes. The ASM calls,
+ * My Leads: the website's franchise leads of their states. The ASM calls,
  * sends the application form on WhatsApp (or its link), or fills it for the
  * applicant, then adds their own assessment.
  */
@@ -47,7 +47,7 @@ export function AsmFranchiseEnquiries() {
     const shown = useMemo(() => {
         const t = q.trim().toLowerCase();
         return (list ?? []).filter(e => (!filter || e.status === filter)
-            && (!t || [e.name, e.mobile, e.store_name, e.location, e.pincode].some(v => String(v ?? "").toLowerCase().includes(t))));
+            && (!t || [e.name, e.mobile, e.store_name, e.location, e.city, e.state, e.pincode].some(v => String(v ?? "").toLowerCase().includes(t))));
     }, [list, filter, q]);
 
     if (openId) return <EnquiryView id={openId} onBack={() => { setOpenId(null); load(); }} />;
@@ -111,7 +111,7 @@ export function AsmFranchiseEnquiries() {
                                 <span className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-xl text-sm font-black text-white", avatarFor(e.id))}>{name.charAt(0).toUpperCase()}</span>
                                 <div className="min-w-0 flex-1">
                                     <p className="flex items-center gap-1 truncate text-[15px] font-bold text-slate-800"><span className="truncate">{name}</span>{e.applied_brand && <StoreTypeTag b={e.applied_brand} className="ml-0.5" />}</p>
-                                    <p className="mt-0.5 truncate text-xs text-slate-500">{[e.store_name, e.location?.split(",")[0], e.category === "2-Wheeler" ? "2W" : null].filter(Boolean).join(" · ")}</p>
+                                    <p className="mt-0.5 truncate text-xs text-slate-500">{[e.store_name, e.city || e.location?.split(",")[0], e.category === "2-Wheeler" ? "2W" : null].filter(Boolean).join(" · ")}</p>
                                     <p className="mt-1 flex items-center gap-2"><Pill s={e.status} small /><span className="text-[11px] font-semibold tabular-nums text-slate-400">{shortDay(e.received_at)}</span></p>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1.5" onClick={ev => ev.stopPropagation()}>
@@ -195,7 +195,7 @@ function EnquiryView({ id, onBack }: { id: string; onBack: () => void }) {
     const rows: { icon: typeof Phone; label: string; value: string | null }[] = [
         { icon: Phone, label: "Mobile", value: tail ? `+91 ${tail.slice(0, 5)} ${tail.slice(5)}` : d.mobile },
         { icon: Mail, label: "Email", value: d.email },
-        { icon: MapPin, label: "Place", value: d.location },
+        { icon: MapPin, label: "Place", value: placeText(d) },
         { icon: Hash, label: "Pincode", value: d.pincode },
         { icon: Store, label: "Store", value: d.store_name },
         { icon: Ruler, label: "Area", value: d.store_area ? `${d.store_area} sq ft` : null },

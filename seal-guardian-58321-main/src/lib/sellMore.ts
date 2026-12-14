@@ -1,4 +1,5 @@
 import { SET_KINDS, type SetKind, type Sets } from "./buyMoreReader";
+import { eligibility as standing } from "../../../server/src/services/sellMoreEarnMore";
 
 /** Sell More Earn More: this one scheme is hardcoded (see the server's services/sellMoreEarnMore.ts). */
 export const SELL_MORE_SCHEME_ID = "22dc9530-8c7e-4438-9230-4f7aa31d3e3d";
@@ -15,6 +16,8 @@ export interface StoreSellMore {
     option: "sell_more" | "buy_more" | null; opted_at: string | null;
     total: number; category_total?: number; warranties: number; months: SellMoreMonth[];
     buy_more?: StoreBuyMore | null;
+    /** The Thailand scheme, for a store with invoices in it. */
+    thailand?: StoreThailand | null;
     /* A distributor gets just this option, with no choice between the two. */
     only_option?: "buy_more" | null;
     assigned?: boolean;
@@ -26,29 +29,34 @@ export const SET_LABEL: Record<SetKind, string> = { velora: "Velora", doble: "Do
 
 export interface BuyEligibility {
     total: number;
-    /* have / more / ready: towards the first free set. count: free sets the sets make now; next_have: towards the one after (0–11). */
+    /* 12+1 on its own. have / more / ready: towards the first free set. count: free sets if all sets went to it; next_have: towards the one after (0–11). */
     offer1: { have: number; more: number; ready: boolean; count: number; next_have: number };
     offer2: { kind: Exclude<SetKind, "other">; have: number; need: number; more: number; next_have: number }[];
     offer2_ready: boolean;
-    /* Whole mixes the sets make now. */
+    /* Whole 7+1 mixes the sets make now, a costlier set filling a cheaper place. */
     offer2_count: number;
+    /* The free sets ready with no set counted twice: 7+1 first, then 12+1 from the sets left; the rest carries forward. */
+    split: { mixes: number; twelve: number; free: number; left: number; carry: Sets };
 }
-/** How many free sets of an offer a store can have now. */
-export const offerCount = (e: BuyEligibility, offer: Offer) => (offer === "offer1" ? e.offer1.count : e.offer2_count);
+/** "7+1 × 5 · 12+1 × 2": the free sets ready now, or "" for none. */
+export const readyText = (e: BuyEligibility) => pickShort({ offer1: e.split.twelve, offer2: e.split.mixes });
 /** "3 free sets" / "1 free set". */
 export const freeSets = (n: number) => `${n} free ${n === 1 ? "set" : "sets"}`;
 export type Offer = "offer1" | "offer2";
-export const OFFER_LABEL: Record<Offer, string> = { offer1: "Offer 1: Any 12 + 1 free", offer2: "Offer 2: Premium mix 7 + 1 free" };
+/* The offers go by what they are, not by number: the scheme's poster numbers them its own way. */
+export const OFFER_LABEL: Record<Offer, string> = { offer1: "Any 12 + 1 free", offer2: "Premium mix 7 + 1 free" };
 export interface BuyMoreInvoice {
     id: string; invoice_no: string; invoice_date: string; files: { name: string; url: string }[]; sets: Sets; read_sets: Sets | null;
     status: "pending" | "approved" | "rejected"; review_note: string | null; reviewed_at: string | null; created_at: string;
 }
 /** Free sets of each offer in one request. */
 export interface OfferPick { offer1: number; offer2: number }
-/** "Offer 1 × 2 + Offer 2 × 1", or the offer's full name when it is one of one offer. */
+/** "7+1 × 2 · 12+1 × 1". */
+export const pickShort = (p: OfferPick) => [p.offer2 && `7+1 × ${p.offer2}`, p.offer1 && `12+1 × ${p.offer1}`].filter(Boolean).join(" · ");
+/** The same, or the offer's full name when it is one of one offer. */
 export function pickLabel(p: OfferPick): string {
     if (p.offer1 + p.offer2 === 1) return OFFER_LABEL[p.offer1 ? "offer1" : "offer2"];
-    return [p.offer1 && `Offer 1 × ${p.offer1}`, p.offer2 && `Offer 2 × ${p.offer2}`].filter(Boolean).join(" + ");
+    return pickShort(p);
 }
 /** A request's pick, from its row; a row from before picks gave one of its offer. */
 export const pickOf = (c: { offer: Offer; offer1_qty?: number; offer2_qty?: number }): OfferPick =>
@@ -60,9 +68,47 @@ export interface StoreBuyMore {
     invoices: BuyMoreInvoice[]; approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number;
     waiting_sets: number; claims: FreeSet[]; products: string[];
 }
+/* ─── The Thailand scheme, as a store and its distributors see it ─────────── */
+export interface ThailandInvoiceRow {
+    id: string; invoice_no: string; invoice_date: string; status: "pending" | "approved" | "rejected"; review_note: string | null; created_at: string;
+    files: { name: string; url: string }[]; thailand_sets: { sportz: number; any: number } | null;
+}
+export interface ThailandReward { id: string; status: "requested" | "approved" | "rejected"; qualifications: number; trips: number; amaze: number; note: string | null; requested_at: string; reviewed_at: string | null }
+/** `left`, `trips_left` and `amaze_left`: what it has not chosen a reward for yet. */
+export interface StoreThailand {
+    sportz: number; any: number; option1: number; option2: number; qualifications: number; amaze: number;
+    left: number; trips_left: number; amaze_left: number; invoices: ThailandInvoiceRow[]; claims: ThailandReward[];
+}
+/** A reward request as head office sees it; `max_amaze` is the most the store's approved invoices allow for it. */
+export interface AdminThailandReward extends ThailandReward { store_id: string; store_name: string; store_code: string | null; city: string | null; reviewed_by_name: string | null; sportz: number; any: number; option1: number; option2: number; max_amaze: number }
+
 export interface AdminBuyMoreInvoice extends BuyMoreInvoice {
     /** A Thailand scheme invoice: the Sportz series and any other series sets head office counted. */
     thailand_sets?: { sportz: number; any: number } | null; store_id: string; store_name: string; city: string | null; added_by?: string | null; added_by_admin?: string | null }
+/** The fewest sets to a store's first FOC set, and which; null once one is ready. */
+export function closestReward(e: BuyEligibility, tr: (en: string, hi: string) => string): { more: number; text: string } | null {
+    if (e.split.free) return null;
+    const mix = e.offer2.reduce((n, r) => n + r.more, 0);
+    return e.offer1.more <= mix
+        ? { more: e.offer1.more, text: e.offer1.more === 1 ? tr("1 more set of any series", "किसी भी सीरीज़ का 1 सेट और") : tr(`${e.offer1.more} more sets of any series`, `किसी भी सीरीज़ के ${e.offer1.more} सेट और`) }
+        : { more: mix, text: `${e.offer2.filter(r => r.more).map(r => `${r.more} ${SET_LABEL[r.kind]}`).join(", ")} ${tr("more", "और")}` };
+}
+/** FOC sets from one scheme: approved by head office, asked for, and ready but not asked for. */
+export interface FocSource { approved: number; waiting: number; ready: number; total: number }
+/**
+ * A store's FOC 2-row Amaze sets and the scheme each came from. No set is in two
+ * places: a waiting Buy More request's sets are still in split.free, and an
+ * approved Thailand reward counts what head office approved, not the rule's most.
+ */
+export function focTotals(b: Pick<StoreBuyMore, "eligibility" | "rewards" | "claims">, t?: Pick<StoreThailand, "amaze_left" | "claims"> | null) {
+    const source = (approved: number, waiting: number, ready: number): FocSource => ({ approved, waiting, ready, total: approved + waiting + ready });
+    const free = b.eligibility.split.free;
+    const asked = Math.min(free, b.claims.filter(c => c.status === "requested").reduce((n, c) => { const p = pickOf(c); return n + p.offer1 + p.offer2; }, 0));
+    const amaze = (status: ThailandReward["status"]) => (t?.claims ?? []).filter(c => c.status === status).reduce((n, c) => n + c.amaze, 0);
+    const buyMore = source(b.rewards, asked, free - asked);
+    const thailand = source(amaze("approved"), amaze("requested"), t?.amaze_left ?? 0);
+    return { buyMore, thailand, total: buyMore.total + thailand.total };
+}
 export interface AdminFreeSet extends FreeSet { store_id: string; store_name: string; city: string | null; used: Sets; available: Sets; pick: OfferPick; limits: OfferPick }
 export interface AdminBuyMoreStore {
     store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string;
@@ -82,7 +128,7 @@ export interface AdminBuyMore { products?: string[]; stores: AdminBuyMoreStore[]
 /** A distributor's own view: its stores in the scheme, each with its sets and invoices. */
 export interface DistributorBuyMoreStore {
     store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null;
-    approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number; waiting_sets: number; invoices: BuyMoreInvoice[];
+    approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number; waiting_sets: number; invoices: BuyMoreInvoice[]; thailand?: StoreThailand | null;
 }
 export interface DistributorBuyMore {
     distributor: string; scheme: { id: string; title: string; starts_on: string; ends_on: string; status: string; terms?: string | null; banner_url?: string | null }; can_add: boolean;
@@ -120,9 +166,8 @@ export const setsLine = (s: Sets, other: string) => SET_KINDS.filter(k => s[k]).
 /** What a store would have, and could redeem, with these sets added. */
 export function readyAfter(available: Sets, add: Sets) {
     const t = Object.fromEntries(SET_KINDS.map(k => [k, available[k] + (add[k] || 0)])) as Sets;
-    const total = SET_KINDS.reduce((n, k) => n + t[k], 0);
-    /* How many free sets of each offer: 0 is none. */
-    return { total, offer1: Math.floor(total / 12), offer2: Math.min(Math.floor(t.velora / 4), t.doble, t.signature, t.emporio) };
+    const e = standing(t);
+    return { total: e.total, ready: readyText(e) };
 }
 
 export interface ActivityRow {

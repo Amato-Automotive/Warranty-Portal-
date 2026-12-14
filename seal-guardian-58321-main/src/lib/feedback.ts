@@ -24,8 +24,11 @@ export interface FeedbackReminder {
  */
 export interface FeedbackSchedule { auto: boolean; start: string | null; end: string | null; repeat: boolean }
 
-/** Which franchises the form is for (server: inAudience). */
-export interface FeedbackAudience { mode: "all" | "filter" | "stores"; brands: ("AF" | "AC")[]; states: string[]; store_ids: string[] }
+/** Which side of the portal fills the form: one that is both fills one for each. */
+export type FeedbackSide = "franchise" | "distributor";
+
+/** Which franchises the form is for, and whether every distributor gets it too (server: inAudience). */
+export interface FeedbackAudience { mode: "all" | "filter" | "stores"; brands: ("AF" | "AC")[]; states: string[]; store_ids: string[]; distributors?: boolean }
 export interface AudienceStore { id: string; store_name: string; store_code?: string | null; city?: string | null; state?: string | null; allowed_brands?: string | null }
 
 export function inAudience(a: FeedbackAudience, s: AudienceStore): boolean {

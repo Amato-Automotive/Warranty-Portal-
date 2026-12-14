@@ -6,7 +6,7 @@ import { ActivityLogService } from '../services/activity-log.service.js';
 import { WhatsAppService } from '../services/whatsapp.service.js';
 import { isContextEnabled } from '../services/notificationSettings.service.js';
 import { readApplication, readAssessment, readStatus, STATUS_LABEL, type FormFiles } from '../services/franchiseApplication.js';
-import { alertAsm, createManualEnquiry, phoneForMessage, readManualLead, runFranchiseSync, setSyncEnabled, syncState } from '../services/franchiseEnquiries.service.js';
+import { alertAsm, createManualEnquiry, formSender, phoneForMessage, setHeadOfficeContact, readManualLead, runFranchiseSync, setSyncEnabled, syncState } from '../services/franchiseEnquiries.service.js';
 
 /**
  * Franchise enquiries (1 Dec 2026): head office sees them all; the ASM sees
@@ -23,12 +23,12 @@ const parse = <T>(v: unknown, fallback: T): T => {
     return v as T;
 };
 
-const LIST_COLS = `e.id, e.enquiry_no, e.source, e.ext_id, e.name, e.mobile, e.email, e.pincode, e.location, e.store_name, e.store_area, e.category,
+const LIST_COLS = `e.id, e.enquiry_no, e.source, e.ext_id, e.name, e.mobile, e.email, e.state, e.city, e.pincode, e.location, e.store_name, e.store_area, e.category,
     e.site_status, e.received_at, e.asm_id, e.asm_by, e.admin_only, e.status, e.filled_by, e.filled_at, e.form_sent_at, e.updated_at,
     a.name AS asm_name, JSON_UNQUOTE(JSON_EXTRACT(e.application, '$.brand')) AS applied_brand`;
 
 const card = (r: any) => ({
-    id: String(r.id), enquiry_no: r.enquiry_no, source: r.source, name: r.name, mobile: r.mobile, email: r.email, pincode: r.pincode, location: r.location,
+    id: String(r.id), enquiry_no: r.enquiry_no, source: r.source, name: r.name, mobile: r.mobile, email: r.email, state: r.state ?? null, city: r.city ?? null, pincode: r.pincode, location: r.location,
     store_name: r.store_name, store_area: r.store_area, category: r.category, site_status: r.site_status, received_at: r.received_at,
     asm_id: r.asm_id ?? null, asm_name: r.asm_name ?? null, asm_by: r.asm_by ?? null, admin_only: Boolean(r.admin_only),
     status: r.status, applied_brand: r.applied_brand && r.applied_brand !== 'null' ? r.applied_brand : null, filled_by: r.filled_by ?? null, filled_at: r.filled_at ?? null, form_sent_at: r.form_sent_at ?? null, updated_at: r.updated_at,
@@ -99,19 +99,18 @@ async function tokenFor(r: any): Promise<string> {
     return t.form_token as string;
 }
 
-/** The application link to the applicant on WhatsApp, in the name of the enquiry's ASM, with the ASM's number. */
+/** The application link to the applicant on WhatsApp, in the name of the enquiry's ASM with the ASM's number, or head office's where there is no ASM. */
 async function sendForm(req: AuthRequest, res: Response, r: any, by: string) {
     if (!r.mobile || String(r.mobile).length !== 10) return res.status(400).json({ success: false, error: 'This enquiry has no 10-digit mobile number' });
     if (r.filled_at) return res.status(400).json({ success: false, error: 'The application is already filled' });
-    const [[asm]]: any = r.asm_id ? await db.execute('SELECT name, phone_number FROM asms WHERE id = ?', [r.asm_id]) : [[null]];
-    if (!asm) return res.status(400).json({ success: false, error: 'Give the enquiry to an ASM first: the message names the area manager. Or copy the link and share it yourself.' });
-    const asmPhone = phoneForMessage(asm.phone_number);
-    if (!asmPhone) return res.status(400).json({ success: false, error: `${asm.name} has no 10-digit mobile number in the portal, and the message gives it to the applicant. Add it under ASMs, or copy the link and share it yourself.` });
+    const from = await formSender(r.asm_id ?? null);
+    if (!from) return res.status(400).json({ success: false, error: 'This enquiry has no ASM, and the message gives the applicant a name and number. Add the head office contact at the top of Franchise Enquiries, or give the enquiry to an ASM.' });
+    if (!from.phone) return res.status(400).json({ success: false, error: `${from.name} has no 10-digit mobile number in the portal, and the message gives it to the applicant. Add it under ASMs, or copy the link and share it yourself.` });
     if (!(await isContextEnabled('franchise_application_form'))) {
         return res.status(400).json({ success: false, error: 'The WhatsApp form message is switched off. Head office turns it on in WhatsApp Settings once the template is approved; meanwhile copy the link and share it yourself.' });
     }
     const token = await tokenFor(r);
-    const ok = await WhatsAppService.sendFranchiseApplicationForm(r.mobile, String(r.name || 'there').trim(), asm.name, asmPhone, token, String(r.id));
+    const ok = await WhatsAppService.sendFranchiseApplicationForm(r.mobile, String(r.name || 'there').trim(), from.name, from.phone, token, String(r.id));
     if (!ok) return res.status(502).json({ success: false, error: 'WhatsApp did not take the message. Try again, or copy the link and share it yourself.' });
     await db.execute(
         `UPDATE franchise_enquiries SET form_sent_at = NOW(), form_sent_by = ?, status = IF(status IN ('new', 'contacted'), 'form_sent', status) WHERE id = ?`, [by, r.id]);
@@ -120,8 +119,8 @@ async function sendForm(req: AuthRequest, res: Response, r: any, by: string) {
     return res.json({ success: true, enquiry: detail(await load(r.id), { link: true }) });
 }
 
-/** An enquiry added by hand: { mobile, name?, email?, pincode?, location?, store_name?, category? }. A number already here answers 409 with that enquiry's id. */
-async function addManual(req: AuthRequest, res: Response, opts: { by: string; asm?: { id: string; name: string } | null; byPincode?: boolean; mine?: string }) {
+/** An enquiry added by hand: { mobile, name, state, city, email?, pincode?, store_name?, category? }. A number already here answers 409 with that enquiry's id. */
+async function addManual(req: AuthRequest, res: Response, opts: { by: string; asm?: { id: string; name: string } | null; byPlace?: boolean; mine?: string }) {
     const lead = readManualLead(req.body ?? {});
     if ('errors' in lead) return res.status(400).json({ success: false, error: lead.errors.join('. ') });
     const made = await createManualEnquiry(lead.value, opts);
@@ -204,7 +203,7 @@ export class FranchiseEnquiriesController {
         } catch (e) { console.error('[Franchise enquiries] update:', e); res.status(500).json({ success: false, error: 'Could not save' }); }
     }
 
-    /** POST /api/franchise-enquiries/admin — an enquiry added by hand; asm_id picks the ASM, else the pincode's. */
+    /** POST /api/franchise-enquiries/admin — an enquiry added by hand; asm_id picks the ASM, else the state's. */
     static async adminCreate(req: AuthRequest, res: Response) {
         try {
             let asm: { id: string; name: string } | null = null;
@@ -213,7 +212,7 @@ export class FranchiseEnquiriesController {
                 if (!a) return res.status(400).json({ success: false, error: 'ASM not found' });
                 asm = { id: String(a.id), name: a.name };
             }
-            return await addManual(req, res, { by: who(req), asm, byPincode: !asm });
+            return await addManual(req, res, { by: who(req), asm, byPlace: !asm });
         } catch (e) { console.error('[Franchise enquiries] add:', e); res.status(500).json({ success: false, error: 'Could not add the enquiry' }); }
     }
 
@@ -226,7 +225,7 @@ export class FranchiseEnquiriesController {
         } catch (e) { console.error('[Franchise enquiries] admin link:', e); res.status(500).json({ success: false, error: 'Could not make the link' }); }
     }
 
-    /** POST /api/franchise-enquiries/admin/:id/send-form — in the name of the enquiry's ASM. */
+    /** POST /api/franchise-enquiries/admin/:id/send-form — in the name of the enquiry's ASM, or head office. */
     static async adminSendForm(req: AuthRequest, res: Response) {
         try {
             const r = await load(String(req.params.id));
@@ -256,6 +255,21 @@ export class FranchiseEnquiriesController {
             const result = on ? await runFranchiseSync().catch((e: any) => ({ error: e?.message })) : null;
             res.json({ success: true, result, sync: await syncState() });
         } catch (e) { console.error('[Franchise enquiries] sync switch:', e); res.status(500).json({ success: false, error: 'Could not change it' }); }
+    }
+
+    /** PUT /api/franchise-enquiries/admin/contact — { name, phone }: who the form message names when a state has no ASM. Both empty removes it. */
+    static async setContact(req: AuthRequest, res: Response) {
+        try {
+            const name = String(req.body?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            const phone = String(req.body?.phone ?? '').replace(/\D/g, '').slice(-10);
+            if (name || phone) {
+                if (!name) return res.status(400).json({ success: false, error: 'Enter the name' });
+                if (!/^[6-9]\d{9}$/.test(phone)) return res.status(400).json({ success: false, error: 'Enter a 10-digit mobile number' });
+            }
+            await setHeadOfficeContact(name ? { name, phone } : null);
+            ActivityLogService.log({ adminId: req.user!.id, adminName: (req.user as any)?.name, actionType: 'FRANCHISE_CONTACT_CHANGED', details: { name: name || null } }).catch(() => {});
+            res.json({ success: true, sync: await syncState() });
+        } catch (e) { console.error('[Franchise enquiries] contact:', e); res.status(500).json({ success: false, error: 'Could not save the contact' }); }
     }
 
     /** POST /api/franchise-enquiries/admin/sync/run — now, when it is on. */

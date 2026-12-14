@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Bell, CalendarClock, Download, Eye, Loader2, MessageSquareHeart, Plus, Power, RefreshCw, Search, Star, Trash2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FeedbackHeader, QuestionCard, isEmpty } from "@/components/fms/FeedbackModule";
@@ -27,6 +27,8 @@ interface Summary {
 }
 interface Trend { qid: string; label: string; type: QuestionType; max?: number; points: { month: string; value: number | null; answered: number }[] }
 interface Data { month: string; responses: ResponseRow[]; pending: StoreRow[]; summary: Summary[]; trend: Trend[] }
+type Who = "franchises" | "distributors";
+const count = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 const thisMonth = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 7);
 const pct = (n: number, d: number) => (d ? Math.round(n / d * 100) : 0);
@@ -108,7 +110,7 @@ function SummaryCard({ s, total, trend, month }: { s: Summary; total: number; tr
 
 const move = <T,>(l: T[], i: number, d: number) => { const j = i + d; if (j < 0 || j >= l.length) return l; const o = [...l]; [o[i], o[j]] = [o[j], o[i]]; return o; };
 
-/** The form as a store sees it, to try out; nothing is sent. */
+/** The form as a franchise or distributor sees it, to try out; nothing is sent. */
 function PreviewDialog({ f, open, onOpenChange }: { f: FeedbackSettings; open: boolean; onOpenChange: (o: boolean) => void }) {
     const [vals, setVals] = useState<Record<string, any>>({});
     const [files, setFiles] = useState<Record<string, File[]>>({});
@@ -117,8 +119,8 @@ function PreviewDialog({ f, open, onOpenChange }: { f: FeedbackSettings; open: b
         <Dialog open={open} onOpenChange={o => { onOpenChange(o); if (!o) { setVals({}); setFiles({}); } }}>
             <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto bg-slate-50 p-4 sm:p-6">
                 <DialogHeader className="sr-only">
-                    <DialogTitle>Preview as store</DialogTitle>
-                    <DialogDescription>What stores see. Nothing is sent from here.</DialogDescription>
+                    <DialogTitle>Preview</DialogTitle>
+                    <DialogDescription>What franchises and distributors see. Nothing is sent from here.</DialogDescription>
                 </DialogHeader>
                 <p className="text-center text-[11px] font-bold uppercase tracking-widest text-slate-400">Preview — nothing is sent</p>
                 <div className="space-y-3">
@@ -208,18 +210,21 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
     const [confirm, setConfirm] = useState<"live" | "offline" | null>(null);
     const [notify, setNotify] = useState(true);
     const [busy, setBusy] = useState(false);
-    const [counts, setCounts] = useState<{ sent: number; total: number } | null>(null);
+    const [counts, setCounts] = useState<Partial<Record<Who, { sent: number; total: number }>>>({});
     const [stores, setStores] = useState<AudienceStore[]>([]);
+    const [dists, setDists] = useState(0);
     const [picking, setPicking] = useState(false);
     const month = thisMonth();
 
-    useEffect(() => { api.get("/feedback/admin/stores").then(r => setStores(r.data.data)).catch(() => setStores([])); }, []);
+    useEffect(() => { api.get("/feedback/admin/stores").then(r => { setStores(r.data.data); setDists(Number(r.data.distributors) || 0); }).catch(() => setStores([])); }, []);
 
     useEffect(() => {
-        api.get("/feedback/admin/responses", { params: { month } })
-            .then(r => { const d = r.data.data; setCounts({ sent: d.responses.length, total: d.responses.length + d.pending.length }); })
-            .catch(() => setCounts(null));
-    }, [month, savedF.enabled]);
+        for (const who of ["franchises", "distributors"] as Who[]) {
+            api.get("/feedback/admin/responses", { params: { month, who } })
+                .then(r => { const d = r.data.data; setCounts(c => ({ ...c, [who]: { sent: d.responses.length, total: d.responses.length + d.pending.length } })); })
+                .catch(() => setCounts(c => ({ ...c, [who]: undefined })));
+        }
+    }, [month, savedF.enabled, savedF.audience.distributors]);
 
     const st = formState(savedF);
     const used = savedF.questions.filter(q => q.active).length;
@@ -230,14 +235,16 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
     const openToday = formState({ ...savedF, enabled: true }).open;
     const reach = stores.filter(s => inAudience(au, s)).length;
     const savedReach = stores.filter(s => inAudience(savedF.audience, s)).length;
+    const withDists = Boolean(savedF.audience.distributors);
+    const forWhom = `${savedReach} of ${stores.length} franchises${withDists ? ` and ${count(dists, "distributor")}` : ""}`;
     const states = useMemo(() => [...new Set(stores.map(s => (s.state ?? "").trim()).filter(Boolean))].sort(), [stores]);
     const range: DateRange | undefined = sc.start ? { from: fromISO(sc.start), to: fromISO(sc.end) } : undefined;
     const sameMonth = !sc.start || !sc.end || sc.start.slice(0, 7) === sc.end.slice(0, 7);
 
     const status = !savedF.enabled
-        ? { dot: "bg-slate-300", tone: "text-slate-700", text: "Not live", sub: "Stores can't see the form and get no reminder." }
+        ? { dot: "bg-slate-300", tone: "text-slate-700", text: "Not live", sub: "Nobody can see the form or gets a reminder." }
         : st.open
-            ? { dot: "bg-emerald-500 animate-pulse", tone: "text-emerald-700", text: "Live — open now", sub: st.closes_on ? `Closes by itself after ${dateText(st.closes_on)}.` : "Open all month; each store sends it once." }
+            ? { dot: "bg-emerald-500 animate-pulse", tone: "text-emerald-700", text: "Live — open now", sub: st.closes_on ? `Closes by itself after ${dateText(st.closes_on)}.` : "Open all month; each one sends it once." }
             : st.why === "no_questions"
                 ? { dot: "bg-amber-500", tone: "text-amber-700", text: "Live, but no questions", sub: "Tick at least one question to use in the form." }
                 : st.why === "ended"
@@ -249,7 +256,7 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
         try {
             const r = await api.post("/feedback/admin/publish", { live, notify: live && notify });
             const n = r.data.data.notified as number;
-            toast({ title: live ? "The form is live" : "The form is offline", description: live ? (n ? `${n} franchise${n === 1 ? "" : "s"} told in their portal notifications.` : "Stores see it in their Review & Feedback tab.") : "Stores can't fill it until it's live again." });
+            toast({ title: live ? "The form is live" : "The form is offline", description: live ? (n ? `${n} told in their portal notifications.` : "It shows in their Review & Feedback tab.") : "Nobody can fill it until it's live again." });
             onPublished(live);
             setConfirm(null);
         } catch (e) {
@@ -269,8 +276,9 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
                         <p className="text-xs text-slate-500">{status.sub}</p>
                         <p className="text-xs text-slate-500 mt-0.5">
                             {used} of {savedF.questions.length} question{savedF.questions.length === 1 ? "" : "s"} in the form
-                            {stores.length > 0 && <> · for <b className="text-slate-700">{savedReach} of {stores.length}</b> franchises</>}
-                            {counts && <> · <b className="text-slate-700">{counts.sent} of {counts.total}</b> stores sent {monthName(month)}'s</>}
+                            {stores.length > 0 && <> · for <b className="text-slate-700">{forWhom}</b></>}
+                            {counts.franchises && <> · {monthName(month)}: <b className="text-slate-700">{counts.franchises.sent} of {counts.franchises.total}</b> franchises sent it</>}
+                            {withDists && counts.distributors && <>, <b className="text-slate-700">{counts.distributors.sent} of {counts.distributors.total}</b> distributors</>}
                         </p>
                     </div>
                 </div>
@@ -284,7 +292,7 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
 
             <div className="grid md:grid-cols-2 gap-3">
                 <div className="rounded-xl bg-slate-50 p-3 space-y-2">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><CalendarClock className="h-3.5 w-3.5" /> When stores can fill it</p>
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><CalendarClock className="h-3.5 w-3.5" /> When it can be filled</p>
                     <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
                         {([[false, "Whole month"], [true, "Set dates"]] as const).map(([k, l]) => (
                             <button key={String(k)} type="button" onClick={() => setS({ auto: k })} className={cn("px-3 py-1.5 rounded-lg text-xs font-bold", sc.auto === k ? "bg-slate-900 text-white" : "text-slate-500")}>{l}</button>
@@ -319,7 +327,8 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
                 </div>
 
                 <div className="rounded-xl bg-slate-50 p-3 space-y-2">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><MessageSquareHeart className="h-3.5 w-3.5" /> Which franchises get it</p>
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><MessageSquareHeart className="h-3.5 w-3.5" /> Who gets it</p>
+                    <p className="text-xs font-semibold text-slate-500">Franchises</p>
                     <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1">
                         {([["all", "All"], ["filter", "By brand / state"], ["stores", "Pick stores"]] as const).map(([k, l]) => (
                             <button key={k} type="button" onClick={() => setA({ mode: k })} className={cn("px-3 py-1.5 rounded-lg text-xs font-bold", au.mode === k ? "bg-slate-900 text-white" : "text-slate-500")}>{l}</button>
@@ -356,6 +365,10 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
                         {stores.length ? <>For <b className="text-slate-700">{reach} of {stores.length}</b> active franchises. </> : null}
                         {au.mode === "stores" ? "New franchises aren't added by themselves." : au.mode === "filter" ? "New franchises that match are included by themselves." : ""} Save to apply.
                     </p>
+                    <label className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2">
+                        <span><span className="block text-xs font-semibold text-slate-500">Distributors</span><span className="block text-[11px] text-slate-400">{au.distributors ? `All ${count(dists, "distributor")} with a login` : "They don't get the form"}</span></span>
+                        <Switch checked={Boolean(au.distributors)} onCheckedChange={v => setA({ distributors: v })} aria-label="Distributors get the form" />
+                    </label>
                 </div>
             </div>
             <StorePicker stores={stores} picked={au.store_ids} onChange={ids => setA({ store_ids: ids })} open={picking} onOpenChange={setPicking} />
@@ -366,17 +379,17 @@ function LiveCard({ f, setF, savedF, dirty, onPublished }: {
                         <DialogTitle>{confirm === "live" ? "Put the feedback form live?" : "Take the feedback form offline?"}</DialogTitle>
                         <DialogDescription>
                             {confirm === "live"
-                                ? `${used} question${used === 1 ? "" : "s"} · ${scheduleText(savedF.schedule)} · for ${savedReach} of ${stores.length} franchises.`
-                                : "Stores can't fill it or see the reminder until you put it live again. Answers already sent stay."}
+                                ? `${used} question${used === 1 ? "" : "s"} · ${scheduleText(savedF.schedule)} · for ${forWhom}.`
+                                : "Nobody can fill it or see the reminder until you put it live again. Answers already sent stay."}
                         </DialogDescription>
                     </DialogHeader>
                     {confirm === "live" && (
                         <label className={cn("flex items-start gap-2.5 rounded-xl border p-3 text-sm", openToday ? "border-slate-200" : "border-slate-100 opacity-60")}>
                             <Checkbox checked={notify && openToday} disabled={!openToday} onCheckedChange={v => setNotify(v === true)} className="mt-0.5" />
                             <span>
-                                <span className="flex items-center gap-1.5 font-semibold text-slate-800"><Bell className="h-3.5 w-3.5" /> Tell the franchises now</span>
+                                <span className="flex items-center gap-1.5 font-semibold text-slate-800"><Bell className="h-3.5 w-3.5" /> Tell them now</span>
                                 <span className="block text-xs text-slate-500">
-                                    {openToday ? "A portal notification to each of these franchises that hasn't sent this month's (not WhatsApp or SMS)." : "The form isn't open today by its dates, so there's nothing to tell yet. The reminder pop-up shows once it opens."}
+                                    {openToday ? "A portal notification to each one that hasn't sent this month's (not WhatsApp or SMS)." : "The form isn't open today by its dates, so there's nothing to tell yet. The reminder pop-up shows once it opens."}
                                 </span>
                             </span>
                         </label>
@@ -415,7 +428,7 @@ function QuestionsEditor({ onSaved }: { onSaved: () => void }) {
         try {
             const r = await api.put("/feedback/admin/settings", { settings: f });
             setF(r.data.data); setSaved(JSON.stringify(r.data.data));
-            toast({ title: "Saved", description: r.data.data.enabled ? "Stores see the changes now." : "The form is still not live: use Go live when ready." });
+            toast({ title: "Saved", description: r.data.data.enabled ? "They see the changes now." : "The form is still not live: use Go live when ready." });
             onSaved();
         } catch (e) {
             toast({ variant: "destructive", title: "Not saved", description: getErrorMessage(e, "Try again.") });
@@ -431,9 +444,9 @@ function QuestionsEditor({ onSaved }: { onSaved: () => void }) {
             <PreviewDialog f={f} open={preview} onOpenChange={setPreview} />
 
             <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-50 bg-white/95 backdrop-blur p-3">
-                <p className="text-xs text-slate-500">Each franchise sends it once a month. It's final once sent.</p>
+                <p className="text-xs text-slate-500">Each franchise and distributor sends it once a month. It's final once sent.</p>
                 <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={() => setPreview(true)}><Eye className="h-4 w-4 mr-1.5" /> Preview as store</Button>
+                    <Button variant="outline" onClick={() => setPreview(true)}><Eye className="h-4 w-4 mr-1.5" /> Preview</Button>
                     {dirty && <span className="text-xs font-semibold text-amber-600">Unsaved changes</span>}
                     {dirty && <Button variant="outline" onClick={() => setF(JSON.parse(saved))} disabled={saving}>Discard</Button>}
                     <Button onClick={save} disabled={!dirty || saving} className="bg-orange-600 hover:bg-orange-700">{saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />} Save</Button>
@@ -443,7 +456,7 @@ function QuestionsEditor({ onSaved }: { onSaved: () => void }) {
             <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,340px)] gap-4 items-start">
                 <div className="space-y-4 min-w-0">
                     <div className="rounded-2xl border border-orange-50 bg-white p-4 space-y-3">
-                        <div className="space-y-1"><label htmlFor="fb-title" className="text-xs font-semibold text-slate-500">Title stores see</label><Input id="fb-title" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} /></div>
+                        <div className="space-y-1"><label htmlFor="fb-title" className="text-xs font-semibold text-slate-500">Title they see</label><Input id="fb-title" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} /></div>
                         <div className="space-y-1"><label htmlFor="fb-intro" className="text-xs font-semibold text-slate-500">Introduction</label><Textarea id="fb-intro" rows={2} value={f.intro} onChange={e => setF({ ...f, intro: e.target.value })} /></div>
                     </div>
 
@@ -515,7 +528,7 @@ function QuestionsEditor({ onSaved }: { onSaved: () => void }) {
 
                 <div className="rounded-2xl border border-orange-50 bg-white p-4 space-y-3 lg:sticky lg:top-4">
                     <label className="flex items-center justify-between gap-3">
-                        <span><span className="block font-black text-slate-800">Reminder pop-up</span><span className="block text-xs text-slate-500">Only for stores that haven't sent this month's feedback.</span></span>
+                        <span><span className="block font-black text-slate-800">Reminder pop-up</span><span className="block text-xs text-slate-500">Only for those who haven't sent this month's feedback.</span></span>
                         <Switch checked={f.reminder.enabled} onCheckedChange={v => setR({ enabled: v })} aria-label="Reminder on" />
                     </label>
                     <div className={cn("space-y-3", !f.reminder.enabled && "opacity-50 pointer-events-none")}>
@@ -543,7 +556,7 @@ function QuestionsEditor({ onSaved }: { onSaved: () => void }) {
                             </div>
                             <div className="flex gap-2 p-2.5"><span className="flex-1 text-center text-xs text-slate-400 py-1.5">Later</span><span className="flex-1 text-center text-xs font-bold text-white bg-orange-500 rounded-lg py-1.5">{f.reminder.button || "—"}</span></div>
                         </div>
-                        <p className="text-[11px] text-slate-400 text-center">Preview of what stores see</p>
+                        <p className="text-[11px] text-slate-400 text-center">Preview of what they see</p>
                     </div>
                 </div>
             </div>
@@ -557,6 +570,7 @@ export const AdminFeedback = () => {
     const { toast } = useToast();
     const [tab, setTab] = useState<"responses" | "questions">("responses");
     const [month, setMonth] = useState(thisMonth());
+    const [who, setWho] = useState<Who>("franchises");
     const [data, setData] = useState<Data | null>(null);
     const [loading, setLoading] = useState(true);
     const [list, setList] = useState<"answered" | "pending">("answered");
@@ -564,17 +578,21 @@ export const AdminFeedback = () => {
     const [stateF, setStateF] = useState("all");
     const [view, setView] = useState<ResponseRow | null>(null);
 
+    /* Only the newest request is shown, so a slow earlier one can't replace it. */
+    const asked = useRef(0);
     const load = () => {
+        const key = ++asked.current;
         setLoading(true);
-        api.get("/feedback/admin/responses", { params: { month } }).then(r => setData(r.data.data))
-            .catch(e => toast({ variant: "destructive", title: "Could not load the feedback", description: getErrorMessage(e, "") }))
-            .finally(() => setLoading(false));
+        api.get("/feedback/admin/responses", { params: { month, who } }).then(r => { if (asked.current === key) setData(r.data.data); })
+            .catch(e => { if (asked.current === key) toast({ variant: "destructive", title: "Could not load the feedback", description: getErrorMessage(e, "") }); })
+            .finally(() => { if (asked.current === key) setLoading(false); });
     };
-    useEffect(load, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { setData(null); setStateF("all"); load(); }, [month, who]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const states = useMemo(() => [...new Set([...(data?.responses ?? []), ...(data?.pending ?? [])].map(s => (s.state || "").trim()).filter(Boolean))].sort(), [data]);
     const match = (s: StoreRow) => (!q.trim() || [s.store_name, s.store_code, s.city, s.contact_name].some(v => (v || "").toLowerCase().includes(q.trim().toLowerCase())))
         && (stateF === "all" || (s.state || "").trim() === stateF);
+    const one = who === "distributors" ? "distributor" : "store";
     const answered = (data?.responses ?? []).filter(match);
     const pending = (data?.pending ?? []).filter(match);
     const total = (data?.responses.length ?? 0) + (data?.pending.length ?? 0);
@@ -583,14 +601,14 @@ export const AdminFeedback = () => {
         if (!data) return;
         const qs = data.summary;
         const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""').replace(/[\r\n]+/g, " ").trim()}"`;
-        const head = ["Month", "Store", "Store code", "City", "State", "Contact", "Phone", "Sent at", ...qs.map(s => s.label)];
+        const head = ["Month", who === "distributors" ? "Distributor" : "Store", "Store code", "City", "State", "Contact", "Phone", "Sent at", ...qs.map(s => s.label)];
         const rows = data.responses.map(r => [monthName(r.month), r.store_name, r.store_code, r.city, r.state, r.contact_name, r.contact_phone, formatToIST(r.submitted_at),
             ...qs.map(s => { const a = r.answers.find(x => x.qid === s.qid); return a ? (a.type === "photo" ? (a.files ?? []).join(" ") : answerText(a)) : ""; })]);
         const pend = data.pending.map(p => [monthName(data.month), p.store_name, p.store_code, p.city, p.state, p.contact_name, p.contact_phone, "NOT SENT", ...qs.map(() => "")]);
         const csv = "﻿" + [head, ...rows, ...pend].map(r => r.map(cell).join(",")).join("\n");
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
-        a.download = `feedback_${data.month}.csv`;
+        a.download = `feedback_${who === "distributors" ? "distributors_" : ""}${data.month}.csv`;
         a.click();
         URL.revokeObjectURL(a.href);
     };
@@ -605,6 +623,11 @@ export const AdminFeedback = () => {
                 </div>
                 {tab === "responses" && (
                     <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+                            {([["franchises", "Franchises"], ["distributors", "Distributors"]] as const).map(([k, l]) => (
+                                <button key={k} type="button" aria-pressed={who === k} onClick={() => setWho(k)} className={cn("px-3 py-1.5 rounded-lg text-xs font-bold", who === k ? "bg-slate-900 text-white" : "text-slate-500")}>{l}</button>
+                            ))}
+                        </div>
                         <Input type="month" value={month} max={thisMonth()} onChange={e => e.target.value && setMonth(e.target.value)} className="h-10 w-[170px] bg-white" aria-label="Month" />
                         <Button variant="outline" onClick={exportCsv} disabled={!data} className="rounded-xl gap-1.5"><Download className="h-4 w-4" /> Export</Button>
                         <Button variant="outline" size="icon" onClick={load} aria-label="Refresh" className="rounded-xl"><RefreshCw className="h-4 w-4" /></Button>
@@ -621,7 +644,7 @@ export const AdminFeedback = () => {
                             ["Sent", data.responses.length, "text-emerald-700"],
                             ["Not sent yet", data.pending.length, data.pending.length ? "text-amber-600" : "text-slate-400"],
                             ["Response rate", `${pct(data.responses.length, total)}%`, "text-slate-800"],
-                            ["Franchises", total, "text-slate-800"],
+                            [who === "distributors" ? "Distributors" : "Franchises", total, "text-slate-800"],
                         ].map(([l, v, c]) => (
                             <div key={String(l)} className="rounded-2xl border border-slate-100 bg-white p-4">
                                 <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{l}</p>
@@ -649,7 +672,7 @@ export const AdminFeedback = () => {
                             </div>
                             <div className="relative flex-1 min-w-[200px]">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                                <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search store, code, city, contact" className="pl-9 h-9" />
+                                <Input value={q} onChange={e => setQ(e.target.value)} placeholder={who === "distributors" ? "Search distributor, city, contact" : "Search store, code, city, contact"} className="pl-9 h-9" />
                             </div>
                             <Select value={stateF} onValueChange={setStateF}>
                                 <SelectTrigger className="h-9 w-[160px]"><SelectValue /></SelectTrigger>
@@ -659,7 +682,7 @@ export const AdminFeedback = () => {
                         <div className="overflow-x-auto max-h-[60vh]">
                             <table className="w-full text-sm min-w-[640px]">
                                 <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
-                                    <tr><th className="text-left p-3">Store</th><th className="text-left p-3">City / state</th><th className="text-left p-3">Contact</th><th className="text-left p-3">{list === "answered" ? "Sent" : ""}</th><th className="p-3" /></tr>
+                                    <tr><th className="text-left p-3">{who === "distributors" ? "Distributor" : "Store"}</th><th className="text-left p-3">City / state</th><th className="text-left p-3">Contact</th><th className="text-left p-3">{list === "answered" ? "Sent" : ""}</th><th className="p-3" /></tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-50">
                                     {(list === "answered" ? answered : pending).map(s => (
@@ -672,7 +695,7 @@ export const AdminFeedback = () => {
                                         </tr>
                                     ))}
                                     {(list === "answered" ? answered : pending).length === 0 && (
-                                        <tr><td colSpan={5} className="p-8 text-center text-sm text-slate-400">{list === "answered" ? "No store has sent this month's feedback yet." : "Every franchise has sent it."}</td></tr>
+                                        <tr><td colSpan={5} className="p-8 text-center text-sm text-slate-400">{list === "answered" ? `No ${one} has sent this month's feedback yet.` : total ? `Every ${one} has sent it.` : "The form isn't open to them."}</td></tr>
                                     )}
                                 </tbody>
                             </table>

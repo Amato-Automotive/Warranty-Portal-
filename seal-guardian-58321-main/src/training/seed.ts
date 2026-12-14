@@ -385,13 +385,14 @@ export function seed(mode: Mode): TrainingState {
     const lastMonth = month(1);
     const questions = [
         { id: "q1", label: "How happy are you with Autoform overall?", type: "rating", required: true, active: true },
-        { id: "q2", label: "How likely are you to recommend Autoform to another store?", type: "nps", required: true, active: true },
+        { id: "q2", label: "How likely are you to recommend Autoform to others?", type: "nps", required: true, active: true },
+        { id: "portal", label: "Portal", help: "How would you rate this portal (ease of use, speed, features)?", type: "scale", required: true, active: true, scale_min: 1, scale_max: 10, low_label: "Poor", high_label: "Excellent" },
         { id: "q3", label: "Did your orders arrive on time this month?", type: "yesno", required: true, active: true },
         { id: "q4", label: "Which product sold best this month?", type: "single", required: false, active: true, options: ["Seat covers", "Floor mats", "PPF", "Accessories"] },
         { id: "q5", label: "Anything we should improve?", type: "textarea", required: false, active: true },
     ];
     const feedbackCurrent = {
-        month: thisMonth, enabled: !distributor, state: distributor ? { open: false, why: "not_for_you" } : { open: true }, title: "Monthly store feedback",
+        month: thisMonth, enabled: true, state: { open: true }, title: "Monthly review & feedback",
         intro: "Two minutes, once a month. Your answers go straight to the management team.", questions, response: null, reminder: null,
     };
     const feedbackPast = distributor ? [] : [{
@@ -399,9 +400,9 @@ export function seed(mode: Mode): TrainingState {
         answers: [
             { qid: "q1", label: questions[0].label, type: "rating", value: 4 },
             { qid: "q2", label: questions[1].label, type: "nps", value: 8 },
-            { qid: "q3", label: questions[2].label, type: "yesno", value: true },
-            { qid: "q4", label: questions[3].label, type: "single", value: "Seat covers" },
-            { qid: "q5", label: questions[4].label, type: "textarea", value: "Faster dispatch for SUV sizes please." },
+            { qid: "q3", label: questions[3].label, type: "yesno", value: true },
+            { qid: "q4", label: questions[4].label, type: "single", value: "Seat covers" },
+            { qid: "q5", label: questions[5].label, type: "textarea", value: "Faster dispatch for SUV sizes please." },
         ],
     }];
 

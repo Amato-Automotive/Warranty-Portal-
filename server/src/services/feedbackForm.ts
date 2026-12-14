@@ -1,5 +1,6 @@
 /**
- * Review & Feedback: a monthly form each franchise fills once, any day of
+ * Review & Feedback: a monthly form each franchise (and, when the admin
+ * turns it on for them, each distributor) fills once, any day of
  * the month, final once sent. The admin keeps the questions, the form's
  * wording and the reminder (a pop-up for stores that have not filled it,
  * between two days of the month, every login or once a day).
@@ -65,12 +66,15 @@ export interface FeedbackAudience {
     brands: ('AF' | 'AC')[];
     states: string[];
     store_ids: string[];
+    /** Every distributor gets it too; the rest of the audience narrows only the franchises. */
+    distributors: boolean;
 }
 
-/** A store, as the audience needs it. allowed_brands: 'AF', 'AC', 'AFAC'. */
-export interface AudienceStore { id: string; state?: string | null; allowed_brands?: string | null }
+/** Who is filling it: a franchise, or a distributor. allowed_brands: 'AF', 'AC', 'AFAC'. */
+export interface AudienceStore { id: string; state?: string | null; allowed_brands?: string | null; distributor?: boolean }
 
 export function inAudience(a: FeedbackAudience, s: AudienceStore): boolean {
+    if (s.distributor) return a.distributors;
     if (a.mode === 'stores') return a.store_ids.includes(s.id);
     if (a.mode === 'filter') {
         const brands = (s.allowed_brands || 'AF').toUpperCase();
@@ -94,7 +98,7 @@ export interface FeedbackSettings {
 export const DEFAULT_FEEDBACK: FeedbackSettings = {
     enabled: false,
     schedule: { auto: false, start: null, end: null, repeat: true },
-    audience: { mode: 'all', brands: [], states: [], store_ids: [] },
+    audience: { mode: 'all', brands: [], states: [], store_ids: [], distributors: false },
     title: 'Monthly review & feedback',
     intro: 'Tell us how this month went. It takes a few minutes and helps us support your store better.',
     questions: [],
@@ -148,6 +152,7 @@ export function readFeedback(stored: unknown): FeedbackSettings {
             brands: strs(au.brands, 2).filter((b): b is 'AF' | 'AC' => b === 'AF' || b === 'AC'),
             states: strs(au.states, 60),
             store_ids: strs(au.store_ids, 2000),
+            distributors: au.distributors === true,
         },
         title: str(s.title, 120) || DEFAULT_FEEDBACK.title,
         intro: s.intro === undefined ? DEFAULT_FEEDBACK.intro : str(s.intro, 1000),
@@ -179,6 +184,25 @@ export function feedbackProblem(f: FeedbackSettings): string | null {
     if (f.audience.mode === 'filter' && !f.audience.brands.length && !f.audience.states.length) return 'Pick a brand or a state, or choose All franchises';
     if (f.audience.mode === 'stores' && !f.audience.store_ids.length) return 'Pick at least one store, or choose All franchises';
     return null;
+}
+
+/** The question about the portal itself (14 Dec 2026), on the same 1–10 scale as the others. */
+export const PORTAL_QUESTION: FeedbackQuestion = {
+    id: 'portal', type: 'scale', label: 'Portal', help: 'How would you rate this portal (ease of use, speed, features)?',
+    required: true, active: true, scale_min: 1, scale_max: 10, low_label: 'Poor', high_label: 'Excellent',
+};
+
+/** The form with the portal question after the other ratings, and open to distributors. Anything already there is left alone. */
+export function withPortalAndDistributors(f: FeedbackSettings): FeedbackSettings {
+    const has = f.questions.some(q => q.id === PORTAL_QUESTION.id);
+    const at = f.questions.map(q => q.type).lastIndexOf('scale') + 1 || f.questions.length;
+    return {
+        ...f,
+        questions: has ? f.questions : [...f.questions.slice(0, at), PORTAL_QUESTION, ...f.questions.slice(at)],
+        audience: { ...f.audience, distributors: true },
+        /* The standard words speak to a store; a distributor reads them too now. */
+        intro: f.intro === DEFAULT_FEEDBACK.intro || /helps us support your store better\.$/.test(f.intro) ? f.intro.replace('support your store better', 'support you better') : f.intro,
+    };
 }
 
 /** The month a date falls in, in IST: "2026-10". */
