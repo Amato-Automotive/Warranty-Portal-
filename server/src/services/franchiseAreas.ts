@@ -5,9 +5,10 @@ import { canonicalState, norm } from './asmTerritory.js';
  * list). For franchise enquiries only: customer leads and the store locator
  * keep the ASM areas (asm_areas), which differ in places.
  *
- * The state decides; the city matters only for Faridabad, which is with Delhi.
+ * The state decides; the city matters only in Haryana, where Faridabad and
+ * Gurugram are with Delhi.
  * A state that is not here has no ASM and stays with head office: Andhra
- * Pradesh, Telangana, Karnataka, Kerala, Andaman & Nicobar and Lakshadweep.
+ * Pradesh, Telangana, Karnataka, Kerala, Goa, Andaman & Nicobar and Lakshadweep.
  */
 const ANIL = '2e1b0c98-3aed-45ee-ba10-046568ce102e';
 const ANURAG = 'a47c9205-b854-4bac-a779-f50f706403da';
@@ -22,17 +23,18 @@ const TARIQ = 'd2301e79-07ec-4922-aefa-93e05fec5b45';
 export const FRANCHISE_STATE_ASM: Record<string, string> = {
     'Punjab': MANOJ, 'Haryana': MANOJ, 'Himachal Pradesh': MANOJ, 'Chandigarh': MANOJ,
     'Jammu & Kashmir': TARIQ, 'Ladakh': TARIQ,
-    'Madhya Pradesh': ATUL, 'Chhattisgarh': ATUL, 'Maharashtra': ATUL, 'Goa': ATUL,
-    'Rajasthan': ANIL, 'Delhi': ANIL,
+    'Madhya Pradesh': ATUL, 'Chhattisgarh': ATUL, 'Maharashtra': ATUL,
+    'Rajasthan': ANIL,
     'Gujarat': SHAILENDRA, 'Dadra & Nagar Haveli and Daman & Diu': SHAILENDRA,
     'West Bengal': PROSENJIT, 'Odisha': PROSENJIT, 'Bihar': PROSENJIT, 'Jharkhand': PROSENJIT,
     'Assam': PROSENJIT, 'Arunachal Pradesh': PROSENJIT, 'Manipur': PROSENJIT, 'Meghalaya': PROSENJIT,
     'Mizoram': PROSENJIT, 'Nagaland': PROSENJIT, 'Sikkim': PROSENJIT, 'Tripura': PROSENJIT,
-    'Uttar Pradesh': HAIDER,
+    'Uttar Pradesh': HAIDER, 'Delhi': HAIDER,
     'Uttarakhand': ANURAG,
     'Tamil Nadu': RAHEMAN, 'Puducherry': RAHEMAN,
 };
-export const FARIDABAD_ASM = ANIL;
+/** Faridabad and Gurugram, in Haryana. */
+export const DELHI_SIDE_ASM = HAIDER;
 
 /** Faridabad as people write it: "Old Faridabad", "FBD", "Ballabgarh" (a town of the district). */
 export const isFaridabad = (city: string | null | undefined) => {
@@ -40,11 +42,17 @@ export const isFaridabad = (city: string | null | undefined) => {
     return c === 'fbd' || c.includes('faridabad') || /^bal+abh?garh/.test(c);
 };
 
+/** Gurugram as people write it: "Gurgaon", and the district's other towns. */
+export const isGurugram = (city: string | null | undefined) => {
+    const c = norm(city);
+    return /gurugram|gurgaon|gurgoan|guragaon|manesar|pataudi/.test(c) || c === 'ggn' || c === 'sohna';
+};
+
 /** The ASM id for a place, or null when the state has no ASM for franchise enquiries. */
 export function franchiseAsmIdFor(place: { state: string | null | undefined; city?: string | null }): string | null {
     const state = canonicalState(place.state);
     if (!state) return null;
-    /* Faridabad district is in Haryana; the village of that name elsewhere is not it. */
-    if (state === 'Haryana' && isFaridabad(place.city)) return FARIDABAD_ASM;
+    /* Only in Haryana: a place of the same name elsewhere is not it. */
+    if (state === 'Haryana' && (isFaridabad(place.city) || isGurugram(place.city))) return DELHI_SIDE_ASM;
     return FRANCHISE_STATE_ASM[state] ?? null;
 }
