@@ -865,7 +865,7 @@ async function myDistributor(req: Request) {
 
 /**
  * A distributor's stores on one option. On Option 2, those the admin has switched
- * on for it; on Option 1, every store mapped to it, for Thailand invoices only
+ * on for it; on Option 1, every store whose seat covers it supplies, for Thailand invoices only
  * (14 Dec 2026): the admin's switches are for Buy More stores.
  */
 async function distributorStores(scheme: Scheme, distributorId: string, option: 'buy_more' | 'sell_more' = 'buy_more') {
@@ -875,7 +875,7 @@ async function distributorStores(scheme: Scheme, distributorId: string, option: 
            JOIN vendor_details vd ON vd.user_id = fd.franchise_user_id
            JOIN scheme_participants sp ON sp.store_id = vd.id AND sp.scheme_id = ?
            ${option === 'buy_more' ? '' : 'LEFT '}JOIN scheme_distributor_stores sds ON sds.scheme_id = sp.scheme_id AND sds.distributor_id = fd.distributor_id AND sds.store_id = vd.id
-          WHERE fd.distributor_id = ? ORDER BY vd.store_name`,
+          WHERE fd.distributor_id = ?${option === 'buy_more' ? '' : ' AND fd.supplies_sam = 1'} ORDER BY vd.store_name`,
         [scheme.id, distributorId]
     );
     return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === option)
