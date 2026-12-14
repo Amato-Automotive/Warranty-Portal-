@@ -92,12 +92,14 @@ router.get('/', ...store, SchemeController.storeList);
 router.get('/distributor', ...store, SchemeController.distributorBuyMoreList);
 router.get('/distributor/:id', ...store, SchemeController.distributorBuyMore);
 router.post('/distributor/:id/invoices', ...store, entryFiles, SchemeController.distributorBuyInvoice);
+router.post('/distributor/:id/thailand/invoices', ...store, entryFiles, SchemeController.distributorThailandInvoice);
 router.get('/:id', ...store, SchemeController.storeGet);
 router.post('/:id/join', ...store, SchemeController.storeJoin);
 router.post('/:id/opt', ...store, SchemeController.storeOpt);
 router.post('/:id/redeem', ...store, SchemeController.storeRedeem);
 router.post('/:id/invoices', ...store, entryFiles, SchemeController.storeBuyInvoice);
 router.post('/:id/claims', ...store, SchemeController.storeClaimFreeSet);
+router.post('/:id/thailand/invoices', ...store, entryFiles, SchemeController.storeThailandInvoice);
 router.post('/:id/thailand/claims', ...store, SchemeController.storeThailandClaim);
 router.post('/:id/entries', ...store, entryFiles, SchemeController.storeSubmit);
 

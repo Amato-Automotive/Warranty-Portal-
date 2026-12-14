@@ -16,6 +16,8 @@ export interface StoreSellMore {
     option: "sell_more" | "buy_more" | null; opted_at: string | null;
     total: number; category_total?: number; warranties: number; months: SellMoreMonth[];
     buy_more?: StoreBuyMore | null;
+    /** Whether the store can send a Thailand invoice now. Missing from an older server. */
+    can_add_thailand?: boolean;
     /** The Thailand scheme, for a store with invoices in it. */
     thailand?: StoreThailand | null;
     /* A distributor gets just this option, with no choice between the two. */
@@ -79,6 +81,8 @@ export interface StoreThailand {
     sportz: number; any: number; option1: number; option2: number; qualifications: number; amaze: number;
     left: number; trips_left: number; amaze_left: number; invoices: ThailandInvoiceRow[]; claims: ThailandReward[];
 }
+/** A store with no Thailand invoice yet. */
+export const NO_THAILAND: StoreThailand = { sportz: 0, any: 0, option1: 0, option2: 0, qualifications: 0, amaze: 0, left: 0, trips_left: 0, amaze_left: 0, invoices: [], claims: [] };
 /** A reward request as head office sees it; `max_amaze` is the most the store's approved invoices allow for it. */
 export interface AdminThailandReward extends ThailandReward { store_id: string; store_name: string; store_code: string | null; city: string | null; reviewed_by_name: string | null; sportz: number; any: number; option1: number; option2: number; max_amaze: number }
 
@@ -131,12 +135,13 @@ export interface DistributorBuyMoreStore {
     approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number; waiting_sets: number; invoices: BuyMoreInvoice[]; thailand?: StoreThailand | null;
 }
 export interface DistributorBuyMore {
-    distributor: string; scheme: { id: string; title: string; starts_on: string; ends_on: string; status: string; terms?: string | null; banner_url?: string | null }; can_add: boolean;
+    distributor: string; scheme: { id: string; title: string; starts_on: string; ends_on: string; status: string; terms?: string | null; banner_url?: string | null }; can_add: boolean; can_add_thailand?: boolean;
     stores: DistributorBuyMoreStore[]; products: string[];
 }
 
 /** The short version on the scheme's cards. */
-export interface SellMoreCard { opted: boolean; option: "sell_more" | "buy_more" | null; total: number; month_label: string | null; month_points: number; free_sets: number; approved_sets: number }
+export interface SellMoreCard { opted: boolean; option: "sell_more" | "buy_more" | null; total: number; month_label: string | null; month_points: number; free_sets: number; approved_sets: number;
+    thailand?: { sets: number; qualifications: number; left: number; waiting: number } | null; can_add_thailand?: boolean }
 
 export interface AdminMonthDetail { key: string; label: string; points: number; store_points: number; warranties: number; no_series: number; series: SeriesEarned[]; days: SellMoreDay[]; reward: MonthReward | null }
 export interface AdminSellMoreStore {
@@ -156,7 +161,7 @@ export interface ProgramOverview {
     live: boolean; preview_stores: string[]; audience: Audience; stores: ProgramStore[];
     month_label: string; franchises: number; option1: number; option2: number;
     not_chosen: { id: string; name: string; code: string | null; city: string | null; state: string | null }[];
-    invoices_waiting: number; oldest_invoice: string | null; redeem_waiting: number; free_given: number;
+    invoices_waiting: number; oldest_invoice: string | null; thailand_waiting?: number; oldest_thailand?: string | null; redeem_waiting: number; free_given: number;
     reward_waiting: number; rewards_sent: number; no_target: number; month_points: number; no_series: number; sets_approved: number;
 }
 

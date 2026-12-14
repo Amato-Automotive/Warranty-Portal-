@@ -3,7 +3,7 @@ import {
     SELL_MORE_ID, SELL_MORE_PROGRAM, rewardSlab, eligibility, subtractSets, addSets, setsTotal, noSets, readSets, invoiceProblems, readPick, pickProblem, setsForPick,
     type Sets,
 } from "../../../server/src/services/sellMoreEarnMore";
-import { thailandClaimProblem, thailandStanding } from "../../../server/src/services/thailandScheme";
+import { offerDateProblem, readThailandSets, thailandClaimProblem, thailandStanding } from "../../../server/src/services/thailandScheme";
 import { istDay, iso } from "./seed";
 
 /**
@@ -30,6 +30,8 @@ export interface SellMoreState {
     freeSets: any[];
     /** Reward choices in the Thailand scheme; missing in a practice store saved before it. */
     thailand?: any[];
+    /** Thailand invoices the learner added; they wait for head office. */
+    thaiInvoices?: any[];
 }
 
 export const seedSellMore = (): SellMoreState => ({ option: null, opted_at: null, rewards: [], invoices: [], freeSets: [] });
@@ -71,11 +73,11 @@ function buyMore(s: SellMoreState) {
 }
 
 /** The Thailand scheme in the practice store: one approved invoice of 24 Sportz and 36 other sets, so two qualifications. */
-export function thailandView(claims: any[]) {
+export function thailandView(claims: any[], added: any[] = []) {
     const sets = { sportz: 24, any: 36 };
     return {
         ...thailandStanding(sets, claims), claims,
-        invoices: [{
+        invoices: [...added, {
             id: "thai-1", invoice_no: "INV-2031", invoice_date: "2026-11-24", status: "approved", review_note: null, created_at: "2026-11-24T06:30:00.000Z",
             files: [{ name: "INV-2031.pdf", url: `${window.location.origin}/images/training/invoice.svg` }], thailand_sets: sets,
         }],
@@ -117,7 +119,7 @@ export function storeSellMore(s: SellMoreState, onlyBuyMore: boolean) {
         const m = months(s);
         return { ...base, total: m[0].points, warranties: m[0].warranties, months: m };
     }
-    return { ...base, total: 0, warranties: 0, months: [], buy_more: s.option === "buy_more" ? buyMore(s) : null, thailand: s.option === "buy_more" ? thailandView(s.thailand ?? []) : null };
+    return { ...base, total: 0, warranties: 0, months: [], buy_more: s.option === "buy_more" ? buyMore(s) : null, can_add_thailand: s.option === "buy_more", thailand: s.option === "buy_more" ? thailandView(s.thailand ?? [], s.thaiInvoices) : null };
 }
 
 export function sellMoreCard(s: SellMoreState, onlyBuyMore: boolean) {
@@ -131,6 +133,8 @@ export function sellMoreCard(s: SellMoreState, onlyBuyMore: boolean) {
         sell_more: {
             opted: Boolean(s.option), option: s.option, total: data.total, month_label: latest?.label ?? null, month_points: latest?.points ?? 0,
             free_sets: buy?.rewards ?? 0, approved_sets: buy?.eligibility.total ?? 0,
+            can_add_thailand: Boolean(data.can_add_thailand),
+            thailand: data.thailand ? { sets: data.thailand.sportz + data.thailand.any, qualifications: data.thailand.qualifications, left: data.thailand.left, waiting: data.thailand.invoices.filter((i: any) => i.status === "pending").length } : null,
         },
     };
 }
@@ -189,7 +193,8 @@ export function registerSellMoreRoutes(on: On, S: any, d: Deps) {
         const sets = readSets(JSON.parse(body.sets || "{}"));
         const { today, first, last } = programDates();
         const problems = invoiceProblems({ invoice_no: String(body.invoice_no ?? ""), invoice_date: String(body.invoice_date ?? ""), sets, files: files.length }, first, last, today);
-        if (problems.length) d.fail(400, problems[0]);
+        const wrong = offerDateProblem("buy_more", String(body.invoice_date ?? ""));
+        if (problems.length || wrong) d.fail(400, problems[0] ?? wrong!);
         const no = String(body.invoice_no).trim();
         if (s.invoices.some(i => i.invoice_no.toLowerCase() === no.toLowerCase() && i.status !== "rejected")) d.fail(400, "This invoice number has already been added.");
         s.invoices.unshift({
@@ -201,11 +206,19 @@ export function registerSellMoreRoutes(on: On, S: any, d: Deps) {
         return { success: true, message: "Sent for approval. In the live portal head office reviews it." };
     });
 
+    on("POST", "/schemes/:id/thailand/invoices", (c: any) => {
+        check(c.p[0]);
+        const s = mine();
+        if (s.option !== "buy_more") d.fail(400, "Choose Buy More Get More first");
+        s.thaiInvoices = [thailandInvoiceFrom(c, [...s.invoices, ...thailandView([], s.thaiInvoices).invoices], d), ...(s.thaiInvoices ?? [])];
+        return { success: true };
+    });
+
     on("POST", "/schemes/:id/thailand/claims", ({ p, body }: any) => {
         check(p[0]);
         const s = mine();
         if (s.option !== "buy_more") d.fail(400, "You have no Thailand invoices");
-        const now = thailandView(s.thailand ?? []);
+        const now = thailandView(s.thailand ?? [], s.thaiInvoices);
         const problem = thailandClaimProblem(now, body.trips, body.qualifications);
         if (problem) d.fail(400, problem);
         s.thailand = [{ id: `th-${d.nextId()}`, status: "requested", qualifications: now.left, trips: body.trips, amaze: now.amaze_left, note: null, requested_at: iso(d.now()), reviewed_at: null }, ...(s.thailand ?? [])];
@@ -225,6 +238,21 @@ export function registerSellMoreRoutes(on: On, S: any, d: Deps) {
         s.freeSets.unshift({ id: `fs-${d.nextId()}`, offer: pick.offer1 ? "offer1" : "offer2", offer1_qty: pick.offer1, offer2_qty: pick.offer2, used: setsForPick(bm.available, pick), status: "requested", note: null, requested_at: iso(d.now()), sent_at: null });
         return { success: true };
     });
+}
+
+/** A Thailand invoice from the form, checked as the live portal does; it waits for head office. */
+export function thailandInvoiceFrom({ body, form }: any, taken: any[], d: Pick<Deps, "fail" | "nextId" | "now">) {
+    const files: File[] = [];
+    form?.forEach((v: any, k: string) => { if (k === "invoice" && v instanceof File) files.push(v); });
+    const no = String(body.invoice_no ?? "").trim(), date = String(body.invoice_date ?? "");
+    const sets = readThailandSets(body.thailand_sets) ?? { sportz: 0, any: 0 };
+    if (!files.length) d.fail(400, "Add the invoice file");
+    if (!no) d.fail(400, "Enter the invoice number");
+    const wrong = offerDateProblem("thailand", date);
+    if (wrong) d.fail(400, wrong);
+    if (sets.sportz + sets.any <= 0) d.fail(400, "Enter the Sportz series and any other series sets");
+    if (taken.some(i => i.invoice_no.toLowerCase() === no.toLowerCase() && i.status !== "rejected")) d.fail(400, "This invoice number has already been added.");
+    return { id: `thai-${d.nextId()}`, invoice_no: no, invoice_date: date, status: "pending", review_note: null, created_at: iso(d.now()), files: files.map(f => ({ name: f.name, url: URL.createObjectURL(f) })), thailand_sets: sets };
 }
 
 export const isSellMoreId = (id: string) => id === SELL_MORE_ID;

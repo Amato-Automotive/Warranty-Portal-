@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Circle, Gift, Loader2, Package, Plane } from "lucide-react";
+import { CheckCircle2, Circle, Gift, Loader2, Package, Plane, Plus } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -7,15 +7,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { shortDay, stampDay, type StoreBuyMore, type StoreThailand, type ThailandInvoiceRow } from "@/lib/sellMore";
-import { COVERS_PER_QUALIFICATION, OPTION1_SPORTZ, OPTION2_ANY } from "../../../../server/src/services/thailandScheme";
+import { AMAZE_FREE, COVERS_PER_QUALIFICATION, OPTION1_SPORTZ, OPTION2_ANY } from "../../../../server/src/services/thailandScheme";
 import { FocTotal } from "./FocTotal";
 import { Card, ProgressRow, StatusPill } from "./schemeUi";
 import { RejectionNote } from "./RejectionNote";
+import { InvoiceForm } from "./BuyMoreView";
 
 /**
- * The Thailand scheme for a store with invoices in it (24 Nov 2026): how often
- * its approved sets qualify, its reward choice, and its invoices. Head office
- * adds and counts these invoices, so there is nothing to add here. For each
+ * The Thailand scheme for a store (24 Nov 2026): how often its approved sets
+ * qualify, its reward choice, and its invoices. The store adds its invoices
+ * here, only those of the offer date; head office approves them. For each
  * qualification the store takes the trip (one at most) or 180 steering covers;
  * the free Amaze sets come with either.
  */
@@ -55,8 +56,8 @@ export function ThailandSummary({ data, onOpen }: { data: StoreThailand; onOpen:
                 </div>
             ) : (
                 <>
-                    <ProgressRow label={`${tr("Option 1", "विकल्प 1")} · Sportz`} have={data.sportz} need={OPTION1_SPORTZ} />
-                    <ProgressRow label={`${tr("Option 2", "विकल्प 2")} · ${tr("any series", "कोई भी सीरीज़")}`} have={data.sportz + data.any} need={OPTION2_ANY} />
+                    <ProgressRow label={tr("Sportz series", "Sportz सीरीज़")} have={data.sportz} need={OPTION1_SPORTZ} />
+                    <ProgressRow label={tr("Any series", "कोई भी सीरीज़")} have={data.sportz + data.any} need={OPTION2_ANY} />
                 </>
             )}
             <p className="text-sm text-slate-600">{data.sportz + data.any} {tr("sets approved", "सेट मंज़ूर")}</p>
@@ -69,17 +70,19 @@ export function ThailandSummary({ data, onOpen }: { data: StoreThailand; onOpen:
     );
 }
 
-export function ThailandInvoices({ list }: { list: ThailandInvoiceRow[] }) {
+export function ThailandInvoices({ list, onSendAgain }: { list: ThailandInvoiceRow[]; onSendAgain?: (i: ThailandInvoiceRow) => void }) {
     const { tr } = useLanguage();
+    if (!list.length) return <p className="py-3 text-sm text-slate-600">{tr("No Thailand invoices yet.", "अभी कोई थाईलैंड इनवॉइस नहीं।")}</p>;
     return (
         <ul className="divide-y divide-slate-100">
             {list.map(i => (
                 <li key={i.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
                     <div className="min-w-0">
                         <p className="font-semibold text-slate-900">{i.invoice_no}</p>
-                        <p className="text-slate-600">{shortDay(i.invoice_date)}{i.status === "approved" && i.thailand_sets ? ` · Sportz × ${i.thailand_sets.sportz}, ${tr("Any other", "कोई और")} × ${i.thailand_sets.any}` : ""}</p>
+                        <p className="text-slate-600">{shortDay(i.invoice_date)}{i.status !== "rejected" && i.thailand_sets ? ` · Sportz × ${i.thailand_sets.sportz}, ${tr("Any other", "कोई और")} × ${i.thailand_sets.any}` : ""}</p>
                         {i.status === "rejected" && i.review_note && <RejectionNote note={i.review_note} className="text-rose-700" />}
                         <p className="flex flex-wrap gap-3 text-xs">{i.files.map(f => <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="break-all font-medium text-orange-700 underline">{f.name}</a>)}</p>
+                        {i.status === "rejected" && onSendAgain && <Button size="sm" variant="outline" className="mt-2 h-8 text-xs" onClick={() => onSendAgain(i)}>{tr("Send again", "फिर से भेजें")}</Button>}
                     </div>
                     <StatusPill status={i.status === "approved" ? "good" : i.status === "rejected" ? "bad" : "wait"}>
                         {i.status === "approved" ? tr("Approved", "मंज़ूर") : i.status === "rejected" ? tr("Rejected", "अस्वीकृत") : tr("Waiting for approval", "मंज़ूरी बाकी")}
@@ -90,13 +93,33 @@ export function ThailandInvoices({ list }: { list: ThailandInvoiceRow[] }) {
     );
 }
 
-export function ThailandCard({ schemeId, data, buyMore, reload }: { schemeId: string; data: StoreThailand; buyMore?: StoreBuyMore | null; reload: () => Promise<unknown> }) {
+/** The scheme's rules, from head office's announcement, with how the portal takes the invoices. `distributor` sees them for its stores. */
+export function ThailandRules() {
+    const { tr } = useLanguage();
+    return (
+        <Card title={tr("Thailand Trip 2027: rules", "थाईलैंड ट्रिप 2027: नियम")}>
+            <ol className="list-decimal space-y-2 pl-5 text-sm leading-6 text-slate-700">
+                <li>{tr("One day offer: 24 November 2026 only. Only invoices with this date count.", "एक दिन का ऑफ़र: सिर्फ़ 24 नवंबर 2026। सिर्फ़ इसी तारीख़ के इनवॉइस गिने जाएँगे।")}</li>
+                <li>{tr(`Sportz series: buy ${OPTION1_SPORTZ} sets and get Thailand Trip 2027, plus ${AMAZE_FREE.option1} sets of 2-row Amaze seat covers FOC.`, `Sportz सीरीज़: ${OPTION1_SPORTZ} सेट खरीदें और थाईलैंड ट्रिप 2027 के साथ 2-रो Amaze सीट कवर के ${AMAZE_FREE.option1} सेट FOC पाएँ।`)}</li>
+                <li>{tr(`Any series: buy ${OPTION2_ANY} seat cover sets and get Thailand Trip 2027, plus ${AMAZE_FREE.option2} sets of 2-row Amaze seat covers FOC.`, `कोई भी सीरीज़: ${OPTION2_ANY} सीट कवर सेट खरीदें और थाईलैंड ट्रिप 2027 के साथ 2-रो Amaze सीट कवर के ${AMAZE_FREE.option2} सेट FOC पाएँ।`)}</li>
+                <li>{tr(`A store can qualify more than once. It can take one trip; for each other qualification, or instead of the trip, it gets ${COVERS_PER_QUALIFICATION} Unstitch Steering Covers FOC.`, `एक स्टोर एक से ज़्यादा बार क्वालिफ़ाई कर सकता है। ट्रिप एक ही मिलेगी; बाकी हर क्वालिफ़िकेशन पर, या ट्रिप की जगह, ${COVERS_PER_QUALIFICATION} Unstitch स्टीयरिंग कवर FOC मिलेंगे।`)}</li>
+                <li>{tr("Only for franchisee stores.", "सिर्फ़ फ्रैंचाइज़ी स्टोर के लिए।")}</li>
+                <li>{tr("Add these invoices under Thailand, not in Buy More Get More. Only sets on invoices approved by head office count.", "ये इनवॉइस थाईलैंड में जोड़ें, Buy More Get More में नहीं। हेड ऑफिस से मंज़ूर इनवॉइस के सेट ही गिने जाएँगे।")}</li>
+            </ol>
+        </Card>
+    );
+}
+
+export function ThailandCard({ schemeId, data, buyMore, canAdd, reload }: { schemeId: string; data: StoreThailand; buyMore?: StoreBuyMore | null; canAdd?: boolean; reload: () => Promise<unknown> }) {
     const { toast } = useToast();
     const { t, tr, locale } = useLanguage();
     /* What is chosen for each qualification still open, by its place in the list. */
     const [picks, setPicks] = useState<Record<number, "trip" | "covers">>({});
     const [asking, setAsking] = useState(false);
     const [sending, setSending] = useState(false);
+    const [adding, setAdding] = useState(false);
+    const [again, setAgain] = useState<{ invoice_no: string; invoice_date: string } | null>(null);
+    const waiting = data.invoices.filter(i => i.status === "pending").length;
     const all = data.sportz + data.any;
     const places = Array.from({ length: data.left }, (_, i) => i);
     const trips = places.filter(i => picks[i] === "trip").length;
@@ -148,14 +171,15 @@ export function ThailandCard({ schemeId, data, buyMore, reload }: { schemeId: st
                     <div>
                         <h2 className="text-base font-bold text-slate-900">{tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")}</h2>
                         <p className="mt-0.5 text-sm text-slate-600">{all} {tr("sets approved", "सेट मंज़ूर")} · Sportz {data.sportz} · {tr("Any other", "कोई और")} {data.any}</p>
+                        {waiting > 0 && <p className="mt-0.5 text-sm font-semibold text-amber-700">{waiting === 1 ? tr("1 invoice waiting for approval", "1 इनवॉइस की मंज़ूरी बाकी") : tr(`${waiting} invoices waiting for approval`, `${waiting} इनवॉइस की मंज़ूरी बाकी`)}</p>}
                     </div>
                     <p className={cn("text-lg font-bold", data.qualifications ? "text-emerald-700" : "text-slate-600")}>
                         {data.qualifications ? tr(`You qualify × ${data.qualifications}`, `आप क्वालिफ़ाई × ${data.qualifications}`) : tr("Not qualified", "क्वालिफ़ाई नहीं")}
                     </p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                    {option(tr("Option 1", "विकल्प 1"), `${OPTION1_SPORTZ} ${tr("Sportz sets", "Sportz सेट")}`, data.option1, data.sportz, OPTION1_SPORTZ)}
-                    {option(tr("Option 2", "विकल्प 2"), `${OPTION2_ANY} ${tr("sets, any series", "सेट, कोई भी सीरीज़")}`, data.option2, all, OPTION2_ANY)}
+                    {option(tr("Sportz series", "Sportz सीरीज़"), `${OPTION1_SPORTZ} ${tr("Sportz sets", "Sportz सेट")}`, data.option1, data.sportz, OPTION1_SPORTZ)}
+                    {option(tr("Any series", "कोई भी सीरीज़"), `${OPTION2_ANY} ${tr("sets, any series", "सेट, कोई भी सीरीज़")}`, data.option2, all, OPTION2_ANY)}
                 </div>
             </Card>
 
@@ -196,7 +220,11 @@ export function ThailandCard({ schemeId, data, buyMore, reload }: { schemeId: st
                 </Card>
             )}
 
-            <Card title={tr("Thailand invoices", "थाईलैंड इनवॉइस")}><div className="-my-3"><ThailandInvoices list={data.invoices} /></div></Card>
+            <Card title={tr("Thailand invoices", "थाईलैंड इनवॉइस")}
+                action={canAdd && <Button className="h-10 bg-orange-500 px-4 font-semibold hover:bg-orange-600" onClick={() => { setAgain(null); setAdding(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें")}</Button>}>
+                <div className="-my-3"><ThailandInvoices list={data.invoices} onSendAgain={canAdd ? i => { setAgain({ invoice_no: i.invoice_no, invoice_date: i.invoice_date }); setAdding(true); } : undefined} /></div>
+            </Card>
+            {canAdd && <InvoiceForm thailand open={adding} schemeId={schemeId} products={[]} again={again} title={tr("Add a Thailand invoice (24 Nov 2026)", "थाईलैंड इनवॉइस जोड़ें (24 नवंबर 2026)")} onClose={() => setAdding(false)} onDone={reload} />}
 
             <Dialog open={asking} onOpenChange={v => !sending && setAsking(v)}>
                 <DialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-y-auto rounded-2xl sm:max-w-md">

@@ -29,6 +29,7 @@ function Overview({ schemeId, refreshKey, go }: { schemeId: string; refreshKey: 
 
     const todo: { n: number; label: string; hint?: string; tab: Tab }[] = [
         { n: d.invoices_waiting, label: "Invoices to review", hint: d.oldest_invoice ? `Oldest from ${stampDay(d.oldest_invoice)}` : undefined, tab: "option2" },
+        { n: d.thailand_waiting ?? 0, label: "Thailand invoices to review", hint: d.oldest_thailand ? `Oldest from ${stampDay(d.oldest_thailand)}` : undefined, tab: "thailand" },
         { n: d.redeem_waiting, label: "Option 2 redeem requests", tab: "option2" },
         { n: d.reward_waiting, label: "Option 1 reward requests", tab: "option1" },
         { n: d.no_target, label: `Option 1 stores with no target`, hint: d.month_label, tab: "option1" },
@@ -50,7 +51,7 @@ function Overview({ schemeId, refreshKey, go }: { schemeId: string; refreshKey: 
         <div className="space-y-4">
             <section>
                 <h3 className="mb-2 text-sm font-bold text-slate-900">To do now</h3>
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
                     {todo.map(t => (
                         <button key={t.label} type="button" onClick={() => go(t.tab)}
                             className={cn("rounded-xl border p-4 text-left transition-colors hover:border-orange-400", t.n ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white")}>
