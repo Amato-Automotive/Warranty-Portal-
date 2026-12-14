@@ -17,7 +17,8 @@ import { AdminAddInvoice, StoreInvoices, type Review } from "./BuyMoreTab";
  * Get More until the admin moves them here, one invoice or a whole store at a
  * time; a moved invoice leaves the store's Buy More balance. Moves can be undone.
  * Since 7 Dec 2026 the admin also checks (approves / rejects) the invoices here
- * and adds a Thailand invoice for a store directly.
+ * and adds a Thailand invoice for a store directly. Since 14 Dec 2026 stores and
+ * distributors send theirs here themselves; those wait for a check.
  */
 
 type Track = "thailand" | "buy_more";
@@ -55,7 +56,7 @@ const sentBy = (i: ThailandInvoice) => i.added_by_admin_name ? `Head office (${i
 export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refreshKey: number }) {
     const { toast } = useToast();
     const [d, setD] = useState<ThailandData | null>(null);
-    const [view, setView] = useState<Track>("buy_more");
+    const [view, setView] = useState<Track>("thailand");
     /* The stores' reward requests, instead of the invoices. */
     const [rewards, setRewards] = useState(false);
     const [q, setQ] = useState("");
@@ -112,6 +113,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
     const inBuyMore = d.invoices.filter(i => i.track === "buy_more");
     const storesIn = (list: ThailandInvoice[]) => new Set(list.map(i => i.store_id)).size;
     const thaiApproved = counted(thailand);
+    const thaiWaiting = thailand.filter(i => i.status === "pending").length;
 
     const doMove = async () => {
         if (!move) return;
@@ -140,9 +142,9 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
         <div className="space-y-4">
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 {[
-                    { label: "24 Nov invoices", value: d.invoices.length, sub: `${storesIn(d.invoices)} stores` },
+                    { label: "Invoices", value: d.invoices.length, sub: `${storesIn(d.invoices)} stores` },
                     { label: "Still in Buy More", value: inBuyMore.length, sub: `${storesIn(inBuyMore)} stores` },
-                    { label: "Moved to Thailand", value: thailand.length, sub: `${storesIn(thailand)} stores` },
+                    { label: "In Thailand", value: thailand.length, sub: `${storesIn(thailand)} stores${thaiWaiting ? ` · ${thaiWaiting} waiting` : ""}` },
                     { label: "Approved sets (counted)", value: thaiApproved.sportz + thaiApproved.any, sub: `Sportz ${thaiApproved.sportz} · Any ${thaiApproved.any}` },
                 ].map(t => (
                     <div key={t.label} className="rounded-2xl border border-slate-100 bg-white p-3.5">
@@ -155,7 +157,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
 
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-100 bg-white p-3">
                 <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold">
-                    {([["buy_more", `Still in Buy More (${inBuyMore.length})`], ["thailand", `Moved to Thailand (${thailand.length})`]] as const).map(([k, l]) => (
+                    {([["thailand", `In Thailand (${thailand.length})`], ["buy_more", `Still in Buy More (${inBuyMore.length})`]] as const).map(([k, l]) => (
                         <button key={k} type="button" onClick={() => { setView(k); setRewards(false); }} aria-pressed={!rewards && view === k}
                             className={cn("rounded-md px-3 py-1.5", !rewards && view === k ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-800")}>{l}</button>
                     ))}

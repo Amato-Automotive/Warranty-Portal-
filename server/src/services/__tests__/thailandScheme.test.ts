@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readThailandSets, thailandQualifications } from '../thailandScheme.js';
+import { offerDateProblem, readThailandSets, thailandQualifications } from '../thailandScheme.js';
 
 test('Thailand: reads entered quantities', () => {
     assert.deepEqual(readThailandSets({ sportz: '24', any: 12.7 }), { sportz: 24, any: 12 });
@@ -27,4 +27,12 @@ test('Thailand: Sportz used for Option 1 is not counted again', () => {
     assert.deepEqual(thailandQualifications({ sportz: 24, any: 40 }), { option1: 1, option2: 1, total: 2 });
     // 72 Sportz: three Option 1, or two Option 2: three wins
     assert.deepEqual(thailandQualifications({ sportz: 72, any: 0 }), { option1: 3, option2: 0, total: 3 });
+});
+
+test('Thailand: each scheme takes only its own invoice dates', () => {
+    assert.equal(offerDateProblem('thailand', '2026-11-24'), null);
+    assert.match(String(offerDateProblem('thailand', '2026-11-25')), /only invoices dated 24 Nov 2026/);
+    assert.match(String(offerDateProblem('thailand', '')), /24 Nov 2026/);
+    assert.match(String(offerDateProblem('buy_more', '2026-11-24')), /go in the Thailand scheme/);
+    assert.equal(offerDateProblem('buy_more', '2026-11-23'), null);
 });

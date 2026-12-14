@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
     Loader2, Gift, ArrowLeft, Trophy, Plus, Paperclip, CalendarDays, Upload, RefreshCw, Phone, Mail, Maximize2, Download,
-    CheckCircle2, Clock, ChevronRight, FileText, Medal, X,
+    CheckCircle2, Clock, ChevronRight, FileText, Medal, Plane, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -120,6 +120,8 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
     const [list, setList] = useState<Listed[] | null>(null);
     const [tab, setTab] = useState<"now" | "upcoming" | "past">("now");
     const [openId, setOpenId] = useState<string | null>(initialOpenId);
+    /* The Thailand scheme opens on a page of its own, though it belongs to Sell More / Buy More. */
+    const [thailandOnly, setThailandOnly] = useState(false);
     /* Opening a scheme from its card's "Submit invoice" opens the form too. */
     const [startSubmit, setStartSubmit] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -137,14 +139,16 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
         past: (list ?? []).filter(s => s.state === "closed"),
     }), [list]);
 
-    if (openId) return <SchemeView id={openId} startSubmit={startSubmit} onBack={() => { setOpenId(null); setStartSubmit(false); load(); }} />;
+    if (openId) return <SchemeView id={openId} startSubmit={startSubmit} thailandOnly={thailandOnly} onBack={() => { setOpenId(null); setThailandOnly(false); setStartSubmit(false); load(); }} />;
 
     if (list === null) {
         return <div className="flex items-center justify-center min-h-[400px] gap-3 text-slate-400"><Loader2 className="h-5 w-5 animate-spin text-orange-500" /><span className="text-sm font-medium">{t("Loading schemes…")}</span></div>;
     }
 
     const shown = groups[tab];
-    const open = (id: string, submit = false) => { setStartSubmit(submit); setOpenId(id); };
+    const thailandIn = (k: keyof typeof groups) => groups[k].filter(s => s.sell_more?.thailand || s.sell_more?.can_add_thailand);
+    const nameOf = (s: Listed) => (s.sell_more?.option === "buy_more" ? "Buy More Get More" : s.sell_more?.option === "sell_more" ? "Sell More Earn More" : s.title);
+    const open = (id: string, submit = false, thailand = false) => { setStartSubmit(submit); setThailandOnly(thailand); setOpenId(id); };
     return (
         <div className="space-y-6">
             <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
@@ -157,7 +161,7 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
                         {([["now", "Running"], ["upcoming", "Coming up"], ["past", "Past"]] as const).map(([k, l]) => (
                             <button key={k} type="button" onClick={() => setTab(k)}
                                 className={cn("flex-1 sm:flex-none px-2 sm:px-3 py-1.5 rounded-md transition-colors whitespace-nowrap", tab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}>
-                                {t(l)} <span className="tabular-nums text-slate-400">{groups[k].length}</span>
+                                {t(l)} <span className="tabular-nums text-slate-400">{groups[k].length + thailandIn(k).length}</span>
                             </button>
                         ))}
                     </div>
@@ -180,25 +184,26 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
                 </div>
             ) : (
                 <div className="space-y-4">
-                    {shown.map(s => {
+                    {/* The Thailand scheme follows the scheme it belongs to. */}
+                    {shown.flatMap(s => {
                         const a = s.achieved;
-                        return (
+                        return [(
                             <div key={s.id} className="group rounded-xl border border-slate-200 bg-white overflow-hidden hover:border-orange-300 hover:shadow-md transition-all flex flex-col sm:flex-row">
-                                <button type="button" onClick={() => open(s.id)} className="sm:w-48 h-32 sm:h-auto shrink-0 bg-slate-100 overflow-hidden" aria-label={s.title}>
+                                <button type="button" onClick={() => open(s.id)} className="sm:w-48 h-32 sm:h-auto shrink-0 bg-slate-100 overflow-hidden" aria-label={nameOf(s)}>
                                     <Poster url={s.banner_url} className="group-hover:scale-[1.02] transition-transform duration-500" />
                                 </button>
                                 <div className="flex-1 min-w-0 p-4 sm:p-5 flex flex-col gap-3">
                                     <div className="flex items-start justify-between gap-3">
                                         <div className="min-w-0">
                                             <p className="text-xs font-semibold uppercase tracking-wide text-orange-600">{t(CATEGORY_LABEL[s.category])}</p>
-                                            <button type="button" onClick={() => open(s.id)} className="text-left text-lg font-bold text-slate-900 hover:text-orange-700 leading-snug">{s.title}</button>
+                                            <button type="button" onClick={() => open(s.id)} className="text-left text-lg font-bold text-slate-900 hover:text-orange-700 leading-snug">{nameOf(s)}</button>
                                             {s.summary && <p className="text-sm text-slate-600 mt-1 line-clamp-2">{s.summary}</p>}
                                         </div>
                                         <StatePill state={s.state} end={s.open_window?.end ?? s.ends_on} />
                                     </div>
                                     <p className="text-sm flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-500">
                                         <CalendarDays className="h-4 w-4 text-slate-400" />
-                                        <OpenNote open={s.open_window} next={s.next_window} closed={s.state === "closed"} />
+                                        {s.run === "sell_more" ? <span>{formatDay(s.starts_on)} – {formatDay(s.ends_on)}</span> : <OpenNote open={s.open_window} next={s.next_window} closed={s.state === "closed"} />}
                                         {s.windows.length > 1 && <span className="text-slate-400">· {tr(`${s.windows.length} windows`, `${s.windows.length} बार`)}</span>}
                                     </p>
 
@@ -251,7 +256,7 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
                                     </div>
                                 </div>
                             </div>
-                        );
+                        ), ...(thailandIn(tab).includes(s) ? [<ThailandListCard key={`${s.id}-thailand`} data={s.sell_more!} onOpen={() => open(s.id, false, true)} />] : [])];
                     })}
                 </div>
             )}
@@ -259,9 +264,36 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
     );
 };
 
+/** The Thailand scheme in the list, apart from Buy More: where the store stands, and the way in to add its invoices. */
+function ThailandListCard({ data, onOpen }: { data: SellMoreCard; onOpen: () => void }) {
+    const { t, tr } = useLanguage();
+    const s = data.thailand;
+    const cells: [string, string | number][] = s ? [
+        [tr("Sets approved", "मंज़ूर सेट"), s.sets], [tr("Qualified", "क्वालिफ़ाई"), s.qualifications ? `× ${s.qualifications}` : "—"], [tr("Invoices waiting", "इनवॉइस बाकी"), s.waiting],
+    ] : [];
+    return (
+        <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-all hover:border-orange-300 hover:shadow-md sm:flex-row">
+            <button type="button" onClick={onOpen} aria-label={tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")} className="flex h-32 shrink-0 items-center justify-center bg-sky-50 sm:h-auto sm:w-48"><Plane className="h-10 w-10 text-sky-500" /></button>
+            <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:p-5">
+                <button type="button" onClick={onOpen} className="text-left text-lg font-bold leading-snug text-slate-900 hover:text-orange-700">{tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")}</button>
+                <p className="flex items-center gap-2 text-sm text-slate-500"><CalendarDays className="h-4 w-4 text-slate-400" />{tr("One day offer · 24 Nov 2026", "एक दिन का ऑफ़र · 24 नवंबर 2026")}</p>
+                {cells.length > 0 && (
+                    <div className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-slate-100 bg-slate-200 text-sm [&>div]:bg-slate-50">
+                        {cells.map(([l, v]) => <div key={l} className="min-w-0 px-3 py-2"><p className="text-xs text-slate-500">{l}</p><p className="font-bold tabular-nums text-slate-900">{v}</p></div>)}
+                    </div>
+                )}
+                <div className="mt-auto flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end [&>button]:w-full sm:[&>button]:w-auto">
+                    <Button variant="ghost" size="sm" className="text-slate-600" onClick={onOpen}>{t("View details")} <ChevronRight className="ml-0.5 h-4 w-4" /></Button>
+                    {(s?.left || data.can_add_thailand) && <Button size="sm" className="h-10 bg-orange-500 hover:bg-orange-600 sm:h-9" onClick={onOpen}>{s?.left ? tr("Choose your reward", "अपना रिवॉर्ड चुनें") : tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें")}</Button>}
+                </div>
+            </div>
+        </div>
+    );
+}
+
 type ViewTab = "entries" | "rewards" | "how" | "leaderboard" | "terms";
 
-function SchemeView({ id, startSubmit, onBack }: { id: string; startSubmit: boolean; onBack: () => void }) {
+function SchemeView({ id, startSubmit, thailandOnly, onBack }: { id: string; startSubmit: boolean; thailandOnly?: boolean; onBack: () => void }) {
     const { toast } = useToast();
     const { t, tr } = useLanguage();
     const [d, setD] = useState<Detail | null>(null);
@@ -287,7 +319,7 @@ function SchemeView({ id, startSubmit, onBack }: { id: string; startSubmit: bool
     }, [startSubmit, Boolean(d)]);
 
     if (!d) return <div className="flex items-center justify-center min-h-[400px] gap-3 text-slate-400"><Loader2 className="h-5 w-5 animate-spin text-orange-500" /></div>;
-    if (d.sell_more) return <SellMoreView scheme={d.scheme} data={d.sell_more} onBack={onBack} onRefresh={load} />;
+    if (d.sell_more) return <SellMoreView scheme={d.scheme} data={d.sell_more} thailandOnly={thailandOnly} onBack={onBack} onRefresh={load} />;
     if (d.targets) return <SchemeTargetView scheme={d.scheme} targets={d.targets} onBack={onBack} onRefresh={load} />;
     const s = d.scheme;
     const a = d.achieved;

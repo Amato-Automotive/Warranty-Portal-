@@ -10,7 +10,7 @@ import {
     type SchemeWindow, type EntryLine, type Club, type ImportRow, type InvoiceIn,
 } from '../services/schemeRules.js';
 import { correctEntry, type EntryEdit } from '../services/schemeCorrection.js';
-import { THAILAND, BUY_MORE_ONLY, readThailandSets, thailandQualifications, amazeFor, COVERS_PER_QUALIFICATION, thailandStanding, thailandClaimProblem, thailandApprovalProblem, type ThailandClaim, type ThailandSets, type Track } from '../services/thailandScheme.js';
+import { THAILAND, BUY_MORE_ONLY, offerDateProblem, readThailandSets, thailandQualifications, amazeFor, COVERS_PER_QUALIFICATION, thailandStanding, thailandClaimProblem, thailandApprovalProblem, type ThailandClaim, type ThailandSets, type Track } from '../services/thailandScheme.js';
 import { buySold, foc, mergeSold, oldSplit, sellSold, thailandSold, valueSplit } from '../services/programReport.js';
 import {
     readSettings, settingsProblems, stepProblems, readSteps, periodsOf, targetResult, planTargetImport,
@@ -817,6 +817,12 @@ async function thailandForStores(scheme: Scheme, storeIds: string[]) {
     return out;
 }
 
+/** The Thailand scheme on a store's scheme list: where it stands, or null with no invoice in it. */
+async function thailandCard(scheme: Scheme, storeId: string) {
+    const t = (await thailandForStores(scheme, [storeId])).get(storeId);
+    return t ? { sets: t.sportz + t.any, qualifications: t.qualifications, left: t.left, waiting: t.invoices.filter((i: any) => i.status === 'pending').length } : null;
+}
+
 /** One change at a time to a store's rewards, so two clicks or two admins can't spend the same sets twice. */
 async function withStoreLock<T>(storeId: string, run: () => Promise<T>): Promise<T> {
     const conn = await (db as any).getConnection();
@@ -883,7 +889,7 @@ async function distributorMayAdd(schemeId: string, distributorId: string) {
  * that sent it (or that the admin says it came from). `admin` is set when head
  * office adds it; `approve` then saves it already approved.
  */
-async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, storeId: string, addedBy: string | null, admin?: { approve: boolean; thailand?: boolean }) {
+async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, storeId: string, addedBy: string | null, thailand: boolean, admin?: { approve: boolean }) {
     const files = (uploadedFiles(req).invoice ?? []);
     const allowed = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf'];
     const bad = files.find(f => !allowed.includes(f.ext) || f.size > 10 * 1024 * 1024);
@@ -892,11 +898,12 @@ async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, store
     const invoice_no = String(req.body?.invoice_no ?? '').trim().slice(0, 60);
     const invoice_date = String(req.body?.invoice_date ?? '').trim();
     /* A Thailand scheme invoice is counted as Sportz series and any other series sets, not the Buy More kinds (9 Dec 2026). */
-    const thaiSets = admin?.thailand ? readThailandSets(req.body?.thailand_sets) ?? { sportz: 0, any: 0 } : null;
+    const thaiSets = thailand ? readThailandSets(req.body?.thailand_sets) ?? { sportz: 0, any: 0 } : null;
     const sets = thaiSets ? readSets({}) : readSets(req.body?.sets);
     const problems = invoiceProblems({ invoice_no, invoice_date, sets: thaiSets ? { ...sets, other: thaiSets.sportz + thaiSets.any } : sets, files: files.length }, scheme.starts_on, scheme.ends_on, dayOf(new Date()))
         .map(p => thaiSets && p === 'Enter the sets on this invoice' ? 'Enter the Sportz series and any other series sets' : p);
-    if (problems.length) return res.status(400).json({ error: problems[0] });
+    const wrongDate = admin ? null : offerDateProblem(thailand ? 'thailand' : 'buy_more', invoice_date);
+    if (problems.length || wrongDate) return res.status(400).json({ error: problems[0] ?? wrongDate });
 
     /* One invoice counts once: the same file or number again is refused, unless it was rejected. */
     const [mine]: any = await db.execute("SELECT invoice_no, files, created_at FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id = ? AND status <> 'rejected'", [scheme.id, storeId]);
@@ -909,15 +916,15 @@ async function saveBuyInvoice(req: Request, res: Response, scheme: Scheme, store
     const id = uuidv4();
     const user = (req as any).user;
     const approved = Boolean(admin?.approve);
-    /* Head office adding a Thailand scheme invoice: it goes straight to the Thailand scheme, never into Buy More (7 Dec 2026). */
-    const thailand = Boolean(admin?.thailand);
+    /* A Thailand scheme invoice goes straight to the Thailand scheme, never into Buy More (7 Dec 2026). What a store or distributor counted waits for head office. */
+    const counter = thailand ? (admin ? String(user?.name ?? '').slice(0, 120) || null : addedBy ? 'Distributor' : 'Store') : null;
     await db.execute(
         `INSERT INTO scheme_buy_invoices (id, scheme_id, store_id, invoice_no, invoice_date, files, sets, read_sets, added_by_distributor_id, added_by_admin_id, added_by_admin_name, status, reviewed_by, reviewed_at, track, track_note, track_by_name, track_at, thailand_sets, thailand_sets_by, thailand_sets_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${approved ? 'NOW()' : 'NULL'}, ?, ?, ?, ${thailand ? 'NOW()' : 'NULL'}, ?, ?, ${thaiSets ? 'NOW()' : 'NULL'})`,
         [id, scheme.id, storeId, invoice_no, invoice_date, JSON.stringify(files), JSON.stringify(sets), req.body?.read_sets ? JSON.stringify(readSets(req.body.read_sets)) : null, addedBy,
             admin ? (user?.id ?? null) : null, admin ? String(user?.name ?? '').slice(0, 120) || null : null, approved ? 'approved' : 'pending', approved ? (user?.id ?? null) : null,
-            thailand ? 'thailand' : null, thailand ? 'Added to the Thailand scheme by head office' : null, thailand ? (String(user?.name ?? '').slice(0, 120) || null) : null,
-            thaiSets ? JSON.stringify(thaiSets) : null, thaiSets ? (String(user?.name ?? '').slice(0, 120) || null) : null]
+            thailand ? 'thailand' : null, thailand ? `Added to the Thailand scheme by ${admin ? 'head office' : addedBy ? 'the distributor' : 'the store'}` : null, counter,
+            thaiSets ? JSON.stringify(thaiSets) : null, counter]
     );
     if (admin) log(req, 'SCHEME_BUY_INVOICE_ADDED_BY_ADMIN', scheme, { invoice_id: id, store_id: storeId, invoice_no, invoice_date, sets: thaiSets ?? sets, distributor_id: addedBy, approved, thailand });
     res.json({ success: true, id, status: approved ? 'approved' : 'pending' });
@@ -941,7 +948,7 @@ async function adminAddInvoice(req: Request, res: Response, thailand: boolean) {
             if (!m) return res.status(400).json({ error: "That distributor is not one of this store's distributors" });
         }
         const approve = ['1', 'true', 'yes'].includes(String(req.body?.approve ?? '').toLowerCase());
-        await saveBuyInvoice(req, res, scheme, storeId, distributorId, { approve, thailand });
+        await saveBuyInvoice(req, res, scheme, storeId, distributorId, thailand, { approve });
     } catch (error: any) {
         console.error('[Schemes] admin buy more add:', error);
         res.status(500).json({ error: 'Could not add the invoice' });
@@ -1583,6 +1590,8 @@ export class SchemeController {
             }
             const [[invoices]]: any = await db.execute(
                 `SELECT SUM(status = 'pending') AS waiting, MIN(CASE WHEN status = 'pending' THEN created_at END) AS oldest FROM scheme_buy_invoices WHERE scheme_id = ? AND ${BUY_MORE_ONLY}`, [scheme.id]);
+            const [[thai]]: any = await db.execute(
+                "SELECT SUM(status = 'pending') AS waiting, MIN(CASE WHEN status = 'pending' THEN created_at END) AS oldest FROM scheme_buy_invoices WHERE scheme_id = ? AND track = 'thailand'", [scheme.id]);
             const [approved]: any = await db.execute(`SELECT sets FROM scheme_buy_invoices WHERE scheme_id = ? AND status = 'approved' AND ${BUY_MORE_ONLY}`, [scheme.id]);
             const [[free]]: any = await db.execute(
                 `SELECT SUM(status = 'requested') AS waiting, SUM(CASE WHEN status = 'approved' THEN offer1_qty + offer2_qty ELSE 0 END) AS given FROM scheme_free_sets WHERE scheme_id = ?`, [scheme.id]);
@@ -1599,6 +1608,7 @@ export class SchemeController {
                 option2: franchises.filter((f: any) => optionFor.get(f.id) === 'buy_more').length,
                 not_chosen: franchises.filter((f: any) => !optionFor.get(f.id)).map((f: any) => ({ id: f.id, name: f.name, code: f.code, city: f.city, state: f.state, brand: f.brand })),
                 invoices_waiting: Number(invoices?.waiting) || 0, oldest_invoice: invoices?.oldest ?? null,
+                thailand_waiting: Number(thai?.waiting) || 0, oldest_thailand: thai?.oldest ?? null,
                 redeem_waiting: Number(free?.waiting) || 0, free_given: Number(free?.given) || 0,
                 reward_waiting: Number(rewards?.waiting) || 0, rewards_sent: Number(rewards?.sent) || 0,
                 no_target: noTarget, month_points: Math.round(points * 100) / 100, no_series: noSeries,
@@ -2883,6 +2893,8 @@ export class SchemeController {
                         sell_more: {
                             opted: Boolean(sm.option), option: sm.option, total: sm.total, month_label: latest?.label ?? null, month_points: latest?.points ?? 0,
                             free_sets: buy?.rewards ?? 0, approved_sets: buy?.eligibility.total ?? 0,
+                            thailand: await thailandCard(s, store.id),
+                            can_add_thailand: s.status === 'published' && Boolean(sm.option),
                         },
                     });
                     continue;
@@ -2922,7 +2934,8 @@ export class SchemeController {
                 return res.status(404).json({ error: 'Scheme not found' });
             }
             if (isSellMore(scheme.id)) {
-                return res.json({ success: true, scheme: sellMoreVisible(scheme), joined: true, can_submit: false, sell_more: { ...(await sellMoreForStore(scheme, store.id)), thailand: (await thailandForStores(scheme, [store.id])).get(store.id) ?? null, only_option: store.is_franchise ? null : 'buy_more' } });
+                const sm = await sellMoreForStore(scheme, store.id);
+                return res.json({ success: true, scheme: sellMoreVisible(scheme), joined: true, can_submit: false, sell_more: { ...sm, can_add_thailand: scheme.status === 'published' && Boolean(sm.option), thailand: (await thailandForStores(scheme, [store.id])).get(store.id) ?? null, only_option: store.is_franchise ? null : 'buy_more' } });
             }
             if (scheme.settings.run === 'targets') {
                 const { eligibility: _e, ...visible } = scheme;
@@ -3036,9 +3049,27 @@ export class SchemeController {
             }
             const [[p]]: any = await db.execute('SELECT terms FROM scheme_participants WHERE scheme_id = ? AND store_id = ?', [scheme.id, store.id]);
             if (optionOf(json<any>(p?.terms, {})) !== 'buy_more') return res.status(400).json({ error: 'Choose Buy More Get More first' });
-            await saveBuyInvoice(req, res, scheme, store.id, null);
+            await saveBuyInvoice(req, res, scheme, store.id, null, false);
         } catch (error: any) {
             console.error('[Schemes] buy invoice:', error);
+            res.status(500).json({ error: 'Could not send the invoice' });
+        }
+    }
+
+    /** The Thailand scheme: an invoice of the offer date the store sends, on either option. Counts once head office approves it. */
+    static async storeThailandInvoice(req: Request, res: Response) {
+        try {
+            const store = await myStore(req);
+            if (!store) return res.status(404).json({ error: 'Store not found' });
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id) || scheme.status !== 'published' || !canSee(scheme, store)) {
+                return res.status(404).json({ error: 'Scheme not found' });
+            }
+            const [[p]]: any = await db.execute('SELECT terms FROM scheme_participants WHERE scheme_id = ? AND store_id = ?', [scheme.id, store.id]);
+            if (!optionOf(json<any>(p?.terms, {}))) return res.status(400).json({ error: 'Choose Sell More Earn More or Buy More Get More first' });
+            await saveBuyInvoice(req, res, scheme, store.id, null, true);
+        } catch (error: any) {
+            console.error('[Schemes] thailand invoice:', error);
             res.status(500).json({ error: 'Could not send the invoice' });
         }
     }
@@ -3072,6 +3103,7 @@ export class SchemeController {
             if (!dist || !scheme || !isSellMore(scheme.id) || scheme.status === 'draft') return res.status(404).json({ error: 'Scheme not found' });
             const mine = await distributorStores(scheme, dist.id);
             const thailand = await thailandForStores(scheme, mine.map((m: { store_id: string }) => m.store_id));
+            const mayAdd = scheme.status === 'published' && await distributorMayAdd(scheme.id, dist.id);
             const stores = [];
             for (const st of mine) {
                 const b = await buyMoreForStore(scheme, st.store_id);
@@ -3086,7 +3118,7 @@ export class SchemeController {
                     id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status,
                     terms: scheme.terms, banner_url: scheme.settings.option_banners?.option2 || scheme.banner_url || null,
                 },
-                can_add: scheme.status === 'published' && await distributorMayAdd(scheme.id, dist.id), stores, products: await seatCoverNames(scheme),
+                can_add: mayAdd, can_add_thailand: mayAdd, stores, products: await seatCoverNames(scheme),
             });
         } catch (error: any) {
             console.error('[Schemes] distributor buy more:', error);
@@ -3095,7 +3127,12 @@ export class SchemeController {
     }
 
     /** A distributor sends an invoice for one of its stores in the scheme. The admin approves it like any other. */
-    static async distributorBuyInvoice(req: Request, res: Response) {
+    static async distributorBuyInvoice(req: Request, res: Response) { return SchemeController.distributorInvoice(req, res, false); }
+
+    /** The same for the Thailand scheme: an invoice of the offer date. */
+    static async distributorThailandInvoice(req: Request, res: Response) { return SchemeController.distributorInvoice(req, res, true); }
+
+    private static async distributorInvoice(req: Request, res: Response, thailand: boolean) {
         try {
             const dist = await myDistributor(req);
             const scheme = await loadScheme(req.params.id);
@@ -3104,7 +3141,7 @@ export class SchemeController {
             const storeId = String(req.body?.store_id ?? '');
             const mine = await distributorStores(scheme, dist.id);
             if (!mine.some((s: { store_id: string }) => s.store_id === storeId)) return res.status(400).json({ error: 'This store is not one of yours in the scheme' });
-            await saveBuyInvoice(req, res, scheme, storeId, dist.id);
+            await saveBuyInvoice(req, res, scheme, storeId, dist.id, thailand);
         } catch (error: any) {
             console.error('[Schemes] distributor invoice:', error);
             res.status(500).json({ error: 'Could not send the invoice' });

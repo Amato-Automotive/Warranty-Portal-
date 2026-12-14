@@ -15,7 +15,8 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { readInvoiceFiles } from "@/lib/invoiceOcr";
 import { noSets, readSets, SET_KINDS, type SetKind, type Sets } from "@/lib/buyMoreReader";
-import { buildActivity, closestReward, pickOf, pickShort, shortDay, stampDay, readyText, SET_LABEL, type ActivityRow, type Offer, type OfferPick, type StoreBuyMore, type StoreThailand } from "@/lib/sellMore";
+import { buildActivity, closestReward, NO_THAILAND, pickOf, pickShort, shortDay, stampDay, readyText, SET_LABEL, type ActivityRow, type Offer, type OfferPick, type StoreBuyMore, type StoreThailand } from "@/lib/sellMore";
+import { offerDateProblem, THAILAND } from "../../../../server/src/services/thailandScheme";
 import { eligibility, pickLimits, pickProblem, setsForPick, subtractSets } from "../../../../server/src/services/sellMoreEarnMore";
 
 /**
@@ -39,7 +40,7 @@ const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, forStore, title, extra, extraReady = true, submit, sendLabel, onSent, thailand = false }: {
     open: boolean; schemeId: string; products: string[]; forStore?: { id: string; name: string }; again: { invoice_no: string; invoice_date: string } | null; onClose: () => void; onDone: () => Promise<unknown>;
     title?: string; extra?: ReactNode; extraReady?: boolean; submit?: (form: FormData) => Promise<string>; sendLabel?: string; onSent?: () => void;
-    /** A Thailand scheme invoice (head office): Sportz series and any other series sets, no reader. */
+    /** A Thailand scheme invoice: Sportz series and any other series sets, no reader. Only head office (its own `submit`) can use another date. */
     thailand?: boolean;
 }) {
     const { toast } = useToast();
@@ -65,7 +66,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
     const reset = () => { setThai({ sportz: 0, any: 0 }); setFiles([]); setInvoiceNo(""); setInvoiceDate(""); setSets(noSets()); setCheck([]); setRead(null); setReading(null); setNote(null); setReadError(null); setMissed(0); };
 
     const readThem = async (list: File[]) => {
-        if (thailand) return; // head office counts a Thailand invoice itself
+        if (thailand) return; // the sets of a Thailand invoice are entered by hand
         if (!list.length) { setSets(noSets()); setCheck([]); setRead(null); setNote(null); return; }
         setReading(tr("Reading the invoice…", "इनवॉइस पढ़ा जा रहा है…"));
         setNote(null); setReadError(null); setMissed(0);
@@ -94,7 +95,12 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
     const remove = (i: number) => { const next = files.filter((_, j) => j !== i); setFiles(next); readThem(next); };
 
     const total = thailand ? thai.sportz + thai.any : SET_KINDS.reduce((n, k) => n + (sets[k] || 0), 0);
-    const ready = files.length > 0 && invoiceNo.trim() && invoiceDate && total > 0 && !reading && extraReady;
+    /* Each scheme takes its own invoices: the offer date only in Thailand, every other date only in Buy More. */
+    const wrongDate = !submit && invoiceDate && offerDateProblem(thailand ? "thailand" : "buy_more", invoiceDate)
+        ? thailand ? tr("Only invoices dated 24 Nov 2026 can be added here.", "यहाँ सिर्फ़ 24 नवंबर 2026 की तारीख़ वाले इनवॉइस जोड़े जा सकते हैं।")
+            : tr("An invoice dated 24 Nov 2026 goes in Thailand, not in Buy More.", "24 नवंबर 2026 का इनवॉइस थाईलैंड में जोड़ें, Buy More में नहीं।")
+        : null;
+    const ready = files.length > 0 && invoiceNo.trim() && invoiceDate && !wrongDate && total > 0 && !reading && extraReady;
 
     const send = async () => {
         setSending(true);
@@ -111,7 +117,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
             if (submit) toast({ title: await submit(form) });
             else {
                 if (forStore) form.append("store_id", forStore.id);
-                await api.post(forStore ? `/schemes/distributor/${schemeId}/invoices` : `/schemes/${schemeId}/invoices`, form, { headers: { "Content-Type": "multipart/form-data" } });
+                await api.post(`/schemes/${forStore ? "distributor/" : ""}${schemeId}${thailand ? "/thailand" : ""}/invoices`, form, { headers: { "Content-Type": "multipart/form-data" } });
                 toast({ title: tr("Invoice sent for approval", "इनवॉइस मंज़ूरी के लिए भेज दिया गया") });
             }
             reset();
@@ -128,7 +134,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
             <DialogContent className="max-h-[90dvh] max-w-[calc(100%-1.5rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto overflow-x-hidden rounded-2xl sm:max-w-lg">
                 <DialogHeader>
                     <DialogTitle className="break-words pr-8 text-lg font-black leading-snug sm:text-xl">{title ?? (forStore ? `${tr("Add an invoice for", "इनवॉइस जोड़ें:")} ${forStore.name}` : tr("Add an invoice", "इनवॉइस जोड़ें"))}</DialogTitle>
-                    <DialogDescription>{tr("Upload it and check the sets we read before you send it.", "अपलोड करें और भेजने से पहले पढ़े गए सेट जाँच लें।")}</DialogDescription>
+                    <DialogDescription>{thailand ? tr("Upload it and fill in the sets on it.", "अपलोड करें और उसके सेट भरें।") : tr("Upload it and check the sets we read before you send it.", "अपलोड करें और भेजने से पहले पढ़े गए सेट जाँच लें।")}</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
                     {extra}
@@ -157,12 +163,13 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
                         <label className="min-w-0 space-y-1"><span className="block text-sm font-semibold text-slate-800">{tr("Invoice number", "इनवॉइस नंबर")}</span>
                             <Input value={invoiceNo} onChange={e => setInvoiceNo(e.target.value)} maxLength={60} className="h-11 w-full min-w-0" /></label>
                         <label className="min-w-0 space-y-1"><span className="block text-sm font-semibold text-slate-800">{tr("Invoice date", "इनवॉइस की तारीख")}</span>
-                            <Input type="date" value={invoiceDate} min="2026-11-01" max={istToday()} onChange={e => setInvoiceDate(e.target.value)} className="h-11 w-full min-w-0 appearance-none" /></label>
+                            <Input type="date" value={invoiceDate} min={thailand && !submit ? THAILAND.invoice_date : "2026-11-01"} max={thailand && !submit ? THAILAND.invoice_date : istToday()} aria-invalid={Boolean(wrongDate)} onChange={e => setInvoiceDate(e.target.value)} className="h-11 w-full min-w-0 appearance-none" /></label>
+                        {wrongDate && <p role="alert" className="text-sm font-semibold text-rose-700 sm:col-span-2">{wrongDate}</p>}
                     </div>
                     {thailand ? (
                         <div className="space-y-2">
-                            <p className="text-sm font-semibold text-slate-800">Sets on this invoice</p>
-                            {([["sportz", "Sportz series"], ["any", "Any other series"]] as const).map(([k, l]) => (
+                            <p className="text-sm font-semibold text-slate-800">{tr("Sets on this invoice", "इस इनवॉइस में सेट")}</p>
+                            {([["sportz", tr("Sportz series", "Sportz सीरीज़")], ["any", tr("Any other series", "कोई और सीरीज़")]] as const).map(([k, l]) => (
                                 <label key={k} className="flex items-center justify-between gap-3">
                                     <span className="min-w-0 flex-1 text-sm text-slate-700">{l}</span>
                                     <Input type="number" inputMode="numeric" min={0} max={2000} value={thai[k] || ""} placeholder="0"
@@ -170,7 +177,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
                                         className="h-10 w-20 shrink-0 text-right sm:w-24" aria-label={l} />
                                 </label>
                             ))}
-                            <p className="text-right text-sm font-bold text-slate-900">Total: {total}</p>
+                            <p className="text-right text-sm font-bold text-slate-900">{tr("Total", "कुल")}: {total}</p>
                         </div>
                     ) : (
                     <div className="space-y-2">
@@ -250,7 +257,7 @@ function ReadyCount({ n }: { n: number }) {
 
 const setsText = (s: Sets, other: string) => SET_KINDS.filter(k => s[k]).map(k => `${k === "other" ? other : SET_LABEL[k]} × ${s[k]}`).join(", ");
 
-export function BuyMoreView({ schemeId, data, thailand, rules, reload }: { schemeId: string; data: StoreBuyMore; thailand?: StoreThailand | null; rules: ReactNode; reload: () => Promise<unknown> }) {
+export function BuyMoreView({ schemeId, data, thailand, canAddThailand, rules, reload }: { schemeId: string; data: StoreBuyMore; thailand?: StoreThailand | null; canAddThailand?: boolean; rules: ReactNode; reload: () => Promise<unknown> }) {
     const { toast } = useToast();
     const { t, tr, locale } = useLanguage();
     const [tab, setTab] = useState("overview");
@@ -301,7 +308,7 @@ export function BuyMoreView({ schemeId, data, thailand, rules, reload }: { schem
     const ready = e.split;
     const asked = data.claims.filter(c => c.status === "requested").reduce((n, c) => n + pickOf(c).offer1 + pickOf(c).offer2, 0);
     const carried = SET_KINDS.reduce((n, k) => n + ready.carry[k], 0);
-    const addButton = (look: string) => <Button className={cn("h-11 px-5 font-semibold", look)} onClick={() => { setAgain(null); setAdding(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add an invoice", "इनवॉइस जोड़ें")}</Button>;
+    const addButton = (look: string) => <Button className={cn("h-11 px-5 font-semibold", look)} onClick={() => { setAgain(null); setAdding(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}</Button>;
     /* The chooser opens at the most free sets the store's sets make; there it can change how many of each. */
     const redeemButton = <Button className="h-10 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => setRedeeming({ offer1: ready.twelve, offer2: ready.mixes })}><Gift className="mr-1.5 h-4 w-4" />{tr("Redeem FOC sets", "FOC सेट रिडीम करें")}</Button>;
 
@@ -311,7 +318,7 @@ export function BuyMoreView({ schemeId, data, thailand, rules, reload }: { schem
                 <SchemeTabs tabs={[
                     { id: "overview", label: tr("Overview", "सारांश") },
                     { id: "buy", label: "Buy More", dot: ready.free > 0 && !open },
-                    ...(thailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: thailand.left > 0 }] : []),
+                    ...(thailand || canAddThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: Boolean(thailand?.left) }] : []),
                     { id: "invoices", label: tr("Invoices", "इनवॉइस"), count: data.invoices.length },
                     { id: "rules", label: tr("Rules", "नियम") },
                 ]} />
@@ -407,7 +414,7 @@ export function BuyMoreView({ schemeId, data, thailand, rules, reload }: { schem
                     </div>
                 </TabsContent>
 
-                {thailand && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={schemeId} data={thailand} buyMore={data} reload={reload} /></TabsContent>}
+                {(thailand || canAddThailand) && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={schemeId} data={thailand ?? NO_THAILAND} buyMore={data} canAdd={canAddThailand} reload={reload} /></TabsContent>}
 
                 <TabsContent value="invoices" className="mt-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -466,7 +473,7 @@ export function BuyMoreView({ schemeId, data, thailand, rules, reload }: { schem
                 <TabsContent value="rules" className="mt-5">{rules}</TabsContent>
             </Tabs>
 
-            <InvoiceForm open={adding} schemeId={schemeId} products={data.products} again={again} onClose={() => setAdding(false)} onDone={reload} />
+            <InvoiceForm open={adding} schemeId={schemeId} products={data.products} again={again} title={tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")} onClose={() => setAdding(false)} onDone={reload} />
 
             <Dialog open={redeeming !== null} onOpenChange={v => { if (!v && !sending) setRedeeming(null); }}>
                 <DialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-y-auto rounded-2xl sm:max-w-md">

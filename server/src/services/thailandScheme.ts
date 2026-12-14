@@ -13,8 +13,11 @@
  *
  * The admin moves invoice by invoice or store by store, and can move back.
  * A store with Thailand invoices sees them, what it qualifies for and its reward
- * choice; its distributors see the same, read only (14 Dec 2026). Only head
- * office adds these invoices.
+ * choice; its distributors see the same, read only (14 Dec 2026).
+ *
+ * Stores and distributors send these invoices themselves too, apart from Buy
+ * More Get More (14 Dec 2026): the Thailand form takes only the offer date, Buy
+ * More refuses it, and head office approves each one.
  */
 
 export const THAILAND = {
@@ -60,6 +63,13 @@ export function thailandQualifications(s: ThailandSets): { option1: number; opti
         if (a + b > best.option1 + best.option2) best = { option1: a, option2: b };
     }
     return { ...best, total: best.option1 + best.option2 };
+}
+
+/** Why a store or distributor can't send an invoice with this date to this scheme, or null. Head office can add any date. */
+export function offerDateProblem(track: Track, invoice_date: string): string | null {
+    const offer = invoice_date === THAILAND.invoice_date;
+    if (track === 'thailand') return offer ? null : 'The Thailand scheme takes only invoices dated 24 Nov 2026';
+    return offer ? 'Invoices dated 24 Nov 2026 go in the Thailand scheme, not in Buy More Get More' : null;
 }
 
 /* ─── The reward for each qualification (14 Dec 2026) ─────────────────────── */

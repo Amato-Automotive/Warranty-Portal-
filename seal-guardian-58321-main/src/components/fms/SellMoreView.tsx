@@ -6,11 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
-import { points, shortDay, stampDay, type SellMoreMonth, type StoreSellMore } from "@/lib/sellMore";
+import { NO_THAILAND, points, shortDay, stampDay, type SellMoreMonth, type StoreSellMore } from "@/lib/sellMore";
 import { BuyMoreView } from "./BuyMoreView";
 import { Card, SchemeTabs } from "./schemeUi";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { ThailandCard } from "./ThailandCard";
+import { ThailandCard, ThailandRules } from "./ThailandCard";
 
 /**
  * Sell More Earn More for a franchise. First it chooses an option, once, with
@@ -39,7 +39,7 @@ export const terms = (tr: T, option: "sell_more" | "buy_more") => option === "bu
     tr("Option 1 earns points on every customer warranty registration.", "विकल्प 1 में हर ग्राहक वारंटी रजिस्ट्रेशन पर पॉइंट मिलते हैं।"),
     tr("Head office sets your target each month. You can see your progress on this page.", "हेड ऑफिस हर महीने आपका टारगेट तय करता है। आप अपनी प्रगति इसी पेज पर देख सकते हैं।"),
     tr("Your points are counted every month. You can see them day by day, month by month and in total.", "आपके पॉइंट हर महीने गिने जाते हैं। आप इन्हें दिन, महीने और कुल के हिसाब से देख सकते हैं।"),
-    tr("Option 1 points can be redeemed for free 2-row Velora seat covers. The request button opens on this page once you reach your target, once for each month.", "विकल्प 1 के पॉइंट मुफ़्त 2-रो Velora सीट कवर के लिए रिडीम किए जा सकते हैं। टारगेट पूरा होने पर इसी पेज पर रिक्वेस्ट बटन खुलेगा, हर महीने एक बार।"),
+    tr("Option 1 points can be redeemed for free 2-row Amaze seat covers. The request button opens on this page once you reach your target, once for each month.", "विकल्प 1 के पॉइंट मुफ़्त 2-रो Amaze सीट कवर के लिए रिडीम किए जा सकते हैं। टारगेट पूरा होने पर इसी पेज पर रिक्वेस्ट बटन खुलेगा, हर महीने एक बार।"),
     tr("Head office works out your reward and sends it to you.", "हेड ऑफिस आपका रिवॉर्ड तय करके आपको भेजेगा।"),
     tr("Points don't carry forward to the next month (Option 1 only).", "पॉइंट अगले महीने में नहीं जुड़ेंगे (केवल विकल्प 1)।"),
     tr("Rewards and free sets as per eligibility.", "रिवॉर्ड और मुफ़्त सेट पात्रता के अनुसार।"),
@@ -112,7 +112,7 @@ function ChooseOption({ scheme, only, reload }: { scheme: SellMoreScheme; only: 
                     <ul className="space-y-2 text-sm text-slate-700">
                         <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />{tr("Points on every customer warranty registration", "हर ग्राहक वारंटी रजिस्ट्रेशन पर पॉइंट")}</li>
                         <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />{tr("No bulk purchase requirements", "बल्क खरीद की ज़रूरत नहीं")}</li>
-                        <li className="flex gap-2"><Gift className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />{tr("Redeem points for free 2-row Velora seat covers", "पॉइंट से मुफ़्त 2-रो Velora सीट कवर")}</li>
+                        <li className="flex gap-2"><Gift className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />{tr("Redeem points for free 2-row Amaze seat covers", "पॉइंट से मुफ़्त 2-रो Amaze सीट कवर")}</li>
                     </ul>
                     <Button className="mt-auto h-11 bg-orange-500 font-bold hover:bg-orange-600" disabled={scheme.state === "closed"} onClick={() => pick("sell_more")}>
                         {tr("Choose Option 1", "विकल्प 1 चुनें")}
@@ -367,8 +367,9 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
     );
 }
 
-export function SellMoreView({ scheme, data, onBack, onRefresh }: {
-    scheme: SellMoreScheme;
+/** `thailandOnly` shows just the Thailand scheme, opened from its own card in the list. */
+export function SellMoreView({ scheme, data, onBack, onRefresh, thailandOnly = false }: {
+    scheme: SellMoreScheme; thailandOnly?: boolean;
     data: StoreSellMore; onBack: () => void; onRefresh: () => Promise<unknown>;
 }) {
     const { t, tr, locale } = useLanguage();
@@ -376,6 +377,7 @@ export function SellMoreView({ scheme, data, onBack, onRefresh }: {
     const optionBanner = data.option === "buy_more" ? scheme.settings?.option_banners?.option2 : scheme.settings?.option_banners?.option1;
     const poster = (data.option && optionBanner) || scheme.banner_url;
     const started = data.months.filter(m => !m.future);
+    const showThailand = Boolean(data.thailand || data.can_add_thailand);
     const rules = (
         <div className="space-y-4">
             {poster && <Banner url={poster} title={scheme.title} />}
@@ -385,6 +387,7 @@ export function SellMoreView({ scheme, data, onBack, onRefresh }: {
                     {scheme.terms && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{scheme.terms}</p>}
                 </Card>
             ) : <SellMoreRules target={started[started.length - 1]?.target ?? null} />}
+            {showThailand && <ThailandRules />}
         </div>
     );
     return (
@@ -392,27 +395,31 @@ export function SellMoreView({ scheme, data, onBack, onRefresh }: {
             <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                     <button type="button" onClick={onBack} className="flex h-9 items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-orange-600"><ArrowLeft className="h-4 w-4" /> {t("All schemes")}</button>
-                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">{scheme.title}</h1>
+                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">{thailandOnly ? tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027") : data.option === "buy_more" || (!data.option && data.only_option) ? "Buy More Get More" : data.option ? "Sell More Earn More" : scheme.title}</h1>
                     <p className="mt-1 text-sm text-slate-600">
-                        {data.option ? (data.option === "buy_more" ? "Buy More Get More" : "Sell More Earn More") : data.only_option ? "Buy More Get More" : tr("Two options. Choose one.", "दो विकल्प। एक चुनें।")}
-                        {" · "}{tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}
+                        {thailandOnly ? tr("One day offer · 24 Nov 2026", "एक दिन का ऑफ़र · 24 नवंबर 2026") : <>{!data.option && !data.only_option && `${tr("Two options. Choose one.", "दो विकल्प। एक चुनें।")} · `}{tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}</>}
                     </p>
                 </div>
                 <Button variant="outline" size="icon" className="shrink-0" disabled={refreshing} aria-label={t("Refresh")} onClick={() => { setRefreshing(true); onRefresh().finally(() => setRefreshing(false)); }}>
                     <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
                 </Button>
             </div>
-            {data.option === "buy_more" && data.buy_more ? (
-                <BuyMoreView schemeId={scheme.id} data={data.buy_more} thailand={data.thailand} rules={rules} reload={onRefresh} />
+            {thailandOnly ? (
+                <>
+                    <ThailandCard schemeId={scheme.id} data={data.thailand ?? NO_THAILAND} buyMore={data.buy_more} canAdd={data.can_add_thailand} reload={onRefresh} />
+                    <ThailandRules />
+                </>
+            ) : data.option === "buy_more" && data.buy_more ? (
+                <BuyMoreView schemeId={scheme.id} data={data.buy_more} thailand={data.thailand} canAddThailand={data.can_add_thailand} rules={rules} reload={onRefresh} />
             ) : data.option ? (
                 <Tabs defaultValue="points">
                     <SchemeTabs tabs={[
                         { id: "points", label: tr("My points", "मेरे पॉइंट") },
-                        ...(data.thailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: data.thailand.left > 0 }] : []),
+                        ...(showThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: Boolean(data.thailand?.left) }] : []),
                         { id: "rules", label: tr("Rules", "नियम") },
                     ]} />
                     <TabsContent value="points" className="mt-5 space-y-4"><Earned schemeId={scheme.id} data={data} reload={onRefresh} /></TabsContent>
-                    {data.thailand && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={scheme.id} data={data.thailand} reload={onRefresh} /></TabsContent>}
+                    {showThailand && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={scheme.id} data={data.thailand ?? NO_THAILAND} canAdd={data.can_add_thailand} reload={onRefresh} /></TabsContent>}
                     <TabsContent value="rules" className="mt-5">{rules}</TabsContent>
                 </Tabs>
             ) : (

@@ -16,6 +16,7 @@ import { Card, Kpi, SchemeTabs, SeriesBar, SourceBar } from "./schemeUi";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ThailandStores } from "./ThailandStores";
+import { ThailandRules } from "./ThailandCard";
 
 /**
  * Buy More Get More for a distributor: only its own stores that are in the
@@ -36,6 +37,8 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
     const [schemeId, setSchemeId] = useState<string | null>(null);
     const [d, setD] = useState<Data | null>(null);
     const [adding, setAdding] = useState<string | null>(null);
+    /* The invoice being added is for the Thailand scheme, not Buy More. */
+    const [forThailand, setForThailand] = useState(false);
     const [pick, setPick] = useState("");
     const [open, setOpen] = useState<string | null>(null);
     const [find, setFind] = useState("");
@@ -81,6 +84,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
     /* Stores with some sets and no FOC set ready yet, the nearest first. */
     const near = d.stores.flatMap(s => { const c = s.eligibility.total ? closestReward(s.eligibility, tr) : null; return c ? [{ s, c }] : []; }).sort((a, b) => a.c.more - b.c.more).slice(0, 5);
     const inThailand = d.stores.filter(s => s.thailand);
+    const showThailand = inThailand.length > 0 || Boolean(d.can_add_thailand);
     const readyStores = d.stores.filter(s => s.eligibility.split.free > 0);
     /* From 3 letters, spelled loosely. */
     const named = find.trim().length >= 3 ? d.stores.filter(s => storeMatches(find, [s.store_name, s.store_code, s.city, s.state])) : d.stores;
@@ -99,8 +103,8 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
         <div className="mx-auto max-w-6xl space-y-4 pb-8">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">{d.scheme.title}</h1>
-                    <p className="mt-1 text-sm text-slate-600">Buy More Get More · {tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}</p>
+                    <h1 className="text-xl font-bold leading-tight text-slate-900 sm:text-2xl">Buy More Get More</h1>
+                    <p className="mt-1 text-sm text-slate-600">{tr("1 Nov 2026 to 31 Mar 2027", "1 नवंबर 2026 से 31 मार्च 2027")}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {schemes.length > 1 && (
@@ -108,7 +112,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                             {schemes.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
                         </select>
                     )}
-                    {d.can_add && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add an invoice", "इनवॉइस जोड़ें")}</Button>}
+                    {d.can_add && tab !== "thailand" && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(false); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}</Button>}
                 </div>
             </div>
 
@@ -116,7 +120,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                 <SchemeTabs tabs={[
                     { id: "overview", label: tr("Overview", "सारांश") },
                     { id: "stores", label: tr("Stores", "स्टोर"), count: d.stores.length },
-                    ...(inThailand.length ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), count: inThailand.length }] : []),
+                    ...(showThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), count: inThailand.length }] : []),
                     ...(children ? [{ id: "others", label: tr("Other schemes", "दूसरी स्कीम") }] : []),
                     { id: "rules", label: tr("Rules", "नियम") },
                 ]} />
@@ -206,7 +210,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                                             <div className="space-y-4 border-t border-slate-100 bg-slate-50 px-4 py-4 md:px-5">
                                                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                                                     <div className="min-w-0 sm:flex-1"><SeriesBar sets={s.available} /></div>
-                                                    {d.can_add && <Button className="h-10 bg-orange-500 font-semibold hover:bg-orange-600" onClick={() => setAdding(s.store_id)}><Plus className="mr-1.5 h-4 w-4" />{tr("Add an invoice", "इनवॉइस जोड़ें")}</Button>}
+                                                    {d.can_add && <Button className="h-10 bg-orange-500 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(false); setAdding(s.store_id); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}</Button>}
                                                 </div>
                                                 {!r && s.eligibility.total > 0 && <p className="text-sm text-slate-700">{tr("For the next FOC set", "अगले FOC सेट के लिए")}: <b>{closestReward(s.eligibility, tr)?.text}</b></p>}
                                                 {s.invoices.length
@@ -222,7 +226,9 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                     </Card>
                 </TabsContent>
 
-                {inThailand.length > 0 && <TabsContent value="thailand" className="mt-5"><ThailandStores stores={d.stores} /></TabsContent>}
+                {showThailand && <TabsContent value="thailand" className="mt-5">
+                    <ThailandStores stores={d.stores} action={d.can_add_thailand && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(true); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें")}</Button>} />
+                </TabsContent>}
                 {children && <TabsContent value="others" className="mt-5">{children}</TabsContent>}
 
                 <TabsContent value="rules" className="mt-5 space-y-4">
@@ -237,13 +243,14 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                         </ol>
                         {d.scheme.terms && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{d.scheme.terms}</p>}
                     </Card>
+                    {showThailand && <ThailandRules />}
                 </TabsContent>
             </Tabs>
 
             <Dialog open={picking} onOpenChange={setPicking}>
                 <DialogContent className="max-w-[calc(100%-2rem)] rounded-2xl sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle>{tr("Add an invoice", "इनवॉइस जोड़ें")}</DialogTitle>
+                        <DialogTitle>{forThailand ? tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें") : tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}</DialogTitle>
                         <DialogDescription>{tr("Choose a store", "स्टोर चुनें")}</DialogDescription>
                     </DialogHeader>
                     <select value={pick} onChange={e => setPick(e.target.value)} aria-label={tr("Choose a store", "स्टोर चुनें")} className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900">
@@ -258,7 +265,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
             </Dialog>
 
             {adder && (
-                <InvoiceForm open schemeId={d.scheme.id} products={d.products} again={null} forStore={{ id: adder.store_id, name: adder.store_name }}
+                <InvoiceForm open thailand={forThailand} title={`${forThailand ? tr("Thailand invoice (24 Nov 2026) for", "थाईलैंड इनवॉइस (24 नवंबर 2026):") : tr("Buy More invoice for", "Buy More इनवॉइस:")} ${adder.store_name}`} schemeId={d.scheme.id} products={d.products} again={null} forStore={{ id: adder.store_id, name: adder.store_name }}
                     onClose={() => setAdding(null)} onDone={async () => { setAdding(null); setPick(""); await load(); }} />
             )}
         </div>

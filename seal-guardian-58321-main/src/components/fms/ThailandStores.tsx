@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
@@ -6,8 +6,8 @@ import type { DistributorBuyMoreStore, StoreThailand } from "@/lib/sellMore";
 import { ClaimPill, rewardText, ThailandInvoices } from "./ThailandCard";
 import { Card, Kpi } from "./schemeUi";
 
-/** A distributor's stores in the Thailand scheme: what each qualifies for and its reward, read only. */
-export function ThailandStores({ stores }: { stores: DistributorBuyMoreStore[] }) {
+/** A distributor's stores in the Thailand scheme: what each qualifies for and its reward, read only; `action` adds an invoice for one. */
+export function ThailandStores({ stores, action }: { stores: DistributorBuyMoreStore[]; action?: ReactNode }) {
     const { tr } = useLanguage();
     const [open, setOpen] = useState<string | null>(null);
     const rows = stores.flatMap(s => (s.thailand ? [{ s, t: s.thailand }] : []))
@@ -17,18 +17,20 @@ export function ThailandStores({ stores }: { stores: DistributorBuyMoreStore[] }
         <span className="block space-y-1.5 text-sm">
             {t.claims.filter(c => c.status !== "rejected").map(c => <span key={c.id} className="block space-y-1"><span className="block text-slate-800">{rewardText(tr, c.qualifications, c.trips, c.amaze)}</span><ClaimPill status={c.status} /></span>)}
             {t.left > 0 && <span className="block font-semibold text-amber-700">{tr("Reward not chosen yet", "रिवॉर्ड अभी नहीं चुना")}</span>}
+            {t.invoices.some(i => i.status === "pending") && <span className="block font-semibold text-amber-700">{tr("Invoice waiting for approval", "इनवॉइस की मंज़ूरी बाकी")}</span>}
             {!t.qualifications && <span className="block text-slate-600">{tr("Not qualified", "क्वालिफ़ाई नहीं")}</span>}
         </span>
     );
     const cols = "md:grid-cols-[minmax(0,1.6fr)_repeat(5,minmax(0,0.6fr))_minmax(0,1.8fr)_1.5rem]";
-    const heads = ["Sportz", tr("Any other", "कोई और"), tr("Option 1", "विकल्प 1"), tr("Option 2", "विकल्प 2"), "FOC Amaze"];
+    const heads = ["Sportz", tr("Any other", "कोई और"), tr("24 Sportz", "24 Sportz"), tr("36 any series", "36 कोई भी"), "FOC Amaze"];
     const unchosen = rows.filter(r => r.t.left > 0).length;
     return (
         <div className="space-y-4">
+            {action && <div className="flex sm:justify-end">{action}</div>}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <Kpi label={tr("Stores qualified", "क्वालिफ़ाई स्टोर")} value={<>{rows.filter(r => r.t.qualifications).length}<span className="text-base font-medium text-slate-600"> / {rows.length}</span></>} />
-                <Kpi label={tr("Option 1 (24 Sportz)", "विकल्प 1 (24 Sportz)")} value={sum("option1")} />
-                <Kpi label={tr("Option 2 (36 any series)", "विकल्प 2 (36 कोई भी सीरीज़)")} value={sum("option2")} />
+                <Kpi label={tr("Qualified by 24 Sportz", "24 Sportz से क्वालिफ़ाई")} value={sum("option1")} />
+                <Kpi label={tr("Qualified by 36 any series", "36 कोई भी सीरीज़ से क्वालिफ़ाई")} value={sum("option2")} />
                 <Kpi label={tr("Reward not chosen yet", "रिवॉर्ड अभी नहीं चुना")} value={unchosen} tone={unchosen ? "warn" : undefined} />
             </div>
             <Card className="overflow-hidden !p-0">
@@ -54,6 +56,7 @@ export function ThailandStores({ stores }: { stores: DistributorBuyMoreStore[] }
                         </li>
                     ))}
                 </ul>
+                {!rows.length && <p className="px-4 py-10 text-center text-sm text-slate-600">{tr("No Thailand invoices yet.", "अभी कोई थाईलैंड इनवॉइस नहीं।")}</p>}
             </Card>
         </div>
     );

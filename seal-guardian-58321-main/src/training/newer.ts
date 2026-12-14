@@ -5,7 +5,8 @@ import { usageFrom } from "../../../server/src/services/posmCatalog";
 import {
     SELL_MORE_ID, SELL_MORE_PROGRAM, eligibility, subtractSets, addSets, setsTotal, noSets, readSets, invoiceProblems,
 } from "../../../server/src/services/sellMoreEarnMore";
-import { thailandView } from "./sellMore";
+import { offerDateProblem, thailandStanding } from "../../../server/src/services/thailandScheme";
+import { thailandInvoiceFrom, thailandView } from "./sellMore";
 import { FIRST_NAMES, LAST_NAMES, iso, istDay, type Mode } from "./seed";
 import { LIVE_POSM_CATALOG } from "./posmCatalog";
 
@@ -204,7 +205,7 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
             waiting_sets: b.invoices.filter((i: any) => i.status === "pending").reduce((n: number, i: any) => n + setsTotal(i.sets), 0),
             invoices: b.invoices,
             /* The first store is in the Thailand scheme too. */
-            thailand: b.store_id === S.distBuyMore[0]?.store_id ? thailandView([]) : null,
+            thailand: b.store_id === S.distBuyMore[0]?.store_id ? thailandView([], b.thaiInvoices) : b.thaiInvoices?.length ? { ...thailandStanding({ sportz: 0, any: 0 }, []), claims: [], invoices: b.thaiInvoices } : null,
         };
     };
     const PRODUCTS = ["Velora", "Doble", "Signature", "Emporio", "Amaze", "Sportz", "D3", "D5", "U-FOCUS"];
@@ -213,7 +214,13 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
     }));
     on("GET", "/schemes/distributor/:id", ({ p }: any) => {
         if (p[0] !== SELL_MORE_ID || d.mode !== "distributor") d.fail(404, "Scheme not found");
-        return { success: true, distributor: S.profile.store_name, scheme: scheme(), can_add: true, stores: S.distBuyMore.map(storeView), products: PRODUCTS };
+        return { success: true, distributor: S.profile.store_name, scheme: scheme(), can_add: true, can_add_thailand: true, stores: S.distBuyMore.map(storeView), products: PRODUCTS };
+    });
+    on("POST", "/schemes/distributor/:id/thailand/invoices", (c: any) => {
+        if (c.p[0] !== SELL_MORE_ID || d.mode !== "distributor") d.fail(404, "Scheme not found");
+        const b = S.distBuyMore.find((x: any) => x.store_id === String(c.body.store_id ?? "")) ?? d.fail(400, "Pick one of your stores");
+        b.thaiInvoices = [thailandInvoiceFrom(c, [...b.invoices, ...(b.thaiInvoices ?? [])], d), ...(b.thaiInvoices ?? [])];
+        return { success: true };
     });
     on("POST", "/schemes/distributor/:id/invoices", ({ p, body, form }: any) => {
         if (p[0] !== SELL_MORE_ID || d.mode !== "distributor") d.fail(404, "Scheme not found");
@@ -223,7 +230,8 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
         const sets = readSets(JSON.parse(body.sets || "{}"));
         const sc = scheme();
         const problems = invoiceProblems({ invoice_no: String(body.invoice_no ?? ""), invoice_date: String(body.invoice_date ?? ""), sets, files: files.length }, sc.starts_on, sc.ends_on, istDay(d.now()));
-        if (problems.length) d.fail(400, problems[0]);
+        const wrong = offerDateProblem("buy_more", String(body.invoice_date ?? ""));
+        if (problems.length || wrong) d.fail(400, problems[0] ?? wrong!);
         const no = String(body.invoice_no).trim();
         if (b.invoices.some((i: any) => i.invoice_no.toLowerCase() === no.toLowerCase() && i.status !== "rejected")) d.fail(400, "This invoice number has already been added.");
         b.invoices.unshift({
