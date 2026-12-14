@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FARIDABAD_ASM, FRANCHISE_STATE_ASM, franchiseAsmIdFor, isFaridabad } from '../franchiseAreas.js';
+import { DELHI_SIDE_ASM, FRANCHISE_STATE_ASM, franchiseAsmIdFor, isFaridabad } from '../franchiseAreas.js';
 import { canonicalState } from '../asmTerritory.js';
 import { readManualLead, siteFields } from '../franchiseLeadFields.js';
 
@@ -11,26 +11,26 @@ test('the state decides, however it is spelt', () => {
     assert.equal(asm('PUNJAB', 'Ludhiana'), S['Punjab']);
     assert.equal(asm('Jammu and Kashmir', 'Jammu'), S['Jammu & Kashmir']);
     assert.equal(asm('Jammu & Kashmir', 'Srinagar'), S['Jammu & Kashmir']);
-    assert.equal(asm('Delhi', 'New Delhi'), S['Rajasthan'], 'Delhi is with Rajasthan');
-    assert.equal(asm('Haryana', 'Gurugram'), S['Punjab'], 'the rest of Haryana is with Punjab');
-    assert.equal(asm('Haryana', 'Rewari'), S['Punjab']);
+    assert.equal(asm('Delhi', 'New Delhi'), S['Uttar Pradesh'], 'Delhi is with Uttar Pradesh');
+    for (const c of ['Rewari', 'Karnal', 'Panipat', 'Sonipat']) assert.equal(asm('Haryana', c), S['Punjab'], 'the rest of Haryana is with Punjab');
     assert.equal(asm('Orissa', 'Cuttack'), S['West Bengal']);
     assert.equal(asm('Tamilnadu', 'Chennai'), S['Tamil Nadu']);
 });
 
-test('Faridabad goes with Delhi, in its own state only', () => {
-    for (const c of ['Faridabad', 'FARIDABAD', 'Old Faridabad', 'FBD', 'Ballabgarh', 'Ballabhgarh', 'Ballabgarh, Faridabad']) assert.equal(asm('Haryana', c), FARIDABAD_ASM, c);
+test('Faridabad and Gurugram go with Delhi, in Haryana only', () => {
+    for (const c of ['Faridabad', 'FARIDABAD', 'Old Faridabad', 'FBD', 'Ballabgarh', 'Ballabhgarh', 'Ballabgarh, Faridabad']) assert.equal(asm('Haryana', c), DELHI_SIDE_ASM, c);
+    for (const c of ['Gurugram', 'Gurgaon', 'GURGAON Sector 14', 'Manesar', 'Sohna', 'Ggn']) assert.equal(asm('Haryana', c), DELHI_SIDE_ASM, c);
+    assert.equal(DELHI_SIDE_ASM, S['Delhi']);
     assert.equal(isFaridabad('Fatehabad'), false);
     assert.equal(asm('Uttar Pradesh', 'Faridabad'), S['Uttar Pradesh']);
 });
 
 test('states with no ASM stay with head office', () => {
-    for (const s of ['Andhra Pradesh', 'Telangana', 'Karnataka', 'Kerala', 'Andaman & Nicobar', 'Lakshadweep']) assert.equal(asm(s), null, s);
+    for (const s of ['Andhra Pradesh', 'Telangana', 'Karnataka', 'Kerala', 'Goa', 'Andaman & Nicobar', 'Lakshadweep']) assert.equal(asm(s), null, s);
     assert.equal(asm(''), null);
 });
 
 test('the smaller places go with their neighbour', () => {
-    assert.equal(asm('Goa', 'Panaji'), S['Maharashtra']);
     assert.equal(asm('Ladakh', 'Leh'), S['Jammu & Kashmir']);
     assert.equal(asm('Puducherry'), S['Tamil Nadu']);
     assert.equal(asm('Dadra & Nagar Haveli and Daman & Diu', 'Silvassa'), S['Gujarat']);
