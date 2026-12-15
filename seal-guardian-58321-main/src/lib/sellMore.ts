@@ -139,6 +139,13 @@ export interface DistributorBuyMore {
     stores: DistributorBuyMoreStore[]; products: string[];
     /** Its Sell More stores, here for the Thailand scheme only. Missing from an older server. */
     thailand_stores?: DistributorThailandStore[];
+    /** Its Sell More stores' points, target and reward, read only (15 Dec 2026). */
+    sell_more?: DistributorSellMoreView | null;
+}
+export interface DistributorSellMoreView {
+    month: { key: string; label: string } | null;
+    stores: { store_id: string; store_name: string; city: string | null; target: number | null; points: number; warranties: number; due_sets: number; reward: string | null; reward_sets: number | null;
+        history: { key: string; label: string; target: number | null; points: number; reward: string | null }[] }[];
 }
 export type DistributorThailandStore = Pick<DistributorBuyMoreStore, "store_id" | "store_name" | "store_code" | "city" | "state" | "thailand">;
 

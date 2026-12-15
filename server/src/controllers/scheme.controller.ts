@@ -3158,12 +3158,17 @@ export class SchemeController {
                     invoices: b.invoices,
                 });
             }
+            /* Its Sell More stores' points, target and reward, read only (15 Dec 2026). */
+            const sellMoreView = sellMore.length
+                ? await (await import('./asmInsights.controller.js')).sellMoreFor(new Set(sellMore.map((st: { store_id: string }) => st.store_id)))
+                : null;
             res.json({
                 success: true, distributor: dist.name,
                 scheme: {
                     id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status,
                     terms: scheme.terms, banner_url: scheme.settings.option_banners?.option2 || scheme.banner_url || null,
                 },
+                sell_more: sellMoreView,
                 can_add: mayAdd, can_add_thailand: mayAdd, stores,
                 thailand_stores: sellMore.map((st: { store_id: string }) => ({ ...st, thailand: thailand.get(st.store_id) ?? null })), products: await seatCoverNames(scheme),
             });
