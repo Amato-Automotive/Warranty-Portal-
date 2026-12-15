@@ -1,6 +1,6 @@
 ﻿import { withEmailBrand } from '../services/emailBrand.js';
 import { brandOfEmail, brandOfStore, brandOfUser, brandOfWarranty } from '../services/storeBrand.js';
-import { cleanMobile, distributorNumberAfter, isMobile, numberTaken } from '../services/partnerNumbers.js';
+import { SHARED_MARK, cleanMobile, distributorNumberAfter, heldByFranchiseOnly, isMobile, numberTaken, sharedPlaceholder, shownPhoneSql } from '../services/partnerNumbers.js';
 import { getRatingDisplay, saveRatingDisplay } from '../services/storeRatings.service.js';
 import { Request, Response } from 'express';
 import db, { getISTTimestamp } from '../config/database.js';
@@ -303,12 +303,12 @@ export class AdminController {
                 SELECT
                     p.id,
                     p.name as contact_name,
-                    p.email,
-                    p.phone_number,
+                    COALESCE(p.email, dist.email) AS email,
+                    ${shownPhoneSql('p', 'dist')} AS phone_number,
                     dist.phone_number AS distributor_phone,
                     TRIM(dist.name) AS distributor_name,
                     vd.store_name,
-                    vd.store_email,
+                    COALESCE(vd.store_email, dist.email) AS store_email,
                     vd.city,
                     vd.state,
                     vd.address as full_address,
@@ -424,8 +424,8 @@ export class AdminController {
                 SELECT 
                     p.id AS user_id,
                     p.name AS contact_name,
-                    p.email,
-                    p.phone_number,
+                    COALESCE(p.email, dist.email) AS email,
+                    ${shownPhoneSql('p', 'dist')} AS phone_number,
                     dist.phone_number AS distributor_phone,
                     COALESCE(vd.is_distributor, false) AS is_distributor,
                     COALESCE(vd.is_franchise, true) AS is_franchise,
@@ -1817,7 +1817,7 @@ export class AdminController {
                 // What the franchise looked like before this edit, so the log can
                 // say what changed rather than only that something did.
                 const [beforeRows]: any = await connection.execute(
-                    `SELECT p.name AS contact_name, p.email, p.phone_number,
+                    `SELECT p.name AS contact_name, p.email, p.phone_number, TRIM(dist.name) AS distributor_name,
                             vd.store_name, vd.address, vd.city, vd.state, vd.pincode, vd.gst_number,
                             dist.area_head_name, dist.phone_number AS distributor_phone,
                             COALESCE(vd.is_franchise, true) AS is_franchise, COALESCE(vd.is_distributor, false) AS is_distributor
@@ -1830,11 +1830,23 @@ export class AdminController {
                 const before = beforeRows[0] || {};
                 if (keepAreaHead) area_head_name = before.area_head_name ?? null;
 
+                const run = (sql: string, params: any[]) => connection.execute(sql, params) as any;
+                /*
+                 * A distributor-only account may share its number and email with a
+                 * franchise-only account (15 Dec 2026): its profile then keeps a
+                 * placeholder number and no email; the distributor record holds them.
+                 */
+                const pureDistributor = !before.is_franchise && Boolean(before.is_distributor);
+                const shareEmail = pureDistributor && await heldByFranchiseOnly(run, 'email', email, id);
+                const sharePhone = pureDistributor && await heldByFranchiseOnly(run, 'phone_number', phone_number, id);
+                const shownBefore = String(before.phone_number ?? '').startsWith(SHARED_MARK) ? before.distributor_phone : before.phone_number;
+
                 const [existingEmail]: any = await connection.execute(
                     'SELECT id FROM profiles WHERE email = ? AND id != ?',
                     [email, id]
                 );
-                if (existingEmail.length > 0) {
+                if (existingEmail.length > 0 && !shareEmail) {
+                    await connection.rollback();
                     return res.status(400).json({ error: 'Email already in use by another account' });
                 }
 
@@ -1844,12 +1856,12 @@ export class AdminController {
                     'SELECT id FROM vendor_details WHERE store_email = ? AND user_id != ?',
                     [email, id]
                 );
-                if (existingStoreEmail.length > 0) {
+                if (existingStoreEmail.length > 0 && !shareEmail) {
+                    await connection.rollback();
                     return res.status(400).json({ error: 'Email already in use by another store' });
                 }
 
-                const run = (sql: string, params: any[]) => connection.execute(sql, params) as any;
-                if (phone_number !== before.phone_number && await numberTaken(run, phone_number, id)) {
+                if (phone_number !== shownBefore && !sharePhone && await numberTaken(run, phone_number, id)) {
                     await connection.rollback();
                     return res.status(400).json({ error: 'Phone number already in use by another account' });
                 }
@@ -1876,14 +1888,14 @@ export class AdminController {
 
                 await connection.execute(
                     'UPDATE profiles SET name = ?, email = ?, phone_number = ? WHERE id = ?',
-                    [contact_name, email, phone_number, id]
+                    [contact_name, shareEmail ? null : email, sharePhone ? sharedPlaceholder(phone_number) : phone_number, id]
                 );
 
                 // gst_number lives on both tables: distributors already had it, and
                 // franchises now do too, so a franchise's GST no longer has nowhere to go.
                 await connection.execute(
                     'UPDATE vendor_details SET store_name = ?, store_email = ?, address = ?, city = ?, state = ?, pincode = ?, gst_number = ? WHERE user_id = ?',
-                    [store_name, email, address, city, state, pincode, gst_number, id]
+                    [store_name, shareEmail ? null : email, address, city, state, pincode, gst_number, id]
                 );
 
                 // Keep the distributor dashboard in sync with the updated profile.
@@ -1891,7 +1903,9 @@ export class AdminController {
                 // only update profiles/vendor_details it will continue showing stale data.
                 await connection.execute(
                     'UPDATE distributors SET name = ?, email = ?, phone_number = ?, address = ?, city = ?, state = ?, pincode = ?, gst_number = ?, area_head_name = ? WHERE profile_id = ?',
-                    [store_name, email, distNumber, address, city, state, pincode, gst_number, area_head_name, id]
+                    /* A store that is also a distributor keeps its distributor's own name (15 Dec 2026: saving
+                       Avs Motors & Car Accessories used to rename its distributor Avs Motors to the store's name). */
+                    [isBoth && before.distributor_name ? before.distributor_name : store_name, email, distNumber, address, city, state, pincode, gst_number, area_head_name, id]
                 );
 
                 await connection.commit();

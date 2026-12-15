@@ -369,7 +369,7 @@ export class VendorController {
         `SELECT
           vd.id,
           vd.store_name,
-          vd.store_email,
+          COALESCE(vd.store_email, dist.email) AS store_email,
           vd.store_code,
           vd.address,
           vd.city,

@@ -1,5 +1,5 @@
 import { withEmailBrand } from '../services/emailBrand.js';
-import { distributorAccount, numberTaken } from '../services/partnerNumbers.js';
+import { distributorAccount, numberTaken, shownPhoneSql } from '../services/partnerNumbers.js';
 import { brandOfEmail, brandOfStore, brandOfUser, brandOfWarranty } from '../services/storeBrand.js';
 import { Request, Response, CookieOptions } from 'express';
 import jwt from 'jsonwebtoken';
@@ -691,7 +691,7 @@ export class AuthController {
 
       // SECOND: This is a LOGIN flow - user already exists in profiles
       const [users]: any = await db.execute(
-        'SELECT id, email, name, phone_number FROM profiles WHERE id = ?',
+        `SELECT p.id, COALESCE(p.email, d.email) AS email, p.name, ${shownPhoneSql()} AS phone_number FROM profiles p LEFT JOIN distributors d ON d.profile_id = p.id WHERE p.id = ?`,
         [userId]
       );
 
@@ -907,7 +907,7 @@ export class AuthController {
 
       // Get user data
       const [users]: any = await db.execute(
-        'SELECT id, email, name, phone_number FROM profiles WHERE id = ?',
+        `SELECT p.id, COALESCE(p.email, d.email) AS email, p.name, ${shownPhoneSql()} AS phone_number FROM profiles p LEFT JOIN distributors d ON d.profile_id = p.id WHERE p.id = ?`,
         [authenticatedUser.id]
       );
 
@@ -1048,7 +1048,7 @@ export class AuthController {
 
       // Fetch updated user data to return
       const [updatedUsers]: any = await db.execute(
-        'SELECT id, email, name, phone_number FROM profiles WHERE id = ?',
+        `SELECT p.id, COALESCE(p.email, d.email) AS email, p.name, ${shownPhoneSql()} AS phone_number FROM profiles p LEFT JOIN distributors d ON d.profile_id = p.id WHERE p.id = ?`,
         [userId]
       );
 
