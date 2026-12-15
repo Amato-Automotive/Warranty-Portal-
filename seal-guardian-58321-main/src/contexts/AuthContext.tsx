@@ -3,7 +3,7 @@ import api from "@/lib/api";
 import { clearPartnerSide, type PartnerSide } from "@/lib/partnerSide";
 
 // "asm" signs in only through /asm/login, which the main login never links to.
-export type UserRole = "customer" | "vendor" | "admin" | "asm";
+export type UserRole = "customer" | "vendor" | "admin" | "asm" | "depot";
 
 export type ModulePermissions = Record<string, { read: boolean; write: boolean }>;
 

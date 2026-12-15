@@ -41,6 +41,8 @@ import orderRoutes from './routes/order.routes.js';
 import webhookRoutes from './routes/webhook.routes.js';
 import asmRoutes from './routes/asm.routes.js';
 import asmPortalRoutes from './routes/asmPortal.routes.js';
+import depotRoutes from './routes/depot.routes.js';
+import { ensureDepotTables } from './services/depot.service.js';
 import franchiseEnquiryRoutes from './routes/franchiseEnquiries.routes.js';
 import { startFranchiseSyncSchedule } from './services/franchiseEnquiries.service.js';
 import { AssignmentSchedulerService } from './services/assignment-scheduler.service.js';
@@ -597,6 +599,8 @@ async function runMigrations() {
     /* Whether this distributor supplies the store's seat covers, accessories and mats (SAM). Buy More invoices come only from those; EV and care distributors stay mapped. */
     const [fdSam]: any = await pool.query("SHOW COLUMNS FROM franchise_distributors LIKE 'supplies_sam'");
     if (!fdSam.length) await pool.query('ALTER TABLE franchise_distributors ADD COLUMN supplies_sam TINYINT(1) NOT NULL DEFAULT 1');
+    /* Depot level (16 Dec 2026): depots, each distributor's depot, depot logins and their task marks. */
+    await ensureDepotTables(pool);
     const [srrMonth]: any = await pool.query("SHOW COLUMNS FROM scheme_reward_requests LIKE 'month'");
     if (!srrMonth.length) {
       await pool.query("ALTER TABLE scheme_reward_requests ADD COLUMN month VARCHAR(7) NULL, ADD COLUMN source VARCHAR(10) NOT NULL DEFAULT 'store'");
@@ -1161,6 +1165,7 @@ app.use('/api/orders', generalApiLimiter, orderRoutes);
 app.use('/api/webhooks', webhookRoutes);
 app.use('/api/asm', generalApiLimiter, asmRoutes);
 app.use('/api/asm-portal', generalApiLimiter, asmPortalRoutes);
+app.use('/api/depot', generalApiLimiter, depotRoutes);
 app.use('/api/franchise-enquiries', generalApiLimiter, franchiseEnquiryRoutes);
 
 // ===========================================

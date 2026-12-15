@@ -41,6 +41,8 @@ const FranchiseFormPage = lazy(() => import("./pages/FranchiseFormPage"));
 const ThankYouPage = lazy(() => import("./pages/ThankYouPage"));
 const AsmLogin = lazy(() => import("./pages/asm/AsmLogin"));
 const AsmHome = lazy(() => import("./pages/asm/AsmHome"));
+const DepotLogin = lazy(() => import("./pages/depot/DepotLogin"));
+const DepotHome = lazy(() => import("./pages/depot/DepotHome"));
 const TrainingPage = lazy(() => import("./pages/training/TrainingPage"));
 const TrainingBar = lazy(() => import("./pages/training/TrainingBar"));
 
@@ -96,6 +98,9 @@ const App = () => (
                 {/* ASM portal — the login URL is handed out, never linked */}
                 <Route path="/asm/login" element={<AsmLogin />} />
                 <Route path="/asm" element={<AsmHome />} />
+                {/* Depot portal (16 Dec 2026) — the login URL is handed out, never linked */}
+                <Route path="/depot/login" element={<DepotLogin />} />
+                <Route path="/depot" element={<DepotHome />} />
                 {/* The franchise dashboard on a made-up store; see training/flag.ts */}
                 <Route path="/training" element={<TrainingPage />} />
                 <Route path="/assignment/update/:token" element={<AssignmentUpdatePanel />} />

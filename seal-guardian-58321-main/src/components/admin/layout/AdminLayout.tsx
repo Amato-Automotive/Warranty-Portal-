@@ -17,6 +17,7 @@ const AdminHome = lazy(() => import("../modules/AdminHome").then(({ AdminHome })
 const AdminWarranties = lazy(() => import("../modules/AdminWarranties").then(({ AdminWarranties }) => ({ default: AdminWarranties })));
 const AdminVendors = lazy(() => import("../modules/AdminVendors").then(({ AdminVendors }) => ({ default: AdminVendors })));
 const AdminDistributors = lazy(() => import("../modules/AdminDistributors").then(({ AdminDistributors }) => ({ default: AdminDistributors })));
+const AdminNetwork = lazy(() => import("../modules/AdminNetwork").then(({ AdminNetwork }) => ({ default: AdminNetwork })));
 const AdminManpower = lazy(() => import("../modules/AdminManpower").then(({ AdminManpower }) => ({ default: AdminManpower })));
 const AdminAsmManagement = lazy(() => import("../modules/AdminAsmManagement").then(({ AdminAsmManagement }) => ({ default: AdminAsmManagement })));
 const AdminAsmExpenses = lazy(() => import("../modules/AdminAsmExpenses").then(({ AdminAsmExpenses }) => ({ default: AdminAsmExpenses })));
@@ -93,6 +94,7 @@ export const AdminLayout = () => {
             case 'vendors': return <AdminVendors />;
             case 'portal-activity': return <AdminPortalActivity />;
             case 'distributors': return <AdminDistributors />;
+            case 'network': return <AdminNetwork />;
             case 'manpower': return <AdminManpower />;
             case 'customers': return <AdminCustomers />;
             case 'warranty-products': return <AdminWarrantyProducts />;
