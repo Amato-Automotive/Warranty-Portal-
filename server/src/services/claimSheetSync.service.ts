@@ -82,13 +82,22 @@ export async function syncSource(source: SheetSource, apply: boolean): Promise<S
             claims.push({ ...c, key, snapshot: { ...c.snapshot, sheet_key: key, sheet_source: source.id, sheet_name: source.name, design_brand: designBrand(c.snapshot.product_name, products) }, store_id: storeOf(c.store_name) });
         }
         report.claims = claims.length;
-        report.store_found = claims.filter(c => c.store_id).length;
 
         const [had]: any = await db.execute(
             `SELECT id, kind, store_id, problem, description, vehicle, snapshot, status, decision, plan_info, dispatch, hold_info, history,
                     JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.sheet_key')) AS k
                FROM warranty_claims WHERE raised_via = 'sheet'`);
         const existing = new Map<string, any>(had.map((x: any) => [x.k, x]));
+        /*
+         * A claim whose sheet name no longer matches any store (the store was
+         * renamed on the portal, 15 Dec 2026: Avs Motors) keeps the store it was
+         * linked to, instead of being unlinked on the next sync.
+         */
+        for (const c of claims) {
+            const linked = existing.get(c.key)?.store_id;
+            if (!c.store_id && linked) c.store_id = String(linked);
+        }
+        report.store_found = claims.filter(c => c.store_id).length;
         const [listed]: any = await db.execute("SELECT setting_value FROM system_settings WHERE setting_key = 'claim_materials'");
         const materials = parseMaterials(listed[0]?.setting_value);
         const [comps]: any = await db.execute("SELECT setting_value FROM system_settings WHERE setting_key = 'claim_components'");
