@@ -8,7 +8,7 @@ import { ActivityLogService } from '../services/activity-log.service.js';
 import { urgentBy } from './posm.controller.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
-    APPROVAL_LABEL, DEFAULT_LIMITS, approvedOrder, lineLabel, orderParts, storeApprovalView, type OrderItem, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
+    APPROVAL_LABEL, DEFAULT_LIMITS, approvedOrder, lineLabel, orderParts, storeApprovalView, type OrderItem, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, checkOrderEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
     type Depot, type LineFlag, type StoreSettings, plantBrand } from '../services/posmHistory.js';
 import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
 import { approvalOn, approversOf, registerApplier, registerScopes, requestApproval, type ApprovalRow } from '../services/approvalEngine.js';
@@ -98,13 +98,17 @@ const day = (v: unknown) => {
 
 /** Who raised a POSM request, as the plant reads it. */
 const RAISED_BY: Record<string, string> = { franchise: 'Store', vendor: 'Store', admin: 'Head office', asm: 'ASM', distributor: 'Distributor' };
-/** A plant line's request note: the item's "Remarks for the team" on the request it came from. */
-function requestNote(r: { request_id?: unknown; request_line?: unknown; req_items?: unknown; req_role?: string | null }) {
-    if (!r.request_id) return { request_note: null, request_note_by: null };
+/**
+ * A plant line's request note: the item's "Remarks for the team" on the request
+ * it came from, and head office's Notes box on that request (15 Dec 2026).
+ */
+function requestNote(r: { request_id?: unknown; request_line?: unknown; req_items?: unknown; req_role?: string | null; req_notes?: unknown }) {
+    if (!r.request_id) return { request_note: null, request_note_by: null, office_note: null };
+    const office = String(r.req_notes ?? '').trim() || null;
     let items: any[] = [];
     try { items = typeof r.req_items === 'string' ? JSON.parse(r.req_items) : (r.req_items as any[]) ?? []; } catch { items = []; }
     const note = String(items[Number(r.request_line)]?.values?.remarks ?? '').trim();
-    return { request_note: note || null, request_note_by: note ? RAISED_BY[String(r.req_role)] ?? null : null };
+    return { request_note: note || null, request_note_by: note ? RAISED_BY[String(r.req_role)] ?? null : null, office_note: office };
 }
 
 const LINE_COLS = `id, source, store_id, store_code, sheet_store_name, city, state, distributor, asm, item, design, major_colour, minor_colour, brand, store_kind,
@@ -366,7 +370,7 @@ export class POSMHistoryController {
         try {
             const [rows]: any = await db.query(
                 `SELECT h.${LINE_COLS.split(',').map(c => c.trim()).join(', h.')}, vd.store_name AS portal_store_name, CASE WHEN vd.id IS NULL THEN NULL ELSE COALESCE(vd.allowed_brands, 'AF') END AS store_brands, p.name AS updated_by_name, pr.ticket_id, pr.urgent AS req_urgent, pr.urgent_by AS req_urgent_by,
-                        pr.items AS req_items, pr.created_by_role AS req_role
+                        pr.items AS req_items, pr.created_by_role AS req_role, pr.internal_notes AS req_notes
                    FROM posm_dispatch_history h
                    LEFT JOIN vendor_details vd ON vd.id = h.store_id
                    LEFT JOIN profiles p ON p.id = h.updated_by
@@ -411,6 +415,28 @@ export class POSMHistoryController {
         } catch (error) {
             console.error('[POSM plant] update:', error);
             res.status(500).json({ success: false, error: 'Could not save the line' });
+        }
+    }
+
+    /** Head office changes the order on a plant line: design, colours, qty, branding, Old/New, dispatch to, address (15 Dec 2026). */
+    static async plantOrderEdit(req: AuthRequest, res: Response) {
+        try {
+            const [[row]]: any = await db.execute(`SELECT ${LINE_COLS} FROM posm_dispatch_history WHERE id = ? AND deleted_at IS NULL AND source LIKE 'Plant%'`, [req.params.id]);
+            if (!row) return res.status(404).json({ success: false, error: 'Line not found' });
+            const was = readLine(row);
+            const r = checkOrderEdit({ request_id: row.request_id ?? null, qty: Number(was.qty) }, req.body ?? {});
+            if (!r.ok) return res.status(400).json({ success: false, error: r.error });
+            const fields = (Object.keys(r.set) as (keyof typeof r.set)[]).filter(f => String(r.set[f] ?? '') !== String((row as any)[f] ?? ''));
+            if (!fields.length) return res.json({ success: true });
+            const flags = fields.includes('qty') ? JSON.stringify(was.flags.filter(f => f !== 'qty_not_written')) : null;
+            await db.execute(
+                `UPDATE posm_dispatch_history SET ${fields.map(f => `${f} = ?`).join(', ')}${flags ? ', flags = ?' : ''}, updated_by = ? WHERE id = ?`,
+                [...fields.map(f => r.set[f] ?? null), ...(flags ? [flags] : []), req.user?.id ?? null, was.id]);
+            log(req, 'POSM_PLANT_ORDER_EDITED', { line_id: was.id, store_id: was.store_id, item: was.item, before: Object.fromEntries(fields.map(f => [f, (row as any)[f] ?? null])), after: Object.fromEntries(fields.map(f => [f, r.set[f] ?? null])) });
+            res.json({ success: true });
+        } catch (error) {
+            console.error('[POSM plant] order edit:', error);
+            res.status(500).json({ success: false, error: 'Could not save the order' });
         }
     }
 

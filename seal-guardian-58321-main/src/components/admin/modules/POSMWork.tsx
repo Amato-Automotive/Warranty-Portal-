@@ -70,7 +70,7 @@ const Field = ({ label, children, className }: { label: string; children: React.
 /* ---------------- Plant ---------------- */
 
 /** urgent: its request was marked urgent by the ASM or head office (the list puts these first). */
-type PlantLine = HistoryLine & { brand_label?: string | null; brand_from?: "sheet" | "store" | null; request_note?: string | null; request_note_by?: string | null; portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
+type PlantLine = HistoryLine & { brand_label?: string | null; brand_from?: "sheet" | "store" | null; request_note?: string | null; request_note_by?: string | null; office_note?: string | null; portal_store_name: string | null; updated_by_name: string | null; needs_reason: boolean; address: string | null; urgent?: boolean; urgent_by?: string | null; urgent_on?: "line" | "request" | null };
 const OPEN = (status: string) => !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(status);
 
 /**
@@ -102,7 +102,17 @@ const plantDay = (d: string | null) =>
 const isUrgentOpen = (l: PlantLine) => Boolean(l.urgent) && !['Dispatched', 'In Transit', 'Delivered', 'Return'].includes(l.status);
 
 /** The plant's part of a line: status, dates, docket, courier, reason, remarks. */
-function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent: boolean; onClose: () => void; onSaved: () => void }) {
+/** The order itself, which head office may change (15 Dec 2026). */
+const orderOf = (l: PlantLine) => ({
+    design: l.design ?? "", major_colour: l.major_colour ?? "", minor_colour: l.minor_colour ?? "", qty: String(l.qty), brand: l.brand ?? "",
+    store_kind: l.store_kind ?? "", dispatch_to: l.dispatch_to ? (/distributor/i.test(l.dispatch_to) ? "Distributor" : "Franchise") : "", address: l.address ?? "",
+});
+
+function PlantEdit({ l, canEdit, canOrder, canUrgent, onClose, onSaved }: { l: PlantLine; canEdit: boolean; canOrder: boolean; canUrgent: boolean; onClose: () => void; onSaved: () => void }) {
+    const [o, setO] = useState(orderOf(l));
+    const setOrder = (k: keyof typeof o) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setO({ ...o, [k]: e.target.value });
+    const orderChanged = canOrder && JSON.stringify(o) !== JSON.stringify(orderOf(l));
+    const fromRequest = l.request_id != null;
     const [mark, setMark] = useState({ urgent: l.urgent_on === "line", by: l.urgent_on === "line" ? l.urgent_by ?? null : null });
     const { toast } = useToast();
     const [f, setF] = useState({
@@ -112,7 +122,11 @@ function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent
     const needsReason = (f.status === "On hold" || f.status === "Out of stock") && !f.reason.trim();
     const save = async () => {
         setSaving(true);
-        try { await api.put(`/posm/admin/history/plant/lines/${l.id}`, f); toast({ title: "Saved" }); onSaved(); onClose(); }
+        try {
+            if (orderChanged) await api.put(`/posm/admin/history/plant/lines/${l.id}/order`, { ...o, qty: Number(o.qty) });
+            if (canEdit) await api.put(`/posm/admin/history/plant/lines/${l.id}`, f);
+            toast({ title: "Saved" }); onSaved(); onClose();
+        }
         catch (e) { toast({ title: "Could not save", description: getErrorMessage(e, "Try again"), variant: "destructive" }); }
         finally { setSaving(false); }
     };
@@ -125,7 +139,23 @@ function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent
                     <DialogDescription>{[l.portal_store_name || l.sheet_store_name, DEPOT_LABEL[l.source] ?? l.source, l.request_date ? `asked ${shortDate(l.request_date)}` : null, [l.major_colour, l.minor_colour].filter(Boolean).join(" / ")].filter(Boolean).join(" · ")}</DialogDescription>
                 </DialogHeader>
                 {l.request_note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Request note{l.request_note_by ? ` (${l.request_note_by})` : ""}:</b> {l.request_note}</p>}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {l.office_note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Head office note:</b> {l.office_note}</p>}
+                {canOrder && (
+                    <div className="rounded-xl border border-slate-200 p-3">
+                        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Order</p>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <Field label="Design" className="sm:col-span-3"><Input value={o.design} onChange={setOrder("design")} className="h-9" /></Field>
+                            <Field label="Major colour"><Input value={o.major_colour} onChange={setOrder("major_colour")} className="h-9" /></Field>
+                            <Field label="Minor colour"><Input value={o.minor_colour} onChange={setOrder("minor_colour")} className="h-9" /></Field>
+                            <Field label={fromRequest ? "Qty (set on the request)" : "Qty"}><Input type="number" min={1} value={o.qty} disabled={fromRequest} onChange={setOrder("qty")} className="h-9 text-right" /></Field>
+                            <Field label="Branding"><Input value={o.brand} onChange={setOrder("brand")} className="h-9" /></Field>
+                            <Field label="Old/New"><select value={o.store_kind} onChange={setOrder("store_kind")} className={cn(sel, "w-full")}><option value="">—</option><option>Old</option><option>New</option></select></Field>
+                            <Field label="Dispatch to"><select value={o.dispatch_to} onChange={setOrder("dispatch_to")} className={cn(sel, "w-full")}><option value="">—</option><option>Distributor</option><option>Franchise</option></select></Field>
+                            <Field label="Send to (address)" className="sm:col-span-3"><textarea value={o.address} onChange={setOrder("address")} rows={2} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" /></Field>
+                        </div>
+                    </div>
+                )}
+                {canEdit && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Status" className="sm:col-span-2"><select value={f.status} onChange={set("status")} className={cn(sel, "w-full")}>{POSM_STATUSES.map(s => <option key={s}>{s}</option>)}</select></Field>
                     <Field label="Expected dispatch"><Input type="date" value={f.expected_dispatch} onChange={set("expected_dispatch")} className="h-9" /></Field>
                     <Field label="Dispatch date"><Input type="date" value={f.dispatch_date} max={istToday()} onChange={set("dispatch_date")} className="h-9" /></Field>
@@ -136,13 +166,13 @@ function PlantEdit({ l, canUrgent, onClose, onSaved }: { l: PlantLine; canUrgent
                     <Field label="Remarks" className="sm:col-span-2"><textarea value={f.remarks} onChange={set("remarks")} rows={2} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" /></Field>
                     {l.urgent_on === "request" && OPEN(l.status) && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 sm:col-span-2">Urgent on request {l.ticket_id}{l.urgent_by ? ` · marked by ${l.urgent_by}` : ""}</p>}
                     {canUrgent && l.urgent_on !== "request" && OPEN(l.status) && <UrgentLines className="sm:col-span-2" ids={[l.id]} urgent={mark.urgent} by={mark.by} onDone={u => { setMark({ urgent: u, by: u ? "you" : null }); onSaved(); }} />}
-                    {l.address && <p className="text-xs text-slate-500 sm:col-span-2"><b>Send to:</b> {l.address}</p>}
+                    {l.address && !canOrder && <p className="text-xs text-slate-500 sm:col-span-2"><b>Send to:</b> {l.address}</p>}
                     {(l.dispatch_to || l.ticket_id) && <p className="text-xs text-slate-500 sm:col-span-2">{[l.dispatch_to, l.ticket_id ? `From POSM request ${l.ticket_id}: what you save here shows on the request too` : null].filter(Boolean).join(" · ")}</p>}
-                </div>
+                </div>}
                 <datalist id="posm-couriers"><option>Trackon</option><option>DTDC</option><option>Delhivery</option><option>Blue Dart</option><option>By hand</option><option>Transport</option></datalist>
                 <DialogFooter className="gap-2">
                     <Button variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-                    <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={saving || needsReason} onClick={save}>{saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button>
+                    <Button className="bg-orange-500 font-bold hover:bg-orange-600" disabled={saving || (canEdit && needsReason) || (canOrder && (!o.qty || Number(o.qty) < 1))} onClick={save}>{saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
@@ -308,7 +338,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
         const day = String(l[dateBy] ?? "").slice(0, 10);
         return (depot === "all" || l.source === depot)
             && (status === "all" ? true : status === "open" ? !["Dispatched", "In Transit", "Delivered", "Return"].includes(l.status) : status === "reason" ? l.needs_reason : status === "urgent" ? isUrgentOpen(l) : l.status === status)
-            && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no, l.request_note, l.remarks].some(v => String(v ?? "").toLowerCase().includes(term)))
+            && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no, l.request_note, l.office_note, l.remarks].some(v => String(v ?? "").toLowerCase().includes(term)))
             && (!from || (day !== "" && day >= from)) && (!to || (day !== "" && day <= to))
             && PICKS.every(p => {
                 const want = picks[p.key];
@@ -385,7 +415,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {rows.map(l => (
-                            <tr key={l.id} onClick={() => canEdit && setEditing(l)} className={cn(canEdit && "cursor-pointer hover:bg-orange-50/40", isUrgentOpen(l) && "bg-red-50/50")}>
+                            <tr key={l.id} onClick={() => (canEdit || canOrder) && setEditing(l)} className={cn((canEdit || canOrder) && "cursor-pointer hover:bg-orange-50/40", isUrgentOpen(l) && "bg-red-50/50")}>
                                 <td className={cn(td, "whitespace-nowrap")}>{plantDay(l.request_date)}</td>
                                 <td className={td}>{DEPOT_LABEL[l.source] ?? l.source}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.distributor}</td>
@@ -393,7 +423,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                                 <td className={td}>{l.store_kind}</td>
                                 <td className={cn(td, "whitespace-nowrap font-semibold")}>{l.item}</td>
                                 <td className={cn(td, "min-w-[110px]")}>{l.design}</td><td className={td}>{l.minor_colour}</td><td className={td}>{l.major_colour}</td>
-                                <td className={cn(td, "min-w-[180px] max-w-[260px] whitespace-normal")}>{l.request_note && <>{l.request_note}{l.request_note_by && <span className="block text-[10px] text-slate-400">by {l.request_note_by}</span>}</>}</td>
+                                <td className={cn(td, "min-w-[180px] max-w-[260px] whitespace-normal")}>{l.request_note && <>{l.request_note}{l.request_note_by && <span className="block text-[10px] text-slate-400">by {l.request_note_by}</span>}</>}{l.office_note && <span className={cn("block", l.request_note && "mt-1")}>{l.office_note}<span className="block text-[10px] text-slate-400">by Head office</span></span>}</td>
                                 <td className={cn(td, "text-right font-bold tabular-nums")}>{l.qty}</td>
                                 <td className={td} title={l.brand && l.brand !== l.brand_label ? `Sheet says: ${l.brand}` : l.brand_from === "store" ? "Blank in the sheet: the store's brand" : undefined}>{l.brand_label ?? (l.brand ? <span className="text-slate-400">{l.brand}</span> : null)}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.dispatch_to ? l.dispatch_to.replace(/^Direct dispatch to /, "") : ""}</td>
@@ -430,7 +460,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                     <Button variant="outline" size="sm" disabled={(page + 1) * PAGE >= shown.length} onClick={() => setPage(p => p + 1)}>Next</Button>
                 </span>
             </div>
-            {editing && <PlantEdit l={editing} canUrgent={canUrgent} onClose={() => setEditing(null)} onSaved={load} />}
+            {editing && <PlantEdit l={editing} canEdit={canEdit} canOrder={canOrder} canUrgent={canUrgent} onClose={() => setEditing(null)} onSaved={load} />}
             {ordering && <PlantOrder onClose={() => setOrdering(false)} onSaved={load} />}
         </div>
     );
@@ -722,7 +752,7 @@ export function SheetSyncBar({ onSynced }: { onSynced?: () => void }) {
 
 /** What a sync would do, tab by tab; nothing has been written. */
 function SyncPreview({ report, onClose }: { report: any | null; onClose: () => void }) {
-    const COLS: [string, string][] = [["addedToSheet", "Rows to add to the sheet"], ["newFromSheet", "New lines from sheet rows"], ["matchedNow", "Rows linked to existing lines"], ["toPortal", "Lines to update from the sheet"], ["toSheet", "Cells to update in the sheet"], ["conflicts", "Changed on both sides"], ["missing", "Lines whose row is gone"]];
+    const COLS: [string, string][] = [["addedToSheet", "Rows to add to the sheet"], ["newFromSheet", "New lines from sheet rows"], ["matchedNow", "Rows linked to existing lines"], ["moved", "Lines moved from the other depot's tab"], ["toPortal", "Lines to update from the sheet"], ["toSheet", "Cells to update in the sheet"], ["conflicts", "Changed on both sides"], ["missing", "Lines whose row is gone"]];
     return (
         <Dialog open={!!report} onOpenChange={o => { if (!o) onClose(); }}>
             <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
@@ -738,7 +768,7 @@ function SyncPreview({ report, onClose }: { report: any | null; onClose: () => v
                                 <tbody>{report.tabs.map((t: any) => (
                                     <tr key={t.tab} className="border-b last:border-0">
                                         <td className="py-1.5 pr-3 font-medium text-slate-800">{t.tab}<div className="font-normal text-slate-500">{t.rows} rows · {t.bound} linked</div></td>
-                                        {COLS.map(([k]) => <td key={k} className={cn("px-2 py-1.5 text-right tabular-nums", t[k] ? "font-semibold text-slate-900" : "text-slate-400")}>{t[k]}</td>)}
+                                        {COLS.map(([k]) => <td key={k} className={cn("px-2 py-1.5 text-right tabular-nums", t[k] ? "font-semibold text-slate-900" : "text-slate-400")}>{t[k] ?? 0}</td>)}
                                     </tr>
                                 ))}</tbody>
                             </table>

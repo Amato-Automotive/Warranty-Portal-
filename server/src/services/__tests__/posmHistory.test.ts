@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readStatus, readStoreType, summarise, DEFAULT_SETTINGS, DEFAULT_LIMITS, checkPlantEdit, needsReason, orderNeedsApproval, noidaGroupKey, type HistoryLine } from '../posmHistory.js';
+import { readStatus, readStoreType, summarise, DEFAULT_SETTINGS, DEFAULT_LIMITS, checkPlantEdit, checkOrderEdit, needsReason, orderNeedsApproval, noidaGroupKey, type HistoryLine } from '../posmHistory.js';
 
 const L = (item: string, qty: number, status: string, dispatch_date: string | null = null): HistoryLine => ({ item, qty, status, dispatch_date });
 
@@ -116,4 +116,22 @@ test('plantBrand: one spelling per brand, blanks from the store', async () => {
     assert.deepEqual(plantBrand('DOBLE', 'AF'), { brand: 'AUTOFORM', from: 'store' });
     assert.deepEqual(plantBrand('', 'AFAC'), { brand: null, from: null });
     assert.deepEqual(plantBrand('', null), { brand: null, from: null });
+});
+
+describe('Head office edits a plant line (15 Dec 2026)', () => {
+    test('order fields are cleaned; unchanged qty is left out', () => {
+        const r = checkOrderEdit({ request_id: null, qty: 2 }, { design: '  U FOCUS ', major_colour: '', qty: '2', store_kind: 'New', dispatch_to: 'Franchise' });
+        assert.deepEqual(r, { ok: true, set: { design: 'U FOCUS', major_colour: null, store_kind: 'New', dispatch_to: 'Direct dispatch to Franchise' } });
+    });
+    test('qty changes on her own lines, not on a request line', () => {
+        assert.deepEqual(checkOrderEdit({ request_id: null, qty: 2 }, { qty: 5 }), { ok: true, set: { qty: 5 } });
+        assert.equal(checkOrderEdit({ request_id: 12, qty: 2 }, { qty: 5 }).ok, false);
+        assert.deepEqual(checkOrderEdit({ request_id: 12, qty: 2 }, { qty: 2, design: 'X' }), { ok: true, set: { design: 'X' } });
+    });
+    test('bad values are refused; store and depot are not editable', () => {
+        assert.equal(checkOrderEdit({ request_id: null, qty: 1 }, { qty: 0 }).ok, false);
+        assert.equal(checkOrderEdit({ request_id: null, qty: 1 }, { store_kind: 'Maybe' }).ok, false);
+        assert.equal(checkOrderEdit({ request_id: null, qty: 1 }, { dispatch_to: 'Depot' }).ok, false);
+        assert.deepEqual(checkOrderEdit({ request_id: null, qty: 1 }, { store_id: 'x', source: 'Plant - Jaipur depot' }), { ok: true, set: {} });
+    });
 });
