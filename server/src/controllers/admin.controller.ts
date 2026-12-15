@@ -306,6 +306,7 @@ export class AdminController {
                     p.email,
                     p.phone_number,
                     dist.phone_number AS distributor_phone,
+                    TRIM(dist.name) AS distributor_name,
                     vd.store_name,
                     vd.store_email,
                     vd.city,
