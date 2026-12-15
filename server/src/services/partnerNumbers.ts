@@ -17,6 +17,27 @@ export function cleanMobile(raw: unknown): string {
 
 export const isMobile = (n: string) => /^[6-9]\d{9}$/.test(n);
 
+/*
+ * A distributor-only account that shares its number and email with a
+ * franchise-only account (15 Dec 2026: Avs Motors / Avs Motors & Car
+ * Accessories). Each login profile needs its own unique number, so the
+ * distributor's profile holds "d:<number>" and no email; it signs in and
+ * gets its messages on distributors.phone_number, and shows distributors.email.
+ */
+export const SHARED_MARK = 'd:';
+export const sharedPlaceholder = (number: string) => `${SHARED_MARK}${number}`;
+/** SQL: the number to show for profile `p` joined to its distributor record `d`. */
+export const shownPhoneSql = (p = 'p', d = 'd') => `CASE WHEN ${p}.phone_number LIKE '${SHARED_MARK}%' THEN ${d}.phone_number ELSE ${p}.phone_number END`;
+
+/** Whether the account holding this number or email is franchise only (so a distributor-only account may share it). */
+export async function heldByFranchiseOnly(run: Run, field: 'phone_number' | 'email', value: string, exceptProfileId: string): Promise<boolean> {
+    const [rows]: any = await run(
+        `SELECT COALESCE(vd.is_franchise, 1) AS f, COALESCE(vd.is_distributor, 0) AS d FROM profiles p
+           LEFT JOIN vendor_details vd ON vd.user_id = p.id WHERE p.${field} = ? AND p.id <> ?`,
+        [value, exceptProfileId]);
+    return rows.length > 0 && rows.every((r: any) => Number(r.f) === 1 && Number(r.d) === 0);
+}
+
 /** The account whose distributor side signs in with this number; its phone_number is that number. */
 export async function distributorAccount(run: Run, phone: string): Promise<any | null> {
     const [rows]: any = await run(
