@@ -650,7 +650,7 @@ export const AdminVendorDetails = ({ vendor: initialVendor, onBack, isDistributo
                 <div className="bg-gradient-to-br from-slate-600 to-slate-800 p-8 text-white">
                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
                         <div>
-                            <h1 className="text-3xl font-bold mb-2 tracking-tight">{vendor.store_name}</h1>
+                            <h1 className="text-3xl font-bold mb-2 tracking-tight">{isDistributorsView && vendor.distributor_name?.trim() ? vendor.distributor_name.trim() : vendor.store_name}</h1>
                             <div className="flex items-center gap-2 text-slate-300">
                                 <MapPin className="h-4 w-4 text-orange-400" />
                                 <span>{vendor.address}, {vendor.city}, {vendor.state}</span>
