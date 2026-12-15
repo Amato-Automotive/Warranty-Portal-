@@ -17,6 +17,7 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ThailandStores } from "./ThailandStores";
 import { ThailandRules } from "./ThailandCard";
+import { DistributorSellMore } from "./DistributorSellMore";
 
 /**
  * Buy More Get More for a distributor: only its own stores that are in the
@@ -79,7 +80,8 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
     const sellMore = d.thailand_stores ?? [];
     const thailandStores = [...d.stores, ...sellMore];
     const noBuyMore = !d.stores.length;
-    const tab = noBuyMore && (picked === "overview" || picked === "stores") ? "thailand" : picked;
+    const sellView = d.sell_more?.stores.length ? d.sell_more : null;
+    const tab = noBuyMore && (picked === "overview" || picked === "stores") ? (sellView ? "sell" : "thailand") : picked;
     const adder = thailandStores.find(s => s.store_id === adding);
     const pendingOf = (s: Store) => s.invoices.filter(i => i.status === "pending").length;
     const foc = [
@@ -127,6 +129,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
             <Tabs value={tab} onValueChange={setTab}>
                 <SchemeTabs tabs={[
                     ...(noBuyMore ? [] : [{ id: "overview", label: tr("Overview", "सारांश") }, { id: "stores", label: tr("Stores", "स्टोर"), count: d.stores.length }]),
+                    ...(sellView ? [{ id: "sell", label: "Sell More", count: sellView.stores.length }] : []),
                     ...(showThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), count: inThailand.length }] : []),
                     ...(children ? [{ id: "others", label: tr("Other schemes", "दूसरी स्कीम") }] : []),
                     { id: "rules", label: tr("Rules", "नियम") },
@@ -233,6 +236,7 @@ export function DistributorBuyMore({ children, openOther }: { children?: ReactNo
                     </Card>
                 </TabsContent>
 
+                {sellView && <TabsContent value="sell" className="mt-5"><DistributorSellMore view={sellView} /></TabsContent>}
                 {showThailand && <TabsContent value="thailand" className="mt-5">
                     <ThailandStores stores={thailandStores} action={d.can_add_thailand && <Button className="h-11 bg-orange-500 px-5 font-semibold hover:bg-orange-600" onClick={() => { setForThailand(true); setPick(""); setPicking(true); }}><Plus className="mr-1.5 h-4 w-4" />{tr("Add a Thailand invoice", "थाईलैंड इनवॉइस जोड़ें")}</Button>} />
                 </TabsContent>}

@@ -34,14 +34,20 @@ function report(handler: (req: Request, res: Response) => Promise<unknown>, id: 
     });
 }
 
-async function schemesFor(storeIds: Set<string>) {
-    const [[s]]: any = await db.execute('SELECT title, status, settings, starts_on, ends_on FROM schemes WHERE id = ? AND deleted_at IS NULL', [SELL_MORE_ID]);
-    if (!s || s.status === 'draft') return null;
-    const live = s.status === 'published' && Boolean(json<any>(s.settings, {}).live);
-    const [sell, buy] = await Promise.all([report(SchemeController.adminSellMore, SELL_MORE_ID), report(SchemeController.adminBuyMore, SELL_MORE_ID)]);
+/**
+ * Sell More for some stores, the same numbers head office and the ASM see:
+ * this month's target, points and reward, and every month (15 Dec 2026: the
+ * distributor sees its own stores too).
+ */
+export async function sellMoreFor(storeIds: Set<string>) {
+    const sell = await report(SchemeController.adminSellMore, SELL_MORE_ID);
     const months: { key: string; label: string }[] = sell.months ?? [];
     const now = months[months.length - 1]?.key ?? null;
-    const sellMore = (sell.stores ?? []).filter((x: any) => storeIds.has(x.store_id)).map((x: any) => {
+    return { month: months.find(m => m.key === now) ?? null, stores: sellMoreRows(sell, months, now, storeIds) };
+}
+
+function sellMoreRows(sell: any, months: { key: string; label: string }[], now: string | null, storeIds: Set<string>) {
+    return (sell.stores ?? []).filter((x: any) => storeIds.has(x.store_id)).map((x: any) => {
         const m = now ? x.months?.[now] : null;
         return {
             store_id: x.store_id, store_name: x.store_name, city: x.city,
@@ -50,6 +56,16 @@ async function schemesFor(storeIds: Set<string>) {
             history: months.map(mm => ({ key: mm.key, label: mm.label, target: x.months?.[mm.key]?.target ?? null, points: x.months?.[mm.key]?.calculated ?? 0, reward: x.months?.[mm.key]?.reward ?? null })),
         };
     });
+}
+
+async function schemesFor(storeIds: Set<string>) {
+    const [[s]]: any = await db.execute('SELECT title, status, settings, starts_on, ends_on FROM schemes WHERE id = ? AND deleted_at IS NULL', [SELL_MORE_ID]);
+    if (!s || s.status === 'draft') return null;
+    const live = s.status === 'published' && Boolean(json<any>(s.settings, {}).live);
+    const [sell, buy] = await Promise.all([report(SchemeController.adminSellMore, SELL_MORE_ID), report(SchemeController.adminBuyMore, SELL_MORE_ID)]);
+    const months: { key: string; label: string }[] = sell.months ?? [];
+    const now = months[months.length - 1]?.key ?? null;
+    const sellMore = sellMoreRows(sell, months, now, storeIds);
     /* A store's redeem request waiting with head office: how many free sets of each offer it asks for. */
     const asked = new Map<string, { offer1: number; offer2: number }>();
     for (const c of buy.free_sets ?? []) if (c.status === 'requested' && storeIds.has(String(c.store_id))) asked.set(String(c.store_id), c.pick ?? { offer1: 0, offer2: 0 });
