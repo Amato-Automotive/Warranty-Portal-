@@ -1000,7 +1000,7 @@ if (process.env.DISABLE_SCHEDULERS === '1') {
 
   // POSM dispatch <-> the plant's and the Noida office's sheets, both ways, every 5 minutes (POSM_SHEET_SYNC=off stops it).
   if (process.env.POSM_SHEET_SYNC !== 'off') {
-    const posmSheets = () => runPosmSheetSync().then(r => console.log('[POSM sheets]', r.tabs.map(t => `${t.tab.trim()}: ${t.toPortal} to portal, ${t.toSheet} to sheet, ${t.addedToSheet} rows added, ${t.newFromSheet} new from sheet${t.moved ? `, ${t.moved} moved from the other depot` : ''}${t.conflicts ? `, ${t.conflicts} clashes` : ''}`).join(' | ')))
+    const posmSheets = () => runPosmSheetSync().then(r => console.log('[POSM sheets]', r.tabs.map(t => `${t.tab.trim()}: ${t.toPortal} to portal, ${t.toSheet} to sheet, ${t.addedToSheet} rows added, ${t.newFromSheet} new from sheet${t.moved ? `, ${t.moved} moved from the other depot` : ''}${t.movedOut ? `, ${t.movedOut} removed (depot changed)` : ''}${t.conflicts ? `, ${t.conflicts} clashes` : ''}`).join(' | ')))
       .catch(err => console.error('[POSM sheets] sync failed:', err?.message));
     setTimeout(posmSheets, 60 * 1000).unref?.();
     setInterval(posmSheets, 5 * 60 * 1000).unref?.();

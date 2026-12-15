@@ -42,6 +42,7 @@ const plantWrite = [authenticateToken, requireRole('admin'), requireAnyPermissio
 router.get('/admin/history/plant', ...plantRead, POSMHistoryController.plantLines);
 router.put('/admin/history/plant/lines/:id', ...plantWrite, POSMHistoryController.plantUpdate);
 router.put('/admin/history/plant/lines/:id/order', ...historyWrite, POSMHistoryController.plantOrderEdit);
+router.put('/admin/history/plant/lines/:id/depot', ...historyWrite, POSMHistoryController.plantDepot);
 router.post('/admin/history/plant/orders', ...historyWrite, POSMHistoryController.plantOrder);
 router.get('/admin/history/noida', ...historyRead, POSMHistoryController.noidaDispatches);
 /* POSM on the Analytics page: open to Analytics users as well as POSM head office. */

@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readStatus, readStoreType, summarise, DEFAULT_SETTINGS, DEFAULT_LIMITS, checkPlantEdit, checkOrderEdit, needsReason, orderNeedsApproval, noidaGroupKey, type HistoryLine } from '../posmHistory.js';
+import { readStatus, readStoreType, summarise, DEFAULT_SETTINGS, DEFAULT_LIMITS, checkPlantEdit, checkOrderEdit, checkDepotChange, needsReason, orderNeedsApproval, noidaGroupKey, type HistoryLine } from '../posmHistory.js';
 
 const L = (item: string, qty: number, status: string, dispatch_date: string | null = null): HistoryLine => ({ item, qty, status, dispatch_date });
 
@@ -133,5 +133,16 @@ describe('Head office edits a plant line (15 Dec 2026)', () => {
         assert.equal(checkOrderEdit({ request_id: null, qty: 1 }, { store_kind: 'Maybe' }).ok, false);
         assert.equal(checkOrderEdit({ request_id: null, qty: 1 }, { dispatch_to: 'Depot' }).ok, false);
         assert.deepEqual(checkOrderEdit({ request_id: null, qty: 1 }, { store_id: 'x', source: 'Plant - Jaipur depot' }), { ok: true, set: {} });
+    });
+});
+
+describe('Changing a plant line\'s depot (15 Dec 2026)', () => {
+    test('moves an untouched line to the other depot', () => {
+        assert.deepEqual(checkDepotChange({ source: 'Plant - Ludhiana depot', status: 'Not updated' }, 'jaipur'), { ok: true, source: 'Plant - Jaipur depot', depot: 'jaipur' });
+    });
+    test('refuses the same depot, an unknown one, and a line the plant has started', () => {
+        assert.equal(checkDepotChange({ source: 'Plant - Jaipur depot', status: 'Not updated' }, 'jaipur').ok, false);
+        assert.equal(checkDepotChange({ source: 'Plant - Jaipur depot', status: 'Not updated' }, 'noida').ok, false);
+        assert.equal(checkDepotChange({ source: 'Plant - Jaipur depot', status: 'WIP' }, 'ludhiana').ok, false);
     });
 });

@@ -8,7 +8,7 @@ import { ActivityLogService } from '../services/activity-log.service.js';
 import { urgentBy } from './posm.controller.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
-    APPROVAL_LABEL, DEFAULT_LIMITS, approvedOrder, lineLabel, orderParts, storeApprovalView, type OrderItem, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, checkOrderEdit, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
+    APPROVAL_LABEL, DEFAULT_LIMITS, approvedOrder, lineLabel, orderParts, storeApprovalView, type OrderItem, DEFAULT_SETTINGS, DEPOTS, NOIDA_SOURCE, POSM_ITEMS, POSM_STATUSES, checkPlantEdit, checkOrderEdit, checkDepotChange, needsReason, noidaGroupKey, orderNeedsApproval, readStatus, summarise,
     type Depot, type LineFlag, type StoreSettings, plantBrand } from '../services/posmHistory.js';
 import { allowanceExtras, withExtra } from '../services/posmAllowance.js';
 import { approvalOn, approversOf, registerApplier, registerScopes, requestApproval, type ApprovalRow } from '../services/approvalEngine.js';
@@ -437,6 +437,32 @@ export class POSMHistoryController {
         } catch (error) {
             console.error('[POSM plant] order edit:', error);
             res.status(500).json({ success: false, error: 'Could not save the order' });
+        }
+    }
+
+    /**
+     * Head office moves a plant line to the other depot (15 Dec 2026). The line
+     * and its request item change now; the next sheet sync removes the row from
+     * the old depot's tab and adds it to the new one's (flag depot_moved).
+     */
+    static async plantDepot(req: AuthRequest, res: Response) {
+        try {
+            const [[row]]: any = await db.execute(`SELECT id, source, status, flags, store_id, item, request_id, request_line FROM posm_dispatch_history WHERE id = ? AND deleted_at IS NULL AND source LIKE 'Plant%'`, [req.params.id]);
+            if (!row) return res.status(404).json({ success: false, error: 'Line not found' });
+            const r = checkDepotChange(row, req.body?.depot);
+            if (!r.ok) return res.status(400).json({ success: false, error: r.error });
+            const flags = json<string[]>(row.flags, []).filter(f => f !== 'row_missing' && f !== 'put_back' && f !== 'depot_moved');
+            const [u]: any = await db.execute(`UPDATE posm_dispatch_history SET source = ?, flags = ?, updated_by = ? WHERE id = ? AND source = ? AND status = 'Not updated'`,
+                [r.source, JSON.stringify([...flags, 'depot_moved']), req.user?.id ?? null, row.id, row.source]);
+            if (!u.affectedRows) return res.status(409).json({ success: false, error: 'The line changed meanwhile; reload and try again' });
+            if (row.request_id != null && row.request_line != null)
+                await db.execute(`UPDATE posm_requests SET items = JSON_SET(items, CONCAT('$[', ?, '].depot'), ?) WHERE id = ? AND JSON_EXTRACT(items, CONCAT('$[', ?, ']')) IS NOT NULL`,
+                    [Number(row.request_line), r.depot, row.request_id, Number(row.request_line)]);
+            log(req, 'POSM_PLANT_DEPOT_CHANGED', { line_id: row.id, store_id: row.store_id, item: row.item, before: row.source, after: r.source });
+            res.json({ success: true });
+        } catch (error) {
+            console.error('[POSM plant] depot change:', error);
+            res.status(500).json({ success: false, error: 'Could not change the depot' });
         }
     }
 

@@ -40,14 +40,17 @@ const q = (title: string) => `'${title.replace(/'/g, "''")}'`;
 
 export interface SyncReport {
     dryRun: boolean;
-    tabs: { tab: string; rows: number; bound: number; matchedNow: number; newFromSheet: number; addedToSheet: number; toPortal: number; toSheet: number; conflicts: number; missing: number; notes: string[]; fields: Record<string, number>; samples: string[]; portalNotes?: number; moved?: number }[];
+    tabs: { tab: string; rows: number; bound: number; matchedNow: number; newFromSheet: number; addedToSheet: number; toPortal: number; toSheet: number; conflicts: number; missing: number; notes: string[]; fields: Record<string, number>; samples: string[]; portalNotes?: number; moved?: number; movedOut?: number }[];
 }
 
 /** Cell writes and new rows for one spreadsheet, sent together (or only counted in a dry run). */
 class Writer {
     cells: { range: string; values: unknown[][] }[] = [];
     appends: { tab: string; after: number; rows: unknown[][] }[] = [];
+    /** Rows to delete (sheet row numbers), each only if its PORTAL ID cell still holds `id` when deleted. */
+    deletes: { tab: string; tabId: number; row: number; idCol: number; id: string }[] = [];
     constructor(private sheetId: string, private dry: boolean) {}
+    remove(tab: string, tabId: number, row: number, idCol: number, id: string) { this.deletes.push({ tab, tabId, row, idCol, id }); }
     set(tab: string, row: number, c: number, v: unknown) { this.cells.push({ range: `${q(tab)}!${col(c)}${row}`, values: [[v ?? '']] }); }
     /** A new row, written in column A under `after` (the tab's last row with anything in it, as read). */
     add(tab: string, after: number, row: unknown[]) { let a = this.appends.find(x => x.tab === tab); if (!a) { a = { tab, after, rows: [] }; this.appends.push(a); } a.rows.push(row); }
@@ -58,7 +61,22 @@ class Writer {
         for (let i = 0; i < this.cells.length; i += 500) {
             await axios.post(`${SHEETS}/${this.sheetId}/values:batchUpdate`, { valueInputOption: 'RAW', data: this.cells.slice(i, i + 500) }, H);
         }
-        if (!this.appends.length) return;
+        if (this.appends.length) await this.flushAppends(H);
+        await this.flushDeletes(H);
+    }
+    /*
+     * Deletes go last, bottom row first, so no other write of this run lands on
+     * a shifted row. A row is deleted only if its PORTAL ID cell still holds the
+     * line's id when read again just before (someone may have moved rows since).
+     */
+    private async flushDeletes(H: any) {
+        for (const d of [...this.deletes].sort((a, b) => b.row - a.row)) {
+            const cell = await axios.get(`${SHEETS}/${this.sheetId}/values/${encodeURIComponent(`${q(d.tab)}!${col(d.idCol)}${d.row}`)}`, H);
+            if (String(cell.data?.values?.[0]?.[0] ?? '').trim() !== d.id) { console.warn(`[POSM sheets] ${d.tab} row ${d.row}: PORTAL ID changed, not deleted`); continue; }
+            await axios.post(`${SHEETS}/${this.sheetId}:batchUpdate`, { requests: [{ deleteDimension: { range: { sheetId: d.tabId, dimension: 'ROWS', startIndex: d.row - 1, endIndex: d.row } } }] }, H);
+        }
+    }
+    private async flushAppends(H: any) {
         /*
          * New rows go to an explicit A<row> range, never `values:append`: append
          * guesses the "table" itself, and one wrong guess (a row starting in the
@@ -197,7 +215,14 @@ async function storeIdForName(name: string): Promise<string | null> {
     return hit?.store_id ? String(hit.store_id) : null;
 }
 
-async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof PLANT_TABS)[number], w: Writer, dry: boolean, rep: SyncReport['tabs'][number]) {
+/*
+ * Head office changed a line's depot in the portal (15 Dec 2026): the line is
+ * flagged depot_moved. Its row leaves the old depot's tab, a new row goes to the
+ * new depot's tab, and the flag is cleared only once the sheet writes are done.
+ */
+const DEPOT_MOVED = 'depot_moved';
+
+async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof PLANT_TABS)[number], w: Writer, dry: boolean, rep: SyncReport['tabs'][number], depotDone: Set<string>) {
     const rows = await readTab(PLANT_SHEET, tab.title);
     const header = rows[0] ?? [];
     const c = columnsOf(header, PLANT_COLUMNS);
@@ -223,6 +248,14 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
             `SELECT * FROM posm_dispatch_history WHERE id IN (?) AND source <> ? AND source LIKE 'Plant - %' AND deleted_at IS NULL`, [[...foreign.keys()], depot.source]);
         for (const l of others) {
             const id = String(l.id), r = foreign.get(id)!;
+            if (json<string[]>(l.flags, []).includes(DEPOT_MOVED)) {
+                /* Moved away from this depot in the portal: its old row here is removed. */
+                if (!sameStore(rows[r][c.store], l.sheet_store_name)) { rep.conflicts++; rep.notes.push(`Row ${r + 1} "${txt(rows[r][c.store])}" carries the PORTAL ID of ${l.sheet_store_name} ${l.design ?? l.item}, moved to ${l.source}; not removed — check the PORTAL ID column`); continue; }
+                w.remove(tab.title, tab.id, r + 1, c.portal_id, id);
+                rep.movedOut = (rep.movedOut ?? 0) + 1;
+                if (rep.samples.length < 30) rep.samples.push(`Row ${r + 1} ${l.sheet_store_name} ${l.design ?? l.item}: removed, moved to ${l.source} in the portal`);
+                continue;
+            }
             if (!sameStore(rows[r][c.store], l.sheet_store_name)) {
                 rep.conflicts++;
                 rep.notes.push(`Row ${r + 1} "${txt(rows[r][c.store])}" carries the PORTAL ID of ${l.sheet_store_name} ${l.design ?? l.item} (${l.source}); skipped — check the PORTAL ID column`);
@@ -285,6 +318,7 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
      */
     for (const [id, r] of rowOf) {
         const l = lines.get(id);
+        if (json<string[]>(l.flags, []).includes(DEPOT_MOVED)) depotDone.add(id);
         /*
          * A row whose store is not its line's: the PORTAL ID cell no longer sits
          * on its own row (the tab was sorted or rows moved without that column,
@@ -353,7 +387,9 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
         if (seen.has(String(l.id))) { rep.notes.push(`${l.sheet_store_name} ${l.design ?? l.item}: its row is in the sheet but its PORTAL ID is not in the PORTAL ID column; not added again`); continue; }
         // A line head office asked to put back (7 Dec 2026) is written again, once, below.
         const putBack = json<string[]>(l.flags, []).includes('put_back');
-        if (!putBack && (IMPORTED(l.import_batch) || l.import_batch === 'sheet' || l.sheet_snapshot)) {
+        const depotMoved = json<string[]>(l.flags, []).includes(DEPOT_MOVED);
+        if (depotMoved) depotDone.add(String(l.id));
+        if (!putBack && !depotMoved && (IMPORTED(l.import_batch) || l.import_batch === 'sheet' || l.sheet_snapshot)) {
             const flags = json<string[]>(l.flags, []);
             if (!flags.includes('row_missing')) { rep.missing++; if (!dry) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify([...flags, 'row_missing']), l.id]); }
             continue;
@@ -361,6 +397,7 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
         const newRow = plantRow(l, c, width, noteFor([l], noteSrc));
         if (newRow[c.portal_note]) rep.portalNotes = (rep.portalNotes ?? 0) + 1;
         w.add(tab.title, rows.length, newRow); rep.addedToSheet++;
+        if (depotMoved && rep.samples.length < 30) rep.samples.push(`${l.sheet_store_name} ${l.design ?? l.item}: row added, moved here in the portal`);
         if (!dry) await db.execute('UPDATE posm_dispatch_history SET sheet_snapshot = ?, sheet_synced_at = NOW(), flags = ? WHERE id = ?',
             [JSON.stringify({ s: plantFromRow(newRow.map(v => String(v ?? '')), c), p: plantFromLine(l) }), JSON.stringify(json<string[]>(l.flags, []).filter(f => f !== 'put_back' && f !== 'row_missing')), l.id]);
     }
@@ -587,13 +624,20 @@ export async function runPosmSheetSync(opts: { dryRun?: boolean } = {}): Promise
         const blank = (tab: string) => ({ tab, rows: 0, bound: 0, matchedNow: 0, newFromSheet: 0, addedToSheet: 0, toPortal: 0, toSheet: 0, conflicts: 0, missing: 0, notes: [] as string[], fields: {} as Record<string, number>, samples: [] as string[] });
         const plantTabs = await tabsOf(PLANT_SHEET);
         const pw = new Writer(PLANT_SHEET, dry);
+        const depotDone = new Set<string>();
+        const tabsFound = PLANT_TABS.filter(d => plantTabs.some(t => d.match.test(t.title))).length;
         for (const d of PLANT_TABS) {
             const tab = plantTabs.find(t => d.match.test(t.title));
             if (!tab) continue;
             const rep = blank(tab.title.trim()); report.tabs.push(rep);
-            await syncPlantTab(tab, d, pw, dry, rep);
+            await syncPlantTab(tab, d, pw, dry, rep, depotDone);
         }
         await pw.flush();
+        /* Depot moves whose new row is in place and old row removed: done (only when both depot tabs were read). */
+        if (!dry && depotDone.size && tabsFound === PLANT_TABS.length) {
+            const [moved]: any = await db.query('SELECT id, flags FROM posm_dispatch_history WHERE id IN (?)', [[...depotDone]]);
+            for (const m of moved) await db.execute('UPDATE posm_dispatch_history SET flags = ? WHERE id = ?', [JSON.stringify(json<string[]>(m.flags, []).filter(f => f !== DEPOT_MOVED)), m.id]);
+        }
         const noidaTab = (await tabsOf(NOIDA_SHEET)).find(t => NOIDA_TAB.test(t.title));
         if (noidaTab) {
             const nw = new Writer(NOIDA_SHEET, dry);

@@ -194,6 +194,18 @@ export function checkOrderEdit(was: { request_id: unknown; qty: number }, body: 
     return { ok: true, set };
 }
 
+/**
+ * Moving a plant line to the other depot (15 Dec 2026): only while the plant
+ * has not started it ("Not updated"), so the old depot is not already making it.
+ */
+export function checkDepotChange(was: { source: string; status: string }, depot: unknown): { ok: true; source: string; depot: Depot } | { ok: false; error: string } {
+    const d = String(depot ?? '') as Depot;
+    if (!DEPOTS[d]) return { ok: false, error: 'Pick the depot' };
+    if (was.source === DEPOTS[d]) return { ok: false, error: 'The line is already with that depot' };
+    if (was.status !== 'Not updated') return { ok: false, error: `The depot can only be changed before the plant starts the line; it is ${was.status}` };
+    return { ok: true, source: DEPOTS[d], depot: d };
+}
+
 /** Whether a line needs a reason from the plant: on hold, out of stock, or past its expected date and not yet dispatched. */
 export function needsReason(l: { status: string; reason: string | null; expected_dispatch: string | null }, today: string): boolean {
     if (l.reason) return false;
