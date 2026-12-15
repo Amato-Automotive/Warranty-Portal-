@@ -39,13 +39,21 @@ const titleCasePlace = (value: string): string =>
     .toLowerCase()
     .replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
+/** A depot login is open while its Network › Depots row is on. */
+async function depotLoginActive(userId: string, run: (sql: string, params: unknown[]) => Promise<any>): Promise<boolean> {
+  const [rows]: any = await run('SELECT is_active FROM depot_users WHERE profile_id = ?', [userId]);
+  const v = rows[0]?.is_active;
+  return v === 1 || v === true || v === '1';
+}
+
 const getRoleBasedCookieMaxAge = (role?: string): number => {
   const roleDefaults: Record<string, number> = {
     admin: 7 * 24 * 60 * 60 * 1000,
     customer: 7 * 24 * 60 * 60 * 1000,
     vendor: 30 * 24 * 60 * 60 * 1000,
     // In the field on their phones, like franchises.
-    asm: 30 * 24 * 60 * 60 * 1000
+    asm: 30 * 24 * 60 * 60 * 1000,
+    depot: 30 * 24 * 60 * 60 * 1000
   };
 
   const envOverride =
@@ -351,6 +359,18 @@ export class AuthController {
       }
       if (role === 'asm' && userRole !== 'asm') {
         return res.status(403).json({ error: 'This number is not registered as an ASM.' });
+      }
+
+      // The depot login works the same way: its own page, handed out, only
+      // numbers added under Network › Depots (16 Dec 2026).
+      if (userRole === 'depot' && role !== 'depot') {
+        return res.status(401).json({ error: 'User not found. Please register first.' });
+      }
+      if (role === 'depot' && userRole !== 'depot') {
+        return res.status(403).json({ error: 'This number is not registered for a depot login.' });
+      }
+      if (userRole === 'depot' && !(await depotLoginActive(user.id, executeWithRetry))) {
+        return res.status(403).json({ error: 'Your depot access has been turned off. Please contact Autoform.' });
       }
 
       if (userRole === 'asm') {
@@ -690,8 +710,12 @@ export class AuthController {
       const userRole = roles[0].role;
 
       // Get verification and activation status for vendors
-      let isValidated = userRole === 'customer' || userRole === 'asm';
+      let isValidated = userRole === 'customer' || userRole === 'asm' || userRole === 'depot';
       let isActive = true;
+
+      if (userRole === 'depot' && !(await depotLoginActive(userId, (s, p) => db.execute(s, p as any) as any))) {
+        return res.status(403).json({ error: 'Your depot access has been turned off. Please contact Autoform.' });
+      }
 
       // Switched off between asking for the code and entering it.
       if (userRole === 'asm') {
@@ -902,7 +926,7 @@ export class AuthController {
       const userRole = roles[0].role;
 
       // Get verification and activation status for vendors
-      let isValidated = userRole === 'customer' || userRole === 'asm';
+      let isValidated = userRole === 'customer' || userRole === 'asm' || userRole === 'depot';
       let isActive = true;
       if (userRole === 'vendor') {
         const [verification]: any = await db.execute(

@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
     Activity,
+    Network,
     Archive,
     BellRing,
     BookOpen,
@@ -41,6 +42,7 @@ export type AdminModule =
     | 'franchise-enquiries'
     | 'portal-activity'
     | 'distributors'
+    | 'network'
     | 'manpower'
     | 'customers'
     | 'products'
@@ -104,6 +106,7 @@ const moduleToPermKey: Record<string, string> = {
     'admins': 'admins',   // Super Admin only
     'analytics': 'analytics',
     'distributors': 'distributors',
+    'network': 'distributors',
     'content-manager': 'content_manager',
     'order-management': 'order_management',
     'franchise-distributor-map': 'sourcing_map',
@@ -178,6 +181,7 @@ export const ADMIN_MENU_GROUPS: { label: string; items: AdminMenuItem[] }[] = [
         items: [
             { id: 'order-management', label: "Orders", icon: ShoppingCart, keywords: ['order management', 'b2b', 'invoices'] },
             { id: 'distributors', label: "Distributors", icon: Warehouse },
+            { id: 'network', label: "Network", icon: Network, keywords: ['depot', 'depots', 'hierarchy', 'janak', 'united', 'tree', 'missing distributor'] },
             { id: 'franchise-distributor-map', label: "Sourcing Map", icon: Waypoints, keywords: ['mapping', 'franchise distributor'] },
             { id: 'products', label: "Product Catalogue", icon: Package, keywords: ['products', 'categories'] },
             { id: 'ecatalogue', label: "E-Catalogue", icon: BookOpen, keywords: ['e-catalogue cms', 'flipbook'] },

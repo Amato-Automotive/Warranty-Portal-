@@ -66,7 +66,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
 
     const fetchNotifications = useCallback(async () => {
-        if (!user || user.role === 'asm') return; // ASMs have no notifications
+        if (!user || user.role === 'asm' || user.role === 'depot') return; // ASMs and depots have no notifications
         setLoading(true);
         try {
             const [notifRes, countRes, historyRes] = await Promise.all([
@@ -89,7 +89,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }, [user]);
 
     const fetchFullHistory = async () => {
-        if (!user || user.role === 'asm') return; // ASMs have no notifications
+        if (!user || user.role === 'asm' || user.role === 'depot') return; // ASMs and depots have no notifications
         try {
             const res = await api.get("/notifications?includeCleared=true");
             if (res.data.success) setFullHistory(parseMetadata(res.data.notifications));

@@ -18,7 +18,10 @@ export interface AuthRequest extends Request {
   };
 }
 
-const SESSION_ROLES = new Set(['admin', 'vendor', 'customer', 'asm']);
+const SESSION_ROLES = new Set(['admin', 'vendor', 'customer', 'asm', 'depot']);
+
+/** Roles fenced off like the ASM: refused by authenticateToken, let in only on their own portal routes. */
+export const FENCED_ROLES = new Set(['asm', 'depot']);
 
 /**
  * A valid signature is not enough to be a session.
@@ -119,6 +122,15 @@ async function loadSessionState(userId: string, role: string): Promise<SessionSt
     return { active: rows.length > 0 && isTruthyFlag(rows[0].is_active) };
   }
 
+  // A depot login is live while the admin's Network › Depots list says so.
+  if (role === 'depot') {
+    const [rows]: any = await db.execute(
+      'SELECT is_active FROM depot_users WHERE profile_id = ?',
+      [userId]
+    );
+    return { active: rows.length > 0 && isTruthyFlag(rows[0].is_active) };
+  }
+
   return { active: true };
 }
 
@@ -188,7 +200,7 @@ const authenticate = (allowAsm: boolean) => async (req: AuthRequest, res: Respon
     return res.status(401).json({ error: 'This account is no longer active.', code: 'ACCOUNT_INACTIVE' });
   }
 
-  if (decoded.role === 'asm' && !allowAsm) {
+  if (FENCED_ROLES.has(decoded.role) && !allowAsm) {
     return res.status(403).json({ error: 'Insufficient permissions' });
   }
 
