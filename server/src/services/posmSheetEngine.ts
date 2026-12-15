@@ -40,7 +40,7 @@ const q = (title: string) => `'${title.replace(/'/g, "''")}'`;
 
 export interface SyncReport {
     dryRun: boolean;
-    tabs: { tab: string; rows: number; bound: number; matchedNow: number; newFromSheet: number; addedToSheet: number; toPortal: number; toSheet: number; conflicts: number; missing: number; notes: string[]; fields: Record<string, number>; samples: string[]; portalNotes?: number }[];
+    tabs: { tab: string; rows: number; bound: number; matchedNow: number; newFromSheet: number; addedToSheet: number; toPortal: number; toSheet: number; conflicts: number; missing: number; notes: string[]; fields: Record<string, number>; samples: string[]; portalNotes?: number; moved?: number }[];
 }
 
 /** Cell writes and new rows for one spreadsheet, sent together (or only counted in a dry run). */
@@ -208,9 +208,40 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
 
     const [lineRows]: any = await db.execute(`SELECT * FROM posm_dispatch_history WHERE source = ? AND deleted_at IS NULL`, [depot.source]);
     const lines = new Map<string, any>(lineRows.map((l: any) => [String(l.id), l]));
-    const noteSrc = await loadNoteSource(lineRows);
     const rowOf = new Map<string, number>();
     for (let r = 1; r < rows.length; r++) { const id = txt(rows[r][c.portal_id]); if (id && lines.has(id)) rowOf.set(id, r); }
+
+    /*
+     * A row cut from the other depot's tab and pasted here keeps its PORTAL ID
+     * (15 Dec 2026). It used to be ignored here and flagged missing there; now
+     * its line moves to this depot, with its request item, and syncs as usual.
+     */
+    const foreign = new Map<string, number>();
+    for (let r = 1; r < rows.length; r++) { const id = txt(rows[r][c.portal_id]); if (id && !lines.has(id) && /^[0-9a-f-]{36}$/i.test(id) && !foreign.has(id)) foreign.set(id, r); }
+    if (foreign.size) {
+        const [others]: any = await db.query(
+            `SELECT * FROM posm_dispatch_history WHERE id IN (?) AND source <> ? AND source LIKE 'Plant - %' AND deleted_at IS NULL`, [[...foreign.keys()], depot.source]);
+        for (const l of others) {
+            const id = String(l.id), r = foreign.get(id)!;
+            if (!sameStore(rows[r][c.store], l.sheet_store_name)) {
+                rep.conflicts++;
+                rep.notes.push(`Row ${r + 1} "${txt(rows[r][c.store])}" carries the PORTAL ID of ${l.sheet_store_name} ${l.design ?? l.item} (${l.source}); skipped — check the PORTAL ID column`);
+                continue;
+            }
+            rep.moved = (rep.moved ?? 0) + 1;
+            if (rep.samples.length < 30) rep.samples.push(`Row ${r + 1} ${l.sheet_store_name} ${l.design ?? l.item}: moved from ${l.source} to ${depot.source}`);
+            const flags = json<string[]>(l.flags, []).filter(f => f !== 'row_missing' && f !== 'put_back');
+            if (!dry) {
+                await db.execute('UPDATE posm_dispatch_history SET source = ?, flags = ? WHERE id = ?', [depot.source, JSON.stringify(flags), id]);
+                if (l.request_id != null && l.request_line != null)
+                    await db.execute(`UPDATE posm_requests SET items = JSON_SET(items, CONCAT('$[', ?, '].depot'), ?) WHERE id = ? AND JSON_EXTRACT(items, CONCAT('$[', ?, ']')) IS NOT NULL`,
+                        [Number(l.request_line), depot.depot, l.request_id, Number(l.request_line)]).catch(e => console.error('[POSM sheets] moved line, request depot:', e));
+            }
+            lines.set(id, { ...l, source: depot.source, flags: JSON.stringify(flags) });
+            rowOf.set(id, r);
+        }
+    }
+    const noteSrc = await loadNoteSource([...lines.values()]);
     rep.bound = rowOf.size;
 
     /*

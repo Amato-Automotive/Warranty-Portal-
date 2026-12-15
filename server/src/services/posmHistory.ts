@@ -160,6 +160,40 @@ export function checkPlantEdit(was: { status: string; reason: string | null; dis
     return { ok: true, set, statusChanged: status !== was.status };
 }
 
+/**
+ * What head office may change on a plant line (15 Dec 2026): the order itself.
+ * The store and depot stay (the sheet row is bound to them); a line from a
+ * POSM request keeps its quantity, which is set on the request.
+ */
+export const ORDER_FIELDS = ['design', 'major_colour', 'minor_colour', 'qty', 'brand', 'store_kind', 'address', 'dispatch_to'] as const;
+export type OrderEdit = Partial<Record<(typeof ORDER_FIELDS)[number], string | number | null>>;
+
+export function checkOrderEdit(was: { request_id: unknown; qty: number }, body: Record<string, unknown>):
+    { ok: true; set: OrderEdit } | { ok: false; error: string } {
+    const set: OrderEdit = {};
+    for (const f of ORDER_FIELDS) {
+        if (!(f in body)) continue;
+        const v = body[f];
+        if (f === 'qty') {
+            const n = Math.floor(Number(v));
+            if (!Number.isFinite(n) || n < 1 || n > 100000) return { ok: false, error: 'Enter a quantity of 1 or more' };
+            if (n === was.qty) continue;
+            if (was.request_id != null) return { ok: false, error: 'This line comes from a POSM request: change the quantity on the request' };
+            set.qty = n;
+        } else if (f === 'store_kind') {
+            const k = String(v ?? '').trim();
+            if (k && k !== 'Old' && k !== 'New') return { ok: false, error: 'Old/New must be Old or New' };
+            set.store_kind = k || null;
+        } else if (f === 'dispatch_to') {
+            const d = String(v ?? '').trim();
+            const to = /distributor/i.test(d) ? 'Direct dispatch to Distributor' : /franchise|store/i.test(d) ? 'Direct dispatch to Franchise' : null;
+            if (d && !to) return { ok: false, error: 'Dispatch to must be Distributor or Franchise' };
+            set.dispatch_to = to;
+        } else set[f] = clean(v, f === 'address' ? 1000 : f === 'design' ? 100 : 50);
+    }
+    return { ok: true, set };
+}
+
 /** Whether a line needs a reason from the plant: on hold, out of stock, or past its expected date and not yet dispatched. */
 export function needsReason(l: { status: string; reason: string | null; expected_dispatch: string | null }, today: string): boolean {
     if (l.reason) return false;
