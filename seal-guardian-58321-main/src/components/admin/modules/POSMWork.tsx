@@ -112,6 +112,11 @@ function PlantEdit({ l, canEdit, canOrder, canUrgent, onClose, onSaved }: { l: P
     const [o, setO] = useState(orderOf(l));
     const setOrder = (k: keyof typeof o) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setO({ ...o, [k]: e.target.value });
     const orderChanged = canOrder && JSON.stringify(o) !== JSON.stringify(orderOf(l));
+    /* The depot changes only before the plant starts the line (15 Dec 2026). */
+    const depotNow = l.source === "Plant - Jaipur depot" ? "jaipur" : "ludhiana";
+    const [newDepot, setNewDepot] = useState(depotNow);
+    const depotChanged = canOrder && newDepot !== depotNow;
+    const depotOpen = l.status === "Not updated";
     const fromRequest = l.request_id != null;
     const [mark, setMark] = useState({ urgent: l.urgent_on === "line", by: l.urgent_on === "line" ? l.urgent_by ?? null : null });
     const { toast } = useToast();
@@ -124,6 +129,7 @@ function PlantEdit({ l, canEdit, canOrder, canUrgent, onClose, onSaved }: { l: P
         setSaving(true);
         try {
             if (orderChanged) await api.put(`/posm/admin/history/plant/lines/${l.id}/order`, { ...o, qty: Number(o.qty) });
+            if (depotChanged) await api.put(`/posm/admin/history/plant/lines/${l.id}/depot`, { depot: newDepot });
             if (canEdit) await api.put(`/posm/admin/history/plant/lines/${l.id}`, f);
             toast({ title: "Saved" }); onSaved(); onClose();
         }
@@ -144,6 +150,13 @@ function PlantEdit({ l, canEdit, canOrder, canUrgent, onClose, onSaved }: { l: P
                     <div className="rounded-xl border border-slate-200 p-3">
                         <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Order</p>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <Field label="Depot" className="sm:col-span-3">
+                                <select value={newDepot} disabled={!depotOpen} onChange={e => setNewDepot(e.target.value)} className={cn(sel, "w-full")}>
+                                    <option value="ludhiana">United Ludhiana depot</option>
+                                    <option value="jaipur">Janak Jaipur depot</option>
+                                </select>
+                                <span className="mt-1 block text-[11px] text-slate-500">{!depotOpen ? `The plant has started this line (${l.status}), so the depot can't change.` : depotChanged ? "On save, the row moves to that depot's sheet within 5 minutes." : l.flags.includes("depot_moved") ? "Moving to this depot's sheet at the next sync." : null}</span>
+                            </Field>
                             <Field label="Design" className="sm:col-span-3"><Input value={o.design} onChange={setOrder("design")} className="h-9" /></Field>
                             <Field label="Major colour"><Input value={o.major_colour} onChange={setOrder("major_colour")} className="h-9" /></Field>
                             <Field label="Minor colour"><Input value={o.minor_colour} onChange={setOrder("minor_colour")} className="h-9" /></Field>
@@ -417,7 +430,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                         {rows.map(l => (
                             <tr key={l.id} onClick={() => (canEdit || canOrder) && setEditing(l)} className={cn((canEdit || canOrder) && "cursor-pointer hover:bg-orange-50/40", isUrgentOpen(l) && "bg-red-50/50")}>
                                 <td className={cn(td, "whitespace-nowrap")}>{plantDay(l.request_date)}</td>
-                                <td className={td}>{DEPOT_LABEL[l.source] ?? l.source}</td>
+                                <td className={td}>{DEPOT_LABEL[l.source] ?? l.source}{l.flags.includes("depot_moved") && <span className="block text-[10px] font-semibold text-blue-700">Moving sheet</span>}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.distributor}</td>
                                 <td className={cn(td, "min-w-[160px] font-semibold text-slate-900")}>{isUrgentOpen(l) && <span className="mb-0.5 block w-fit rounded bg-red-600 px-1 text-[10px] font-black uppercase text-white" title={l.urgent_by ? `Marked by ${l.urgent_by}` : undefined}>Urgent</span>}{l.portal_store_name || l.sheet_store_name}<StoreTypeTag b={l.store_brands} />{!l.store_id && <span className="block text-[10px] font-semibold text-rose-600">Not linked</span>}{l.ticket_id && <span className="mt-0.5 block w-fit rounded bg-blue-50 px-1 text-[10px] font-semibold text-blue-700">Request {l.ticket_id}</span>}</td>
                                 <td className={td}>{l.store_kind}</td>

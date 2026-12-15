@@ -85,7 +85,7 @@ function LineRow({ l, onChanged }: { l: HistoryLine; onChanged: () => void }) {
             </div>
             {l.flags.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                    {l.flags.map(f => <span key={f} className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">{FLAG_LABEL[f]}</span>)}
+                    {l.flags.filter(f => FLAG_LABEL[f]).map(f => <span key={f} className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">{FLAG_LABEL[f]}</span>)}
                     {l.flags.includes("qty_not_written") && (
                         <span className="flex items-center gap-1">
                             <Input value={qty} onChange={e => setQty(e.target.value.replace(/\D/g, ""))} className="h-7 w-16 text-right text-xs" aria-label="Real quantity" />
@@ -334,7 +334,7 @@ function AllDispatches({ onOpenStore }: { onOpenStore: (id: string) => void }) {
                                     <span className="font-semibold text-slate-900">{l.portal_store_name || l.sheet_store_name}</span><StoreTypeTag b={l.store_brands} />
                                     {l.portal_store_name && l.sheet_store_name && l.portal_store_name.toUpperCase() !== l.sheet_store_name.toUpperCase() && <span className="block text-slate-500">sheet: {l.sheet_store_name}</span>}
                                     {!l.store_id && <span className="block font-semibold text-rose-600">Not linked</span>}
-                                    {l.flags.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{l.flags.map(f => <span key={f} className="rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">{FLAG_LABEL[f]}</span>)}</span>}
+                                    {l.flags.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{l.flags.filter(f => FLAG_LABEL[f]).map(f => <span key={f} className="rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">{FLAG_LABEL[f]}</span>)}</span>}
                                 </td>
                                 <td className={td}>{l.city}</td><td className={td}>{l.state}</td>
                                 <td className={cn(td, "min-w-[120px]")}>{l.distributor}</td><td className={cn(td, "min-w-[110px]")}>{l.asm}</td>

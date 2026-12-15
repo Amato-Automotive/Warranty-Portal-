@@ -2,7 +2,7 @@
 
 export type Approval = "within" | "reached" | "over" | "new_open" | "new_used";
 export type LimitState = "ok" | "pending_over" | "reached" | "over";
-export type LineFlag = "possible_duplicate" | "qty_not_written" | "check_match" | "sent_to_asm";
+export type LineFlag = "possible_duplicate" | "qty_not_written" | "check_match" | "sent_to_asm" | "depot_moved" | "row_missing" | "put_back";
 
 export interface LimitedItem { sent: number; pending: number; limit: number | null; left: number | null; state: LimitState }
 export interface StoreSettings { store_type: "old" | "new"; type_assumed: boolean; frp_limit: number; jacket_limit: number }
@@ -58,6 +58,9 @@ export const FLAG_LABEL: Record<LineFlag, string> = {
     qty_not_written: "Qty not written",
     check_match: "Check the store",
     sent_to_asm: "Sent to ASM",
+    depot_moved: "Moving to the new depot's sheet",
+    row_missing: "Row gone from the sheet",
+    put_back: "Being put back in the sheet",
 };
 
 export const APPROVAL_TONE: Record<Approval, string> = {
