@@ -1882,6 +1882,8 @@ export class SchemeController {
             const [addRows]: any = await db.execute('SELECT distributor_id, can_add FROM scheme_distributor_access WHERE scheme_id = ?', [scheme.id]);
             const addBy = new Map<string, boolean>(addRows.map((r: any) => [String(r.distributor_id), Boolean(r.can_add)]));
             const distName = new Map<string, string>(allDists.map((d: any) => [String(d.id), String(d.name)]));
+            /* Thailand FOC Amaze sets are given through Buy More (16 Dec 2026): admin sees them with the store's Buy More free sets. */
+            const thai = await thailandForStores(scheme, opted.map((p: any) => String(p.store_id)));
             const balances = new Map<string, ReturnType<typeof buyBalance>>();
             const balanceOf = (id: string) => {
                 if (!balances.has(id)) balances.set(id, buyBalance(invoices.filter((i: any) => i.store_id === id), claimRows.filter((c: any) => String(c.store_id) === id)));
@@ -1902,6 +1904,10 @@ export class SchemeController {
                         opted_at: p.terms.opted_at ?? p.joined_at, approved: b.approved, used: b.used, available: b.available, eligibility: b.eligibility, rewards: b.rewards,
                         waiting_sets: invoices.filter((i: any) => i.store_id === id && i.status === 'pending').reduce((n: number, i: any) => n + setsTotal(i.sets), 0),
                         requests: claims.filter((c: any) => c.status === 'requested').length,
+                        thailand: (() => {
+                            const t = thai.get(id);
+                            return t ? { amaze_left: t.amaze_left, claims: t.claims.map((c: any) => ({ status: c.status, amaze: c.amaze })) } : null;
+                        })(),
                     };
                 }),
                 invoices: invoices.map((i: any) => ({ ...i, ...label(i.store_id), added_by: i.added_by_distributor_id ? (distName.get(i.added_by_distributor_id) ?? 'Distributor') : null, files: i.files.map(({ sha256: _h, ...f }: any) => f) })),
@@ -2112,8 +2118,9 @@ export class SchemeController {
                    FROM franchise_distributors fd
                    JOIN vendor_details vd ON vd.user_id = fd.franchise_user_id
                    JOIN scheme_participants sp ON sp.store_id = vd.id AND sp.scheme_id = ?
-                  WHERE fd.distributor_id = ? ORDER BY vd.store_name`,
-                [scheme.id, dist.id]
+                  WHERE fd.distributor_id = ? AND vd.user_id NOT IN (SELECT profile_id FROM distributors WHERE id = ? AND profile_id IS NOT NULL)
+                  ORDER BY vd.store_name`,
+                [scheme.id, dist.id, dist.id]
             );
             const stores = rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === 'buy_more')
                 .map((r: any) => ({ store_id: String(r.store_id), store_name: String(r.store_name ?? '').trim(), store_code: r.store_code ?? null, city: r.city ?? null, shown: Boolean(r.shown), sam: Boolean(r.supplies_sam), others: r.others ? String(r.others).split('||') : [] }));
@@ -2121,6 +2128,57 @@ export class SchemeController {
         } catch (error: any) {
             console.error('[Schemes] distributor stores:', error);
             res.status(500).json({ error: 'Could not load the stores' });
+        }
+    }
+
+    /**
+     * A scheme other than the Sell More programme (16 Dec 2026): each distributor
+     * that has stores in it, the invoices it added, and whether it may add them.
+     */
+    static async adminSchemeDistributors(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const [dists]: any = await db.execute('SELECT id, name, city FROM distributors ORDER BY name');
+            const [added]: any = await db.execute(
+                'SELECT added_by_distributor_id AS id, status, COUNT(*) AS n FROM scheme_entries WHERE scheme_id = ? AND added_by_distributor_id IS NOT NULL GROUP BY added_by_distributor_id, status', [scheme.id]);
+            const [access]: any = await db.execute('SELECT distributor_id, can_add FROM scheme_distributor_access WHERE scheme_id = ?', [scheme.id]);
+            const canAdd = new Map<string, boolean>(access.map((r: any) => [String(r.distributor_id), Boolean(r.can_add)]));
+            const rows = [];
+            for (const d of dists) {
+                const stores = await otherSchemeStores(scheme, String(d.id));
+                const mine = added.filter((a: any) => String(a.id) === String(d.id));
+                const count = (st: string) => mine.filter((a: any) => a.status === st).reduce((n: number, a: any) => n + Number(a.n), 0);
+                if (!stores.length && !mine.length) continue;
+                rows.push({
+                    id: String(d.id), name: String(d.name ?? '').trim(), city: d.city ?? null, can_add: canAdd.get(String(d.id)) ?? true,
+                    stores: stores.length, joined: stores.filter(s => s.joined).length,
+                    added: { pending: count('pending'), approved: count('approved'), rejected: count('rejected') },
+                });
+            }
+            res.json({ success: true, distributors: rows });
+        } catch (error: any) {
+            console.error('[Schemes] scheme distributors:', error);
+            res.status(500).json({ error: 'Could not load the distributors' });
+        }
+    }
+
+    /** Lets a distributor add invoices to this scheme for its stores, or stops it. */
+    static async adminSchemeDistributorSave(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const [[dist]]: any = await db.execute('SELECT id, name FROM distributors WHERE id = ?', [req.params.distributorId]);
+            if (!dist) return res.status(404).json({ error: 'Distributor not found' });
+            const canAdd = Boolean(req.body?.can_add);
+            await db.execute(
+                'INSERT INTO scheme_distributor_access (scheme_id, distributor_id, can_add) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE can_add = VALUES(can_add)',
+                [scheme.id, dist.id, canAdd ? 1 : 0]);
+            log(req, 'SCHEME_DISTRIBUTOR_ACCESS', scheme, { distributor_id: dist.id, distributor: dist.name, can_add: canAdd });
+            res.json({ success: true, can_add: canAdd });
+        } catch (error: any) {
+            console.error('[Schemes] scheme distributor save:', error);
+            res.status(500).json({ error: 'Could not save' });
         }
     }
 
@@ -2138,7 +2196,7 @@ export class SchemeController {
                 `SELECT vd.id AS store_id, sp.terms FROM franchise_distributors fd
                    JOIN vendor_details vd ON vd.user_id = fd.franchise_user_id
                    JOIN scheme_participants sp ON sp.store_id = vd.id AND sp.scheme_id = ?
-                  WHERE fd.distributor_id = ?`, [scheme.id, dist.id]);
+                  WHERE fd.distributor_id = ? AND vd.user_id NOT IN (SELECT profile_id FROM distributors WHERE id = ? AND profile_id IS NOT NULL)`, [scheme.id, dist.id, dist.id]);
             const allowed = new Set<string>(rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === 'buy_more').map((r: any) => String(r.store_id)));
             const ids = [...new Set(wanted)].filter(id => allowed.has(id));
             const conn = await (db as any).getConnection();

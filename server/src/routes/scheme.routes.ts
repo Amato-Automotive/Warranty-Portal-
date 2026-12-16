@@ -82,6 +82,8 @@ router.post('/admin/:id/thailand/move', ...write, SchemeController.adminThailand
 router.post('/admin/:id/thailand/invoices', ...write, entryFiles, SchemeController.adminThailandAdd);
 router.put('/admin/:id/thailand/claims/:claimId', ...write, SchemeController.adminThailandClaim);
 router.put('/admin/:id/buy-more/free-sets/:claimId', ...write, SchemeController.adminBuyMoreFreeSet);
+router.get('/admin/:id/distributors', ...read, SchemeController.adminSchemeDistributors);
+router.put('/admin/:id/distributors/:distributorId', ...write, SchemeController.adminSchemeDistributorSave);
 router.get('/admin/:id/buy-more/distributors/:distributorId', ...read, SchemeController.adminDistributorStores);
 router.put('/admin/:id/buy-more/distributors/:distributorId', ...write, SchemeController.adminDistributorStoresSave);
 

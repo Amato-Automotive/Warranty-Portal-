@@ -31,7 +31,7 @@ function Row({ c, onSet, onInvoices }: { c: AdminThailandReward; onSet: (c: Admi
                     <p className="font-semibold text-slate-900">{c.store_name}{c.city ? ` · ${c.city}` : ""}</p>
                     <p className="text-slate-800">{rewardOf(c)}{c.status === "approved" ? ` + ${c.amaze} Amaze 2 Row` : ""}</p>
                     <p className="text-xs text-slate-500">
-                        Sportz {c.sportz} · Any {c.any} · Option 1 × {c.option1} · Option 2 × {c.option2} · asked {stampDay(c.requested_at)}
+                        Sportz {c.sportz} · Any {c.any} · 24 Sportz × {c.option1} · 36 any × {c.option2} · asked {stampDay(c.requested_at)}
                         {c.reviewed_at ? ` · ${c.status} ${stampDay(c.reviewed_at)}${c.reviewed_by_name ? ` by ${c.reviewed_by_name}` : ""}` : ""}
                     </p>
                     {c.note && <p className="text-xs text-slate-600">{c.note}</p>}

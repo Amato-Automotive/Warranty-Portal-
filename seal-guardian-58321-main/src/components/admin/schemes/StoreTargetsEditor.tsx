@@ -50,7 +50,7 @@ export function StoreTargetsEditor({ schemeId, open, edits, onEdits }: { schemeI
         <section className="space-y-3 rounded-2xl border border-slate-200 p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                    <h3 className="text-sm font-bold text-slate-900">Option 1: store targets</h3>
+                    <h3 className="text-sm font-bold text-slate-900">Sell More Earn More: store targets</h3>
                     <p className="text-xs text-slate-500">In category points, for the month. A store can request its reward once it reaches its target.</p>
                 </div>
                 {changed > 0 && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{changed} to save</span>}
@@ -65,7 +65,7 @@ export function StoreTargetsEditor({ schemeId, open, edits, onEdits }: { schemeI
                             </select>
                             <select value={show} onChange={e => setShow(e.target.value as typeof show)} aria-label="Stores to show" className="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm font-medium">
                                 <option value="all">All stores</option>
-                                <option value="option1">On Option 1</option>
+                                <option value="option1">On Sell More Earn More</option>
                                 <option value="none">Not chosen yet</option>
                             </select>
                             <div className="relative min-w-40 flex-1">
@@ -86,7 +86,7 @@ export function StoreTargetsEditor({ schemeId, open, edits, onEdits }: { schemeI
                                                 <p className="text-xs text-slate-500">{[s.store_code, s.city, s.state].filter(Boolean).join(" · ")}</p>
                                             </td>
                                             <td className="whitespace-nowrap px-3 py-1.5">
-                                                <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", s.option ? "bg-orange-100 text-orange-800" : "bg-slate-100 text-slate-600")}>{s.option ? "Option 1" : "Not chosen"}</span>
+                                                <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", s.option ? "bg-orange-100 text-orange-800" : "bg-slate-100 text-slate-600")}>{s.option ? "Sell More" : "Not chosen"}</span>
                                             </td>
                                             <td className="px-3 py-1.5 text-right">
                                                 <Input type="number" min={0} step="0.01" inputMode="decimal" value={valueOf(s)} placeholder="Not set" onChange={e => setValue(s, e.target.value)}

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn, downloadCSV } from "@/lib/utils";
 import { storeMatches } from "@/lib/storeSearch";
-import { shortDay, stampDay } from "@/lib/sellMore";
+import { PART_TITLE, shortDay, stampDay, type ProgramPart } from "@/lib/sellMore";
 import type { Sets } from "@/lib/buyMoreReader";
 
 /**
@@ -35,7 +35,7 @@ interface Report {
 }
 
 type Tab = "summary" | "compare" | "sell" | "buy" | "thailand" | "leaders" | "invoices" | "who";
-const TABS: [Tab, string][] = [["summary", "Summary"], ["compare", "Sold vs FOC"], ["sell", "Sell More Earn More"], ["buy", "Buy More Get More"], ["thailand", "Thailand Scheme"], ["leaders", "Leaderboard"], ["invoices", "Invoices"], ["who", "Who is in what"]];
+const TABS: [Tab, string][] = [["summary", "Summary"], ["compare", "Sold vs FOC"], ["sell", "Sell More Earn More"], ["buy", "Buy More Get More"], ["thailand", "Thailand Trip 2027"], ["leaders", "Leaderboard"], ["invoices", "Invoices"], ["who", "Who is in what"]];
 
 const K = ["velora", "doble", "signature", "emporio", "other"] as const;
 const AB: Record<string, string> = { velora: "V", doble: "D", signature: "S", emporio: "E", other: "O" };
@@ -422,7 +422,7 @@ function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
         s.left > 0 && `${s.left} not chosen yet: a trip or ${COVERS} covers each, one trip per store at most`,
     ].filter(Boolean).join("; ");
     const recv = (s: ThaiStore) => s.qualifications || s.foc.total ? reward(s)
-        : s.rejected && !s.approved_invoices ? "Not qualified: invoice rejected" : `Not qualified: needs ${36 - s.sportz - s.any} more sets for Option 2${s.sportz ? ` or ${24 - s.sportz} more Sportz for Option 1` : ""}`;
+        : s.rejected && !s.approved_invoices ? "Not qualified: invoice rejected" : `Not qualified: needs ${36 - s.sportz - s.any} more sets for 36 any${s.sportz ? ` or ${24 - s.sportz} more Sportz for 24 Sportz` : ""}`;
     const add = (f: (s: ThaiStore) => number) => sumOf(rows, f);
     const whole = addFoc(rows.map(s => s.foc));
     const both = (k: "approved_reward" | "waiting_reward") => chosenText({ trips: add(s => s[k].trips), covers: add(s => s[k].covers) });
@@ -430,14 +430,14 @@ function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
     exp(() => downloadCSV([...rows.map(s => ({
         Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Group: group(s),
         "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected, Sportz: s.sportz, "Any other series": s.any, Total: s.sportz + s.any,
-        "Option 1 (24 Sportz)": s.option1, "Option 2 (36 any)": s.option2, Qualifications: s.qualifications, "FOC 2 Row Amaze sets": s.foc.total, "FOC approved": s.foc.approved, "FOC waiting": s.foc.waiting, "FOC not asked yet": s.foc.ready, "Trip or covers": recv(s),
+        "24 Sportz": s.option1, "36 any": s.option2, Qualifications: s.qualifications, "FOC 2 Row Amaze sets": s.foc.total, "FOC approved": s.foc.approved, "FOC waiting": s.foc.waiting, "FOC not asked yet": s.foc.ready, "Trip or covers": recv(s),
     })), {
         Store: `TOTAL (${stores(rows.length)})`, "Invoices sent": add(s => s.sent), Approved: add(s => s.approved_invoices), Waiting: add(s => s.waiting), Rejected: add(s => s.rejected), Sportz: add(s => s.sportz), "Any other series": add(s => s.any), Total: add(s => s.sportz + s.any),
-        "Option 1 (24 Sportz)": add(s => s.option1), "Option 2 (36 any)": add(s => s.option2), Qualifications: add(s => s.qualifications), "FOC 2 Row Amaze sets": whole.total, "FOC approved": whole.approved, "FOC waiting": whole.waiting, "FOC not asked yet": whole.ready, "Trip or covers": rewards,
+        "24 Sportz": add(s => s.option1), "36 any": add(s => s.option2), Qualifications: add(s => s.qualifications), "FOC 2 Row Amaze sets": whole.total, "FOC approved": whole.approved, "FOC waiting": whole.waiting, "FOC not asked yet": whole.ready, "Trip or covers": rewards,
     }], "thailand_detailed.csv"));
     return (
         <div className="space-y-3">
-            <p className="text-sm text-slate-600"><b>Option 1:</b> 24 sets of the Sportz series. <b>Option 2:</b> 36 sets of any series (Sportz included); Sportz used for Option 1 is not counted again. A store qualifies as many times as its approved sets allow. Each qualification: a Thailand trip or 180 Unstitch Steering Covers (one trip per store at most), plus FOC 2 Row Amaze sets (2 with Option 1, 3 with Option 2).</p>
+            <p className="text-sm text-slate-600"><b>24 Sportz:</b> 24 sets of the Sportz series. <b>36 any:</b> 36 sets of any series (Sportz included); Sportz used for 24 Sportz is not counted again. A store qualifies as many times as its approved sets allow. Each qualification: a Thailand trip or 180 Unstitch Steering Covers (one trip per store at most), plus FOC 2 Row Amaze sets (2 with Option 1, 3 with Option 2).</p>
             <Chips value={show} set={setShow} items={[["all", `All (${r.thailand.length})`], ["yes", "Qualified"], ["no", "Not yet"], ["both", "Also in Buy More / Sell More"]]} />
             <div className={BOX}>
                 <table className="w-full min-w-[1150px]">
@@ -609,7 +609,7 @@ function Summary({ r }: { r: Report }) {
                     <Total><tr><Td>Total</Td><N>{whole.approved}</N><N>{whole.waiting}</N><N>{whole.ready}</N><N>{whole.total}</N></tr></Total>
                 </table>
             </section>
-            <Rule title="Sell More Earn More (Option 1)">
+            <Rule title="Sell More Earn More">
                 <p>Earn points on registered warranties; a reward once the month's target is reached. 12 points = 1 set of 2 Row Amaze, then 1 more set every 6 points.</p>
                 <Figs rows={[
                     ["Stores on this option", opt("sell_more")],
@@ -620,7 +620,7 @@ function Summary({ r }: { r: Report }) {
                     ] as [string, React.ReactNode, React.ReactNode][]),
                 ]} />
             </Rule>
-            <Rule title="Buy More Get More (Option 2)">
+            <Rule title="Buy More Get More">
                 <p>7+1: 4 Velora + 1 Doble + 1 Signature + 1 Emporio = 1 FOC 2 Row Amaze set. 12+1: any 12 sets = 1 FOC 2 Row Amaze set. The NEW rule (by value) is live.</p>
                 <Figs rows={[
                     ["Stores on this option", opt("buy_more"), `${r.buy.length} have sent invoices`],
@@ -633,12 +633,12 @@ function Summary({ r }: { r: Report }) {
                 ]} />
             </Rule>
             <Rule title="Thailand Scheme (24 Nov 2026)">
-                <p>Option 1: 24 Sportz sets. Option 2: 36 sets of any series. Each qualification: a trip or 180 Unstitch Steering Covers, plus 2 or 3 FOC 2 Row Amaze sets.</p>
+                <p>24 Sportz: 24 Sportz sets. 36 any: 36 sets of any series. Each qualification: a trip or 180 Unstitch Steering Covers, plus 2 or 3 FOC 2 Row Amaze sets.</p>
                 <Figs rows={[
                     ["Stores with Thailand invoices", th.length],
                     ["Approved sets: Sportz · any", `${th.reduce((n, s) => n + s.sportz, 0)} · ${th.reduce((n, s) => n + s.any, 0)}`],
                     ["Stores that qualify", th.filter(s => s.qualifications).length, `${th.filter(s => !s.qualifications).length} not yet`],
-                    ["Qualifications", th.reduce((n, s) => n + s.qualifications, 0), `Option 1: ${th.reduce((n, s) => n + s.option1, 0)}, Option 2: ${th.reduce((n, s) => n + s.option2, 0)}`],
+                    ["Qualifications", th.reduce((n, s) => n + s.qualifications, 0), `24 Sportz: ${th.reduce((n, s) => n + s.option1, 0)}, 36 any: ${th.reduce((n, s) => n + s.option2, 0)}`],
                     ["FOC 2 Row Amaze sets", focs.thai.total, focText(focs.thai)],
                     ["Rewards approved", gone("approved_reward")],
                     ["Rewards waiting for approval", gone("waiting_reward")],
@@ -656,11 +656,12 @@ function Summary({ r }: { r: Report }) {
     );
 }
 
-function StorePanel({ r, id, back }: { r: Report; id: string; back: () => void }) {
+function StorePanel({ r, id, back, only }: { r: Report; id: string; back: () => void; only?: ProgramPart }) {
     const s = r.stores.find(x => x.store_id === id);
-    const sell = r.sell.stores.find(x => x.store_id === id);
-    const buy = r.buy.find(x => x.store_id === id);
-    const thai = r.thailand.find(x => x.store_id === id);
+    /* Opened from one scheme's page (16 Dec 2026): only that scheme. */
+    const sell = !only || only === "option1" ? r.sell.stores.find(x => x.store_id === id) : undefined;
+    const buy = !only || only === "option2" ? r.buy.find(x => x.store_id === id) : undefined;
+    const thai = !only || only === "thailand" ? r.thailand.find(x => x.store_id === id) : undefined;
     const inv = r.invoices.filter(i => i.store_id === id);
     const tier = (t: string | null) => r.sell.tiers.find(x => x.id === t)?.name ?? "";
     if (!s) return null;
@@ -681,7 +682,7 @@ function StorePanel({ r, id, back }: { r: Report; id: string; back: () => void }
                         {(buy.requested > 0 || buy.given > 0) && <p className="text-xs">Asked {buy.requested} · given {buy.given}</p>}
                     </Rule>
                 )}
-                {thai && <Rule title="Thailand Scheme"><Figs rows={[["Sportz · any", `${thai.sportz} · ${thai.any}`], ["Option 1 · Option 2", `${thai.option1} · ${thai.option2}`], ["Qualifications", thai.qualifications], ["FOC 2 Row Amaze sets", thai.foc.total, focText(thai.foc)], ["Reward approved", chosenText(thai.approved_reward) || "–"], ["Reward waiting for approval", chosenText(thai.waiting_reward) || "–"], ["Reward not chosen yet", thai.left]]} /></Rule>}
+                {thai && <Rule title="Thailand Trip 2027"><Figs rows={[["Sportz · any", `${thai.sportz} · ${thai.any}`], ["24 Sportz · 36 any", `${thai.option1} · ${thai.option2}`], ["Qualifications", thai.qualifications], ["FOC 2 Row Amaze sets", thai.foc.total, focText(thai.foc)], ["Reward approved", chosenText(thai.approved_reward) || "–"], ["Reward waiting for approval", chosenText(thai.waiting_reward) || "–"], ["Reward not chosen yet", thai.left]]} /></Rule>}
             </div>
             {f && lines.length > 0 && (
                 <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -701,11 +702,15 @@ function StorePanel({ r, id, back }: { r: Report; id: string; back: () => void }
     );
 }
 
-export function ProgramReport({ schemeId, open, onClose }: { schemeId: string; open: boolean; onClose: () => void }) {
+const PART_TAB: Record<ProgramPart, Tab> = { option1: "sell", option2: "buy", thailand: "thailand" };
+
+/** `only`: opened from one scheme's page, the view shows that scheme alone. */
+export function ProgramReport({ schemeId, open, onClose, only }: { schemeId: string; open: boolean; onClose: () => void; only?: ProgramPart }) {
     const [r, setR] = useState<Report | null>(null);
     const [err, setErr] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
-    const [tab, setTab] = useState<Tab>("summary");
+    const [tab, setTab] = useState<Tab>(only ? PART_TAB[only] : "summary");
+    const tabs = only ? TABS.filter(([k]) => k === PART_TAB[only]) : TABS;
     const [q, setQ] = useState("");
     const [focus, setFocus] = useState<string | null>(null);
     /* Each view hands over how to export what it shows now. */
@@ -721,11 +726,11 @@ export function ProgramReport({ schemeId, open, onClose }: { schemeId: string; o
         <Dialog open={open} onOpenChange={v => !v && onClose()}>
             <DialogContent className="flex h-[94vh] w-[98vw] max-w-[98vw] flex-col gap-0 overflow-hidden rounded-2xl p-0">
                 <DialogHeader className="border-b border-slate-200 px-5 pb-3 pt-4 text-left">
-                    <DialogTitle className="text-xl font-black">Sell More Earn More · detailed view</DialogTitle>
+                    <DialogTitle className="text-xl font-black">{only ? PART_TITLE[only] : "Sell More Earn More Franchisee Benefit Program"} · detailed view</DialogTitle>
                     <DialogDescription>{r ? `Who did what, how it is counted and what each store receives. Figures as of ${new Date(r.generated_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : "Loading the whole program…"}</DialogDescription>
                     <div className="flex flex-wrap items-center gap-2 pt-2">
                         <div className="flex flex-1 gap-1 overflow-x-auto">
-                            {TABS.map(([k, l]) => <button key={k} type="button" aria-pressed={tab === k && !focus} onClick={() => go(k)} className={cn("whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-semibold", tab === k && !focus ? "bg-orange-100 text-orange-800" : "text-slate-600 hover:bg-slate-100")}>{l}</button>)}
+                            {tabs.length > 1 && tabs.map(([k, l]) => <button key={k} type="button" aria-pressed={tab === k && !focus} onClick={() => go(k)} className={cn("whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-semibold", tab === k && !focus ? "bg-orange-100 text-orange-800" : "text-slate-600 hover:bg-slate-100")}>{l}</button>)}
                         </div>
                         {tab !== "summary" && !focus && (
                             <div className="relative w-full sm:w-56"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store, code, city or invoice" className="h-9 pl-8" aria-label="Search stores" /></div>
@@ -737,7 +742,7 @@ export function ProgramReport({ schemeId, open, onClose }: { schemeId: string; o
                 <div className="flex-1 overflow-y-auto bg-slate-50 p-4">
                     {!r && !err && <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-orange-500" /></div>}
                     {err && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">Could not load the detailed view: {err}. <button type="button" className="font-semibold underline" onClick={load}>Try again</button></div>}
-                    {r && focus && <StorePanel r={r} id={focus} back={() => setFocus(null)} />}
+                    {r && focus && <StorePanel r={r} id={focus} back={() => setFocus(null)} only={only} />}
                     {r && !focus && tab === "summary" && <Summary r={r} />}
                     {r && !focus && tab === "compare" && <CompareView r={r} q={q} open={setFocus} exp={exp} />}
                     {r && !focus && tab === "sell" && <SellView r={r} q={q} open={setFocus} exp={exp} />}
