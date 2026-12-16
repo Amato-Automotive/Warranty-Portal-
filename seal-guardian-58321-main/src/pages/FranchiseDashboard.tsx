@@ -13,7 +13,7 @@ import { fetchProducts, Product, fetchCategories, Category } from '@/lib/catalog
 import { useNotifications } from "@/contexts/NotificationContext";
 
 import { Tx, useLanguage } from "@/contexts/LanguageContext";
-import { DashboardSidebar, FmsModule, menuGroups, SidebarItem } from "@/components/fms/DashboardSidebar";
+import { DashboardSidebar, FmsModule, menuGroups, sideShows, SidebarItem } from "@/components/fms/DashboardSidebar";
 import { ModuleLayout } from "@/components/fms/ModuleLayout";
 import { FranchiseHome, type HomeTarget } from "@/components/fms/FranchiseHome";
 import { WarrantyManagement } from "@/components/fms/WarrantyManagement";
@@ -27,6 +27,8 @@ import { FranchiseLeads, type LeadsView } from "@/components/fms/FranchiseLeads"
 import { FranchiseSchemes } from "@/components/fms/FranchiseSchemes";
 import { DistributorBuyMore } from "@/components/fms/DistributorBuyMore";
 import { DistributorStoreData } from "@/components/fms/DistributorStoreData";
+import { DistributorMyStores } from "@/components/fms/DistributorMyStores";
+import { FranchiseSuppliers } from "@/components/fms/FranchiseSuppliers";
 import { useDistributorHasScheme } from "@/lib/useDistributorHasScheme";
 import VendorGrievances from "@/components/fms/VendorGrievances";
 import POSMModule from "@/components/fms/POSMModule";
@@ -86,16 +88,10 @@ const FranchiseDashboard = () => {
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-    const filteredMenuGroups = menuGroups.map(group => {
-        if (isDistributor && !isFranchise) {
-            const filteredItems = group.items.filter(item => {
-                const franchiseOnly = ['old-warranties', 'leads', 'register', 'manpower', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets'];
-                return !franchiseOnly.includes(item.id);
-            });
-            return { ...group, items: filteredItems };
-        }
-        return group;
-    }).filter(group => group.items.length > 0);
+    /* The phone menu: the same rule as the desktop sidebar (sideShows). */
+    const filteredMenuGroups = menuGroups.map(group => ({
+        ...group, items: group.items.filter(item => sideShows(item.id, isDistributor && !isFranchise, distributorScheme, (item as { distributorOnly?: boolean }).distributorOnly)),
+    })).filter(group => group.items.length > 0);
     const [registerTab, setRegisterTab] = useState('seat-cover');
 
     // Data States
@@ -672,11 +668,18 @@ const FranchiseDashboard = () => {
         // The distributor side (a pure distributor, or a both store signed in as Distributor): its stores'
         // warranties and claims to look at only, never its own store's (9 Dec 2026).
         const distributorSide = isDistributor && !isFranchise;
+        /* A link or a saved page can't open what this side's menu doesn't show: it opens Home instead.
+           Offers is left to its own page, which says when there is no scheme (the menu's check loads later). */
+        const shownModule: FmsModule = activeModule === 'offers' || sideShows(activeModule, distributorSide, true, activeModule === 'stores') ? activeModule : 'home';
         if (distributorSide && (activeModule === 'warranty' || activeModule === 'claim-process')) {
             return <DistributorStoreData base="/orders/distributor" initial={activeModule === 'warranty' ? 'warranties' : 'claims'} />;
         }
 
-        switch (activeModule) {
+        switch (shownModule) {
+            case 'suppliers':
+                return distributorSide ? null : <FranchiseSuppliers />;
+            case 'stores':
+                return distributorSide ? <DistributorMyStores /> : null;
             case 'home':
                 return <FranchiseHome
                     stats={homeStats}
@@ -886,7 +889,7 @@ const FranchiseDashboard = () => {
                 return (
                     <div className="-mt-8 md:-mt-14">
                         {isDistributor
-                            ? <DistributorBuyMore openOther={openSchemeId}><FranchiseSchemes key={openSchemeId ?? 'all'} initialOpenId={openSchemeId} /></DistributorBuyMore>
+                            ? <DistributorBuyMore openOther={openSchemeId} />
                             : <FranchiseSchemes key={openSchemeId ?? 'all'} initialOpenId={openSchemeId} />}
                     </div>
                 );
@@ -938,6 +941,8 @@ const FranchiseDashboard = () => {
     const getModuleTitle = () => {
         const titles: Record<string, string> = {
             home: "Home",
+            stores: "My Stores",
+            suppliers: "My Suppliers",
             warranty: "Warranty Management",
             manpower: "Manpower Control",
             catalogue: "Product Catalogue",

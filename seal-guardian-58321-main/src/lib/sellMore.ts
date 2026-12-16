@@ -135,12 +135,14 @@ export interface DistributorBuyMoreStore {
     approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number; waiting_sets: number; invoices: BuyMoreInvoice[]; thailand?: StoreThailand | null;
 }
 export interface DistributorBuyMore {
-    distributor: string; scheme: { id: string; title: string; starts_on: string; ends_on: string; status: string; terms?: string | null; banner_url?: string | null }; can_add: boolean; can_add_thailand?: boolean;
+    distributor: string; scheme: { id: string; title: string; starts_on: string; ends_on: string; status: string; state?: string; terms?: string | null; banner_url?: string | null }; can_add: boolean; can_add_thailand?: boolean;
     stores: DistributorBuyMoreStore[]; products: string[];
     /** Its Sell More stores, here for the Thailand scheme only. Missing from an older server. */
     thailand_stores?: DistributorThailandStore[];
     /** Its Sell More stores' points, target and reward, read only (15 Dec 2026). */
     sell_more?: DistributorSellMoreView | null;
+    /** Each part's creative (16 Dec 2026): Sell More and Buy More fall back to the programme poster; Thailand only its own. */
+    banners?: { sell_more: string | null; buy_more: string | null; thailand: string | null };
 }
 export interface DistributorSellMoreView {
     month: { key: string; label: string } | null;

@@ -283,6 +283,23 @@ function fillMixes(available: Sets, n: number): { used: Sets; filled: Record<Pre
     return { used, filled };
 }
 
+/**
+ * For the screens (16 Dec 2026): how the places of `n` mixes are filled, place
+ * by place, and by which series, by the same rule as fillMixes. Read only.
+ */
+export function mixPlaces(available: Sets, n: number): { place: Premium; need: number; by: { kind: Premium; count: number }[] }[] {
+    const left = { ...available };
+    return PLACES.map(({ place, from }) => {
+        let need = PREMIUM_MIX[place] * n;
+        const by: { kind: Premium; count: number }[] = [];
+        for (const k of from) {
+            const t = Math.min(left[k], need);
+            if (t) { by.push({ kind: k, count: t }); left[k] -= t; need -= t; }
+        }
+        return { place, need: PREMIUM_MIX[place] * n, by };
+    }).reverse();
+}
+
 export interface Eligibility {
     total: number;
     /*

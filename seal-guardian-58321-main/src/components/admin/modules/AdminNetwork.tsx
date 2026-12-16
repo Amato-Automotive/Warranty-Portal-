@@ -103,6 +103,13 @@ const DepotsTab = ({ net, onSaved, onFail }: { net: Network } & Done) => {
             onSaved(depot ? `${d.name} moved to ${net.depots.find(x => x.id === depot)?.name}` : `${d.name} taken out of its depot`);
         } catch (e) { onFail(e); }
     };
+    /* Who supplies a store what: one tick per line on the link (16 Dec 2026). */
+    const setLine = async (d: NetDistributor, s: NetDistributor["stores"][number], line: { key: string; label: string }, on: boolean) => {
+        try {
+            await api.put(`/depot/admin/distributors/${d.id}/stores/${s.store_id}/line`, { line: line.key, on });
+            onSaved(`${line.label} ${on ? "on" : "off"} for ${s.name} from ${d.name}`);
+        } catch (e) { onFail(e); }
+    };
     const shown = (d: NetDistributor) => has(k, d.name, d.city, d.state) || d.stores.some(s => has(k, s.name, s.code, s.city));
     const columns = net.depots.map(d => ({ id: d.id as string | null, name: d.name, city: d.city }));
     const none = net.distributors.filter(d => !d.depot_id && shown(d));
@@ -166,12 +173,14 @@ const DepotsTab = ({ net, onSaved, onFail }: { net: Network } & Done) => {
                     );
                 })}
             </div>
-            <DistributorSheet net={net} d={net.distributors.find(d => d.id === openId)} onClose={() => setOpenId(null)} onDepot={setDepot} />
+            <DistributorSheet net={net} d={net.distributors.find(d => d.id === openId)} onClose={() => setOpenId(null)} onDepot={setDepot} onLine={setLine} />
         </div>
     );
 };
 
-const DistributorSheet = ({ net, d, onClose, onDepot }: { net: Network; d?: NetDistributor; onClose: () => void; onDepot: (d: NetDistributor, depot: string) => void }) => {
+type LineSet = (d: NetDistributor, s: NetDistributor["stores"][number], line: { key: string; label: string }, on: boolean) => void;
+const DistributorSheet = ({ net, d, onClose, onDepot, onLine }: { net: Network; d?: NetDistributor; onClose: () => void; onDepot: (d: NetDistributor, depot: string) => void; onLine: LineSet }) => {
+    const lines = net.lines ?? [{ key: "seat-cover", label: "Seat covers" }];
     const a = d ? addActivity(d.stores) : null;
     return (
         <Sheet open={Boolean(d)} onOpenChange={o => { if (!o) onClose(); }}>
@@ -201,7 +210,7 @@ const DistributorSheet = ({ net, d, onClose, onDepot }: { net: Network; d?: NetD
                     <div className="rounded-lg border border-slate-200 overflow-x-auto">
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b">
-                                <th className="px-3 py-2 font-semibold">Store</th><th className="px-3 py-2 font-semibold">ASM</th>
+                                <th className="px-3 py-2 font-semibold">Store</th><th className="px-3 py-2 font-semibold">Supplies</th><th className="px-3 py-2 font-semibold">ASM</th>
                                 <th className="px-3 py-2 font-semibold text-right">Warranties</th><th className="px-3 py-2 font-semibold text-right">Claims</th>
                             </tr></thead>
                             <tbody className="divide-y divide-slate-100">
@@ -212,9 +221,25 @@ const DistributorSheet = ({ net, d, onClose, onDepot }: { net: Network; d?: NetD
                                             <p className="text-xs text-slate-500">
                                                 {[s.code ?? "No code", s.city].filter(Boolean).join(" · ")}
                                                 {s.own && " · its own store"}
-                                                {!s.seat_cover && !s.own && " · other items only"}
                                                 {s.also.length > 0 && ` · also ${s.also.join(", ")}`}
                                             </p>
+                                        </td>
+                                        <td className="px-3 py-2">
+                                            {s.own ? <span className="text-xs text-slate-400">—</span> : (
+                                                <div className="flex flex-wrap gap-1">
+                                                    {lines.map(l => {
+                                                        const on = l.key === "seat-cover" ? s.seat_cover : (s.lines ?? []).includes(l.key);
+                                                        return (
+                                                            <button key={l.key} type="button" aria-pressed={on} onClick={() => onLine(d, s, l, !on)}
+                                                                title={on ? `${d.name} supplies ${l.label} to ${s.name}. Tap to turn off.` : `Tap if ${d.name} supplies ${l.label} to ${s.name}`}
+                                                                className={cn("rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap",
+                                                                    on ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-400 hover:border-slate-300")}>
+                                                                {on ? "✓ " : ""}{l.label}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
                                         </td>
                                         <td className="px-3 py-2">{s.asm ?? <span className="text-amber-700 font-medium">No ASM</span>}</td>
                                         <td className={cn("px-3 py-2 text-right tabular-nums", !s.activity.warranties && "text-slate-300")}>{num(s.activity.warranties)}</td>

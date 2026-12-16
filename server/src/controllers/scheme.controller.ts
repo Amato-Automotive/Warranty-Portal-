@@ -614,6 +614,48 @@ async function storeTargets(scheme: Scheme, storeId: string) {
  * assignment before the scheme appears in its portal. Paused schemes retain
  * the existing preview rule for an assigned/test store.
  */
+/**
+ * Plan Karo Save Karo is scored on seat cover series, so a distributor works
+ * with the stores it supplies seat covers to (16 Dec 2026). Another scheme
+ * shows a distributor no store until head office sets its line.
+ */
+const PLAN_KARO_ID = '8ecf2030-ff0b-437b-88a1-81ac354df46a';
+
+/** A distributor's stores in another scheme: mapped, on the scheme's line, eligible; joined or not. Never its own store (that one adds its invoices from its franchise side). */
+type OtherStore = { store_id: string; store_name: string; store_code: string | null; city: string | null; joined: boolean };
+async function otherSchemeStores(scheme: Scheme, distributorId: string): Promise<OtherStore[]> {
+    const line = lineOfScheme(scheme, scheme.id === PLAN_KARO_ID);
+    if (!line) return [];
+    const supplies = await storesSupplying(distributorId, line);
+    if (!supplies.size) return [];
+    const [rows]: any = await db.query(
+        `SELECT vd.id AS store_id, vd.store_name, vd.store_code, vd.city, vd.state, vd.allowed_brands, vd.is_franchise, sp.store_id AS joined
+           FROM vendor_details vd LEFT JOIN scheme_participants sp ON sp.scheme_id = ? AND sp.store_id = vd.id
+          WHERE vd.id IN (?) AND vd.user_id NOT IN (SELECT profile_id FROM distributors WHERE id = ? AND profile_id IS NOT NULL)
+          ORDER BY vd.store_name`, [scheme.id, [...supplies], distributorId]);
+    return rows
+        .filter((r: any) => r.is_franchise && isEligible(scheme.eligibility, { id: String(r.store_id), state: r.state, allowed_brands: r.allowed_brands }))
+        .map((r: any) => ({ store_id: String(r.store_id), store_name: String(r.store_name ?? '').trim(), store_code: r.store_code ?? null, city: r.city ?? null, joined: Boolean(r.joined) }));
+}
+
+/**
+ * Stores that are a distributor's own store (its login's store). The rule
+ * (16 Dec 2026): a distributor's own store goes on Sell More Earn More, never
+ * Buy More Get More.
+ */
+async function distributorOwnStores(storeIds?: string[]): Promise<Map<string, string>> {
+    if (storeIds && !storeIds.length) return new Map();
+    const [rows]: any = await db.query(
+        `SELECT vd.id, TRIM(vd.store_name) AS name FROM vendor_details vd JOIN distributors d ON d.profile_id = vd.user_id${storeIds ? ' WHERE vd.id IN (?)' : ''}`,
+        storeIds ? [storeIds] : []);
+    return new Map(rows.map((r: any) => [String(r.id), String(r.name ?? '')]));
+}
+
+/** A scheme other than the Sell More programme, as a distributor's card shows it. */
+const otherSchemeCard = (s: Scheme) => ({
+    id: s.id, title: s.title, summary: s.summary ?? null, banner_url: s.banner_url ?? null, starts_on: s.starts_on, ends_on: s.ends_on, state: s.state,
+});
+
 const canSee = (scheme: Scheme, store: NonNullable<Awaited<ReturnType<typeof myStore>>>) => {
     if (!isSellMore(scheme.id)) return store.is_franchise && isEligible(scheme.eligibility, store);
     const audience = readAudience(scheme.settings.audience);
@@ -911,7 +953,9 @@ async function distributorStores(scheme: Scheme, distributorId: string, option: 
     const line = lineOfScheme(scheme, isSellMore(scheme.id));
     if (!line) return [];
     const supplies = await storesSupplying(distributorId, line);
-    return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === option && supplies.has(String(r.store_id)))
+    /* Its own store is never one of its Buy More stores. */
+    const own = option === 'buy_more' ? await distributorOwnStores(rows.map((r: any) => String(r.store_id))) : new Map();
+    return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === option && supplies.has(String(r.store_id)) && !own.has(String(r.store_id)))
         .map((r: any) => ({ store_id: String(r.store_id), store_name: String(r.store_name ?? '').trim(), store_code: r.store_code ?? null, city: r.city ?? null, state: r.state ?? null }));
 }
 
@@ -1581,6 +1625,11 @@ export class SchemeController {
             audience.exclude = audience.exclude.filter(id => !assignedIds.has(id));
             audience.include = [...new Set([...audience.include, ...assignedIds])];
             const previous = readAudience(scheme.settings.audience);
+            /* A distributor's own store can't be newly put on Buy More (an existing assignment stays until changed). */
+            const own = await distributorOwnStores(Object.keys(audience.assignments));
+            const wrong = Object.entries(audience.assignments)
+                .filter(([id, option]) => option === 'buy_more' && own.has(id) && previous.assignments[id] !== 'buy_more').map(([id]) => own.get(id)!);
+            if (wrong.length) return res.status(400).json({ error: `${wrong.join(', ')} ${wrong.length === 1 ? 'is a distributor\'s own store' : 'are distributors\' own stores'}: put ${wrong.length === 1 ? 'it' : 'them'} on Sell More Earn More, not Buy More` });
             for (const storeId of Object.keys(previous.assignments)) {
                 if (audience.assignments[storeId]) continue;
                 await db.execute(
@@ -2270,6 +2319,10 @@ export class SchemeController {
             ])];
             const stores = await storesById(ids);
             const name = (id: string) => stores.get(id)?.name ?? 'Store (removed)';
+            /* Entries a distributor added for its store, by its name. */
+            const distIds = [...new Set(entries.map((e: any) => e.added_by_distributor_id).filter(Boolean).map(String))];
+            const [dists]: any = distIds.length ? await db.query('SELECT id, TRIM(name) AS name FROM distributors WHERE id IN (?)', [distIds]) : [[]];
+            const distName = new Map<string, string>(dists.map((x: any) => [String(x.id), String(x.name)]));
             const paid = new Map(payouts.map((p: any) => [String(p.store_id), p]));
 
             res.json({
@@ -2286,6 +2339,7 @@ export class SchemeController {
                     answers: json(e.answers, {}), files: json(e.files, {}),
                     score: Number(e.score), lines: json(e.lines, null), claimed_lines: json(e.claimed_lines, null),
                     source: e.source || 'store', invoice_no: e.invoice_no ?? null, invoices: json(e.invoices, null),
+                    added_by: e.added_by_distributor_id ? (distName.get(String(e.added_by_distributor_id)) ?? 'Distributor') : null,
                     status: e.status, review_note: e.review_note,
                     reviewed_at: e.reviewed_at, created_at: e.created_at, edits: json(e.edits, []),
                 })),
@@ -2940,8 +2994,12 @@ export class SchemeController {
                     const sm = await sellMoreForStore(s, store.id);
                     const latest = (sm.months as { label: string; points: number; future: boolean }[]).filter(m => !m.future).pop();
                     const buy = (sm as { buy_more?: Awaited<ReturnType<typeof buyMoreForStore>> | null }).buy_more ?? null;
+                    /* Each part with its own creative (16 Dec 2026): Sell More = option 1, Buy More = option 2, else the programme poster. */
+                    const ob = s.settings.option_banners;
+                    const own = sm.option === 'sell_more' ? ob?.option1 : sm.option === 'buy_more' ? ob?.option2 : null;
                     out.push({
-                        id: s.id, title: s.title, category: s.category, summary: s.summary, banner_url: s.banner_url,
+                        id: s.id, title: s.title, category: s.category, summary: s.summary, banner_url: own || s.banner_url,
+                        thailand_banner: ob?.thailand || null,
                         starts_on: s.starts_on, ends_on: s.ends_on, windows: s.windows, open_window: null, next_window: null, state: s.state,
                         has_score: false, joined: Boolean(sm.option), achieved: null, run: 'sell_more',
                         sell_more: {
@@ -3075,6 +3133,7 @@ export class SchemeController {
             if (scheme.state === 'closed') return res.status(400).json({ error: 'This scheme has closed' });
             if (assignedOption(scheme, store.id)) return res.status(400).json({ error: 'Head office has already assigned your option' });
             if (!optionAllowed(req.body?.option, store)) return res.status(400).json({ error: 'Choose an option' });
+            if (req.body?.option === 'buy_more' && (await distributorOwnStores([store.id])).size) return res.status(400).json({ error: 'As a distributor, your own store is on Sell More Earn More' });
             if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms to choose' });
             await db.execute('INSERT IGNORE INTO scheme_participants (scheme_id, store_id) VALUES (?, ?)', [scheme.id, store.id]);
             /* Only a store with no option yet is written, so a second choice can't replace the first. */
@@ -3134,15 +3193,19 @@ export class SchemeController {
             const dist = await myDistributor(req);
             if (!dist) return res.json({ success: true, schemes: [] });
             const [rows]: any = await db.execute("SELECT * FROM schemes WHERE status IN ('published', 'ended') AND deleted_at IS NULL ORDER BY starts_on DESC");
-            const out = [];
+            const out = []; const others = [];
             for (const r of rows) {
                 const scheme = readScheme(r);
-                if (!isSellMore(scheme.id)) continue;
+                if (!isSellMore(scheme.id)) {
+                    /* Every other scheme head office published (16 Dec 2026), running, coming up or past, like the franchise side. */
+                    others.push(otherSchemeCard(scheme));
+                    continue;
+                }
                 const stores = [...await distributorStores(scheme, dist.id), ...await distributorStores(scheme, dist.id, 'sell_more')];
                 if (!stores.length) continue;
                 out.push({ id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status, stores: stores.length });
             }
-            res.json({ success: true, distributor: dist.name, schemes: out });
+            res.json({ success: true, distributor: dist.name, schemes: out, others });
         } catch (error: any) {
             console.error('[Schemes] distributor list:', error);
             res.status(500).json({ error: 'Could not load the schemes' });
@@ -3175,8 +3238,14 @@ export class SchemeController {
             res.json({
                 success: true, distributor: dist.name,
                 scheme: {
-                    id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status,
+                    id: scheme.id, title: scheme.title, starts_on: scheme.starts_on, ends_on: scheme.ends_on, status: scheme.status, state: scheme.state,
                     terms: scheme.terms, banner_url: scheme.settings.option_banners?.option2 || scheme.banner_url || null,
+                },
+                /* Each part's creative: its own when head office set one, else the programme's poster; Thailand only its own. */
+                banners: {
+                    sell_more: scheme.settings.option_banners?.option1 || scheme.banner_url || null,
+                    buy_more: scheme.settings.option_banners?.option2 || scheme.banner_url || null,
+                    thailand: scheme.settings.option_banners?.thailand || null,
                 },
                 sell_more: sellMoreView,
                 can_add: mayAdd, can_add_thailand: mayAdd, stores,
@@ -3185,6 +3254,36 @@ export class SchemeController {
         } catch (error: any) {
             console.error('[Schemes] distributor buy more:', error);
             res.status(500).json({ error: 'Could not load your stores' });
+        }
+    }
+
+    /** Another live scheme (Plan Karo Save Karo, …) as a distributor reads it: the scheme itself, no store's data. */
+    static async distributorSchemeInfo(req: Request, res: Response) {
+        try {
+            const dist = await myDistributor(req);
+            const scheme = await loadScheme(String(req.params.id));
+            if (!dist || !scheme || isSellMore(scheme.id) || (scheme.status !== 'published' && scheme.status !== 'ended')) return res.status(404).json({ error: 'Scheme not found' });
+            const stores = await otherSchemeStores(scheme, dist.id);
+            const ids = stores.map(s => s.store_id);
+            const [counts]: any = ids.length ? await db.query(
+                `SELECT store_id, SUM(status = 'pending') AS pending, SUM(status = 'approved') AS approved, SUM(status = 'rejected') AS rejected, MAX(created_at) AS last_at
+                   FROM scheme_entries WHERE scheme_id = ? AND store_id IN (?) GROUP BY store_id`, [scheme.id, ids]) : [[]];
+            const by = new Map<string, any>(counts.map((c: any) => [String(c.store_id), c]));
+            const now = istNow();
+            const open = canSubmit(scheme.status, scheme.windows, now);
+            res.json({
+                success: true,
+                scheme: { ...otherSchemeCard(scheme), terms: scheme.terms ?? null, instructions: scheme.instructions ?? null, fields: scheme.fields, score_rule: { mode: scheme.score_rule.mode } },
+                can_add: open && await distributorMayAdd(scheme.id, dist.id),
+                next_window: open ? null : nextWindow(scheme.windows, now),
+                stores: stores.map(s => {
+                    const c = by.get(s.store_id);
+                    return { ...s, pending: Number(c?.pending ?? 0), approved: Number(c?.approved ?? 0), rejected: Number(c?.rejected ?? 0), last_at: c?.last_at ?? null };
+                }),
+            });
+        } catch (error: any) {
+            console.error('[Schemes] distributor scheme info:', error);
+            res.status(500).json({ error: 'Could not load the scheme' });
         }
     }
 
@@ -3302,7 +3401,34 @@ export class SchemeController {
             if (!store) return res.status(404).json({ error: 'Store not found' });
             const scheme = await loadScheme(req.params.id);
             if (!scheme || !isEligible(scheme.eligibility, store)) return res.status(404).json({ error: 'Scheme not found' });
+            return await SchemeController.addEntry(req, res, scheme, store.id, null);
+        } catch (error: any) {
+            console.error('[Schemes] submit:', error);
+            res.status(500).json({ error: 'Could not submit the entry' });
+        }
+    }
 
+    /** A distributor adds a store's invoice in a scheme like Plan Karo Save Karo: only a store it supplies that has joined. */
+    static async distributorSubmit(req: Request, res: Response) {
+        try {
+            const dist = await myDistributor(req);
+            const scheme = await loadScheme(String(req.params.id));
+            if (!dist || !scheme || isSellMore(scheme.id) || scheme.status !== 'published') return res.status(404).json({ error: 'Scheme not found' });
+            if (!await distributorMayAdd(scheme.id, dist.id)) return res.status(403).json({ error: 'Head office has not let you add invoices in this scheme' });
+            const store = (await otherSchemeStores(scheme, dist.id)).find(s => s.store_id === String(req.body?.store_id ?? ''));
+            if (!store) return res.status(404).json({ error: 'Store not found' });
+            if (!store.joined) return res.status(400).json({ error: `${store.store_name} has not joined this scheme` });
+            return await SchemeController.addEntry(req, res, scheme, store.store_id, dist.id);
+        } catch (error: any) {
+            console.error('[Schemes] distributor submit:', error);
+            res.status(500).json({ error: 'Could not submit the entry' });
+        }
+    }
+
+    /** The checks and the save shared by a store's own entry and one its distributor adds. */
+    private static async addEntry(req: Request, res: Response, scheme: Scheme, storeId: string, byDistributor: string | null) {
+        const store = { id: storeId };
+        {
             const [[joined]]: any = await db.execute(
                 'SELECT 1 AS ok FROM scheme_participants WHERE scheme_id = ? AND store_id = ?', [scheme.id, store.id]
             );
@@ -3347,15 +3473,12 @@ export class SchemeController {
 
             const id = uuidv4();
             await db.execute(
-                'INSERT INTO scheme_entries (id, scheme_id, store_id, answers, files, score, claimed_lines) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO scheme_entries (id, scheme_id, store_id, answers, files, score, claimed_lines, added_by_distributor_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 [id, scheme.id, store.id, JSON.stringify(clean), JSON.stringify(files),
                  claimed ? claimed.score : scheme.score_rule.mode === 'products' ? 0 : entryScore(scheme.score_rule, clean),
-                 claimed ? JSON.stringify(claimed.lines) : null]
+                 claimed ? JSON.stringify(claimed.lines) : null, byDistributor]
             );
-            res.json({ success: true, id });
-        } catch (error: any) {
-            console.error('[Schemes] submit:', error);
-            res.status(500).json({ error: 'Could not submit the entry' });
+            return res.json({ success: true, id });
         }
     }
 }

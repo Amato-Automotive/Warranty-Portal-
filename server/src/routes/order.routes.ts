@@ -31,6 +31,9 @@ router.get('/distributor/franchises', authenticateToken, requireRole('vendor'), 
 // Its stores' warranties and claims, read only; never its own store's (9 Dec 2026).
 router.get('/distributor/store-warranties', authenticateToken, requireRole('vendor'), DistributorStoresController.myWarranties);
 router.get('/distributor/store-claims', authenticateToken, requireRole('vendor'), DistributorStoresController.myClaims);
+router.get('/distributor/my-stores', authenticateToken, requireRole('vendor'), DistributorStoresController.myStores);
+router.get('/my-suppliers', authenticateToken, requireRole('vendor'), DistributorStoresController.mySuppliers);
+router.get('/distributor/my-stores/:id/activity', authenticateToken, requireRole('vendor'), DistributorStoresController.myStoreActivity);
 router.get('/distributor/inventory', authenticateToken, requireRole('vendor'), OrderController.getOwnInventory);
 router.put('/distributor/inventory', authenticateToken, requireRole('vendor'), OrderController.updateOwnStock);
 // What a distributor adds to a product: the cars it fits and its own photos.

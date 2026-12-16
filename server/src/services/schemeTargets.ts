@@ -67,7 +67,7 @@ export interface SchemeSettings {
     steps: TargetStep[];
     show: TargetVisibility;
     /* Sell More Earn More: a banner for each option. */
-    option_banners?: { option1?: string; option2?: string };
+    option_banners?: { option1?: string; option2?: string; thailand?: string };
     /* Sell More Earn More: open to its audience. Off, only the scheme's own stores see it. */
     live?: boolean;
     /* Sell More Earn More: which groups and single stores it is open to. Read with readAudience. */
@@ -292,6 +292,7 @@ export function readSettings(raw: unknown): SchemeSettings {
             option_banners: {
                 ...(String(s.option_banners.option1 ?? '').trim() ? { option1: String(s.option_banners.option1).trim().slice(0, 500) } : {}),
                 ...(String(s.option_banners.option2 ?? '').trim() ? { option2: String(s.option_banners.option2).trim().slice(0, 500) } : {}),
+                ...(String(s.option_banners.thailand ?? '').trim() ? { thailand: String(s.option_banners.thailand).trim().slice(0, 500) } : {}),
             },
         } : {}),
     };

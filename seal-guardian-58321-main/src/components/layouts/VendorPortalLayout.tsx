@@ -108,7 +108,7 @@ const VendorPortalLayout = () => {
                                         <Tx>{group.label}</Tx>
                                     </h2>
                                     <div className="space-y-1">
-                                        {group.items.map((item) => (
+                                        {group.items.filter(item => !(item as { distributorOnly?: boolean }).distributorOnly).map((item) => (
                                             <SidebarItem
                                                 key={item.id}
                                                 icon={item.icon}
@@ -118,7 +118,7 @@ const VendorPortalLayout = () => {
                                                     handleModuleChange(item.id);
                                                     setIsMobileMenuOpen(false);
                                                 }}
-                                                comingSoon={item.comingSoon}
+                                                comingSoon={(item as { comingSoon?: boolean }).comingSoon}
                                             />
                                         ))}
                                     </div>

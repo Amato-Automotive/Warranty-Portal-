@@ -245,7 +245,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
 
     const exportEntries = () => downloadCSV(entries.map(e => ({
         Date: when(e.created_at), Store: e.store_name, City: e.city ?? "", State: e.state ?? "",
-        Source: e.source === "import" ? "Imported" : e.source === "admin" ? "Added by admin" : "Store", "Invoice no": e.invoice_no ?? "",
+        Source: e.source === "import" ? "Imported" : e.source === "admin" ? "Added by admin" : e.added_by ? `Distributor: ${e.added_by}` : "Store", "Invoice no": e.invoice_no ?? "",
         Status: ENTRY_META[e.status].label, Score: e.score,
         ...Object.fromEntries(s.fields.filter(f => f.type !== "file").map(f => [f.label, e.answers[f.id] ?? ""])),
         ...Object.fromEntries(s.fields.filter(f => f.type === "file").map(f => [f.label, (e.files[f.id] ?? []).map(x => x.url).join(" ")])),
@@ -264,6 +264,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                                                 <td className="px-3 py-3 text-xs text-slate-700 space-y-1">
                                                     <div className="flex flex-wrap items-center gap-1.5">
                                                         {e.source !== "store" && <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-500">{e.source === "import" ? "Imported" : "Added by admin"}</span>}
+                                                        {e.added_by && <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-700">Added by {e.added_by}</span>}
                                                         {e.invoice_no && <span className="text-slate-500">Invoice {e.invoice_no}</span>}
                                                         {!!e.edits?.length && (
                                                             <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-700"

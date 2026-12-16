@@ -505,6 +505,16 @@ on("GET", "/orders/catalogue", async () => {
     return { success: true, inventory: mode === "franchise" ? rows : [], productImages, categoryMap };
 });
 on("GET", "/orders/my-orders", () => ({ success: true, orders: S.orders }));
+// My Suppliers: the practice store's distributor and what it supplies.
+on("GET", "/orders/my-suppliers", () => ({
+    success: true,
+    suppliers: mode === "franchise" ? [{
+        distributor_id: String(S.distributor.id), name: S.distributor.name, city: (S.distributor as any).city ?? null, phone: null,
+        lines: [{ key: "seat-cover", label: "Seat covers" }], range: { all: true, categories: [] },
+        orders: { total: 0, open: 0, value: 0, last_at: null },
+    }] : [],
+    seat_cover_bills: { count: 0, sets: 0, last_at: null },
+}));
 on("GET", "/orders/my-distributors", () => ({ success: true, distributors: mode === "franchise" ? [S.distributor] : [] }));
 on("GET", "/orders/distributor", () => ({ success: true, distributor: S.distributor }));
 on("GET", "/orders/distributor-stock", async () => ({ success: true, inventory: (await stockRows()).rows }));
@@ -555,6 +565,23 @@ on("GET", "/orders/distributor/franchises", () => ({ success: true, franchises: 
 const storeCounts = () => (S.franchises ?? []).map((f: any) => ({ store_id: String(f.vendor_id), store_name: f.store_name, store_code: null, city: f.city ?? null, total: 0, validated: 0, pending: 0, rejected: 0, open: 0 }));
 on("GET", "/orders/distributor/store-warranties", () => ({ success: true, stores: storeCounts(), rows: [], total: 0, page: 1, pages: 1 }));
 on("GET", "/orders/distributor/store-claims", () => ({ success: true, stores: storeCounts(), rows: [], total: 0, page: 1, pages: 1 }));
+// My Stores: each practice store with its activity; only the POSM sent for them so far.
+const posmOf = (id: string) => (((S as any).distPosm ?? []) as any[]).filter((r: any) => String(r.store_id) === id);
+on("GET", "/orders/distributor/my-stores", () => ({
+    success: true, stores: (S.franchises ?? []).map((f: any) => {
+        const posm = posmOf(String(f.vendor_id));
+        return {
+            store_id: String(f.vendor_id), store_name: f.store_name, store_code: null, city: f.city ?? null, brands: "AF", seat_covers: true, lines: [{ key: "seat-cover", label: "Seat covers" }],
+            warranties: { total: 0, month: 0, pending: 0 }, claims: { total: 0, open: 0 },
+            posm: { total: posm.length, open: posm.filter((r: any) => !["delivered", "closed", "rejected"].includes(r.status)).length }, orders: { total: 0, open: 0 },
+            last_activity: posm.map((r: any) => r.created_at).sort().at(-1) ?? null,
+        };
+    }),
+}));
+on("GET", "/orders/distributor/my-stores/:id/activity", ({ p }) => ({
+    success: true, store_id: p[0], seat_covers: true, lines: [{ key: "seat-cover", label: "Seat covers" }],
+    items: posmOf(p[0]).map((r: any) => ({ kind: "posm", at: r.created_at, ref: r.ticket_id, title: null, status: r.status })),
+}));
 on("GET", "/orders/distributor/inventory", async () => ({
     success: true, distributorId: S.distributor.id, distributorName: S.distributor.name, inventory: mode === "distributor" ? (await stockRows()).rows : [],
 }));

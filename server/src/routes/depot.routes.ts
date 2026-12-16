@@ -17,6 +17,7 @@ router.get('/admin/network', ...read, DepotController.network);
 router.get('/admin/tasks', ...read, DepotController.adminTasks);
 router.put('/admin/distributors/:id/depot', ...write, DepotController.setDepot);
 router.put('/admin/stores/:id', ...write, DepotController.saveStore);
+router.put('/admin/distributors/:id/stores/:storeId/line', ...write, DepotController.setLine);
 router.post('/admin/depots/:id/logins', ...write, DepotController.addLogin);
 router.put('/admin/logins/:loginId', ...write, DepotController.setLogin);
 

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FocTotal } from "./FocTotal";
 import { Card, ProgressRow, SchemeTabs, SeriesBar, StatusPill } from "./schemeUi";
-import { ThailandCard, ThailandSummary } from "./ThailandCard";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { RejectionNote } from "./RejectionNote";
 import { BuyMoreInvoices } from "./BuyMoreInvoices";
@@ -17,7 +16,7 @@ import { readInvoiceFiles } from "@/lib/invoiceOcr";
 import { noSets, readSets, SET_KINDS, type SetKind, type Sets } from "@/lib/buyMoreReader";
 import { buildActivity, closestReward, NO_THAILAND, pickOf, pickShort, shortDay, stampDay, readyText, SET_LABEL, type ActivityRow, type Offer, type OfferPick, type StoreBuyMore, type StoreThailand } from "@/lib/sellMore";
 import { offerDateProblem, THAILAND } from "../../../../server/src/services/thailandScheme";
-import { eligibility, pickLimits, pickProblem, setsForPick, subtractSets } from "../../../../server/src/services/sellMoreEarnMore";
+import { eligibility, mixPlaces, pickLimits, pickProblem, setsForPick, subtractSets } from "../../../../server/src/services/sellMoreEarnMore";
 
 /**
  * Option 2, Buy More Get More, for a franchise: its sets available, where it
@@ -257,12 +256,14 @@ function ReadyCount({ n }: { n: number }) {
 
 const setsText = (s: Sets, other: string) => SET_KINDS.filter(k => s[k]).map(k => `${k === "other" ? other : SET_LABEL[k]} × ${s[k]}`).join(", ");
 
-export function BuyMoreView({ schemeId, data, thailand, canAddThailand, rules, reload }: { schemeId: string; data: StoreBuyMore; thailand?: StoreThailand | null; canAddThailand?: boolean; rules: ReactNode; reload: () => Promise<unknown> }) {
+/** Buy More Get More only: Thailand has its own page (`onOpenThailand`); its FOC sets are counted here, as given through Buy More. */
+export function BuyMoreView({ schemeId, data, thailand, rules, reload, startAdd = false }: { schemeId: string; data: StoreBuyMore; thailand?: StoreThailand | null; canAddThailand?: boolean; rules: ReactNode; reload: () => Promise<unknown>; onOpenThailand?: () => void; startAdd?: boolean }) {
     const { toast } = useToast();
     const { t, tr, locale } = useLanguage();
     const [tab, setTab] = useState("overview");
     const [part, setPart] = useState<"invoices" | "activity">("invoices");
-    const [adding, setAdding] = useState(false);
+    /* Opened from the list's "Add invoice": the form opens straight away. */
+    const [adding, setAdding] = useState(startAdd);
     /* The free sets of each offer the store is choosing; null while the chooser is closed. */
     const [redeeming, setRedeeming] = useState<OfferPick | null>(null);
     const [sending, setSending] = useState(false);
@@ -318,34 +319,32 @@ export function BuyMoreView({ schemeId, data, thailand, canAddThailand, rules, r
                 <SchemeTabs tabs={[
                     { id: "overview", label: tr("Overview", "सारांश") },
                     { id: "buy", label: "Buy More", dot: ready.free > 0 && !open },
-                    ...(thailand || canAddThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: Boolean(thailand?.left) }] : []),
                     { id: "invoices", label: tr("Invoices", "इनवॉइस"), count: data.invoices.length },
                     { id: "rules", label: tr("Rules", "नियम") },
                 ]} />
 
                 <TabsContent value="overview" className="mt-5 space-y-4">
                     <FocTotal hero buyMore={data} thailand={thailand} action={addButton("bg-white text-slate-900 hover:bg-slate-100")} />
-                    <div className={cn("grid gap-4", thailand && "md:grid-cols-2")}>
+                    <div className="grid gap-4">
                         <Card className="flex flex-col gap-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <h2 className="flex items-center gap-2 text-base font-bold text-slate-900"><ShoppingCart className="h-5 w-5 text-orange-600" />Buy More Get More</h2>
                                 {open && <StatusPill status="wait">{tr("With head office", "हेड ऑफिस के पास")}</StatusPill>}
                             </div>
                             {ready.free > 0 ? (
-                                <div>{open ? <p className="text-xl font-bold text-amber-700">{asked === 1 ? tr("1 FOC set requested", "1 FOC सेट की रिक्वेस्ट") : tr(`${asked} FOC sets requested`, `${asked} FOC सेट की रिक्वेस्ट`)}</p> : <ReadyCount n={ready.free} />}<p className="mt-0.5 text-sm text-slate-600">{open ? data.claims.filter(c => c.status === "requested").map(c => pickShort(pickOf(c))).join(" · ") : readyText(e)}</p></div>
+                                <div>{open ? <p className="text-xl font-bold text-amber-700">{asked === 1 ? tr("1 FOC set requested", "1 FOC सेट की रिक्वेस्ट") : tr(`${asked} FOC sets requested`, `${asked} FOC सेट की रिक्वेस्ट`)}</p> : <ReadyCount n={ready.free} />}{open && <p className="mt-0.5 text-sm text-slate-600">{data.claims.filter(c => c.status === "requested").map(c => pickShort(pickOf(c))).join(" · ")}</p>}</div>
                             ) : (
                                 <>
                                     <div><p className="text-sm text-slate-600">{tr("For the next FOC set", "अगले FOC सेट के लिए")}</p><p className="text-lg font-bold text-slate-900">{closest?.text}</p></div>
                                     <ProgressRow label={tr("Any 12 + 1", "कोई भी 12 + 1")} have={carried} need={12} />
                                 </>
                             )}
-                            <p className="text-sm text-slate-600">{e.total} {tr("sets available", "सेट उपलब्ध")}{data.waiting_sets ? ` · ${data.waiting_sets} ${tr("sets waiting for approval", "सेट मंज़ूरी बाकी")}` : ""}</p>
+                            <CountedLines e={e} waiting={data.waiting_sets} />
                             <div className="mt-auto flex flex-wrap gap-2 pt-1">
                                 {ready.free > 0 && !open && redeemButton}
                                 <Button variant="outline" className="h-10" onClick={() => setTab("buy")}>{tr("See details", "पूरी जानकारी")}</Button>
                             </div>
                         </Card>
-                        {thailand && <ThailandSummary data={thailand} onOpen={() => setTab("thailand")} />}
                     </div>
                     {activity.length > 0 && (
                         <Card title={tr("Latest activity", "हाल की गतिविधि")} action={<button type="button" className="text-sm font-semibold text-orange-700 hover:underline" onClick={() => { setPart("activity"); setTab("invoices"); }}>{tr("See all", "सभी देखें")}</button>}>
@@ -389,32 +388,9 @@ export function BuyMoreView({ schemeId, data, thailand, canAddThailand, rules, r
                         </section>
                     )}
 
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <Card className="space-y-4">
-                            <div>
-                                <h2 className="text-base font-bold text-slate-900">{tr("Premium mix 7 + 1", "प्रीमियम मिक्स 7 + 1")}</h2>
-                                <p className="mt-1 text-sm text-slate-600">{tr("Buy 4 Velora, 1 Doble, 1 Signature and 1 Emporio, get 1 FOC 2-row Amaze set. A costlier set can fill a cheaper place.", "4 Velora, 1 Doble, 1 Signature और 1 Emporio खरीदें, 1 FOC 2-रो Amaze सेट पाएँ। महँगा सेट सस्ते की जगह गिना जा सकता है।")}</p>
-                            </div>
-                            {ready.mixes > 0 ? <ReadyCount n={ready.mixes} /> : (
-                                <>
-                                    {e.offer2.map(r => <ProgressRow key={r.kind} label={SET_LABEL[r.kind]} have={r.have} need={r.need} />)}
-                                    <p className="text-sm font-semibold text-orange-700">{tr("Still needed: ", "अभी चाहिए: ")}{missing}</p>
-                                </>
-                            )}
-                        </Card>
-                        <Card className="space-y-4">
-                            <div>
-                                <h2 className="text-base font-bold text-slate-900">{tr("Any 12 + 1", "कोई भी 12 + 1")}</h2>
-                                <p className="mt-1 text-sm text-slate-600">{tr("Buy any 12 seat cover sets, get 1 FOC 2-row Amaze set.", "कोई भी 12 सीट कवर सेट खरीदें, 1 FOC 2-रो Amaze सेट पाएँ।")}{ready.mixes > 0 && ` ${tr(`${ready.left} sets left after the 7 + 1.`, `7 + 1 के बाद ${ready.left} सेट बचे।`)}`}</p>
-                            </div>
-                            {ready.twelve > 0 && <ReadyCount n={ready.twelve} />}
-                            <ProgressRow label={ready.twelve > 0 ? tr("Towards the next", "अगले के लिए") : tr("Sets", "सेट")} have={carried} need={12} />
-                            {ready.free === 0 && <p className="text-sm font-semibold text-orange-700">{tr(`${12 - carried} more sets needed`, `${12 - carried} सेट और चाहिए`)}</p>}
-                        </Card>
-                    </div>
+                    <HowCounted available={data.available} e={e} />
                 </TabsContent>
 
-                {(thailand || canAddThailand) && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={schemeId} data={thailand ?? NO_THAILAND} buyMore={data} canAdd={canAddThailand} reload={reload} /></TabsContent>}
 
                 <TabsContent value="invoices" className="mt-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -492,5 +468,94 @@ export function BuyMoreView({ schemeId, data, thailand, canAddThailand, rules, r
                 </DialogContent>
             </Dialog>
         </>
+    );
+}
+
+/* ---- How the sets are counted (16 Dec 2026): the store sees each step, not only the result. ---- */
+
+const KIND_TONE: Record<string, string> = { velora: "bg-sky-500", doble: "bg-violet-500", signature: "bg-amber-500", emporio: "bg-rose-500" };
+
+/** The overview's short version: where the free sets come from and where the store's sets went. */
+function CountedLines({ e, waiting }: { e: StoreBuyMore["eligibility"]; waiting: number }) {
+    const { tr } = useLanguage();
+    const s = e.split;
+    const towards = s.left - s.twelve * 12;
+    const rows: [string, string][] = [
+        [tr("Sets available", "उपलब्ध सेट"), `${e.total}`],
+        ...(s.mixes ? [[tr("Used in premium mix 7 + 1", "प्रीमियम मिक्स 7 + 1 में लगे"), `${s.mixes * 7} → ${s.mixes} FOC`] as [string, string]] : []),
+        ...(s.twelve ? [[tr("Used in any 12 + 1", "कोई भी 12 + 1 में लगे"), `${s.twelve * 12} → ${s.twelve} FOC`] as [string, string]] : []),
+        [tr("Towards the next 12 + 1", "अगले 12 + 1 की ओर"), `${towards} / 12`],
+        ...(waiting ? [[tr("Waiting for approval", "मंज़ूरी बाकी"), `${waiting}`] as [string, string]] : []),
+    ];
+    return (
+        <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
+            {rows.map(([k, v]) => <div key={k} className="flex items-center justify-between gap-3 px-3 py-2"><dt className="text-slate-600">{k}</dt><dd className="font-bold tabular-nums text-slate-900">{v}</dd></div>)}
+        </dl>
+    );
+}
+
+/** The Buy More tab: step 1 the premium mix, place by place; step 2 any 12 from what is left; then what the store gets. */
+function HowCounted({ available, e }: { available: StoreBuyMore["available"]; e: StoreBuyMore["eligibility"] }) {
+    const { tr } = useLanguage();
+    const s = e.split;
+    const mixes = s.mixes;
+    const places = mixPlaces(available, Math.max(1, mixes));
+    const towards = s.left - s.twelve * 12;
+    const slot = (kind: string | null, key: string) => kind
+        ? <span key={key} className={cn("flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold text-white", KIND_TONE[kind])}>{SET_LABEL[kind as keyof typeof SET_LABEL][0]}</span>
+        : <span key={key} className="h-7 w-7 rounded-md border-2 border-dashed border-slate-300" />;
+    return (
+        <Card className="space-y-5">
+            <h2 className="text-base font-bold text-slate-900">{tr("How your sets are counted", "आपके सेट कैसे गिने जाते हैं")}</h2>
+
+            <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                        <p className="text-xs font-bold uppercase tracking-wide text-orange-600">{tr("Step 1", "पहला कदम")}</p>
+                        <h3 className="text-base font-bold text-slate-900">{tr("Premium mix 7 + 1", "प्रीमियम मिक्स 7 + 1")}</h3>
+                        <p className="text-sm text-slate-600">{tr("4 Velora + 1 Doble + 1 Signature + 1 Emporio = 1 FOC set. A costlier set can take a cheaper place.", "4 Velora + 1 Doble + 1 Signature + 1 Emporio = 1 FOC सेट। महँगा सेट सस्ते की जगह ले सकता है।")}</p>
+                    </div>
+                    {mixes > 0
+                        ? <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-bold text-emerald-800">{tr(`${mixes} mix${mixes > 1 ? "es" : ""} → ${mixes} FOC`, `${mixes} मिक्स → ${mixes} FOC`)}</span>
+                        : <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">{tr("Not complete yet", "अभी पूरा नहीं")}</span>}
+                </div>
+                <ul className="space-y-2.5">
+                    {places.map(p => {
+                        const filled = p.by.reduce((n, b) => n + b.count, 0);
+                        const kinds = p.by.flatMap(b => Array.from({ length: b.count }, () => b.kind as string));
+                        const others = p.by.filter(b => b.kind !== p.place);
+                        return (
+                            <li key={p.place} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                                <span className="w-24 shrink-0 text-sm font-semibold text-slate-800">{SET_LABEL[p.place]}</span>
+                                <span className="flex flex-wrap gap-1">{p.need <= 16 ? Array.from({ length: p.need }, (_, i) => slot(kinds[i] ?? null, `${p.place}${i}`)) : <span className="text-sm text-slate-700">{filled} / {p.need}</span>}</span>
+                                <span className={cn("ml-auto text-sm font-bold tabular-nums", filled >= p.need ? "text-emerald-700" : "text-orange-700")}>
+                                    {filled >= p.need ? `${filled} / ${p.need}` : tr(`${p.need - filled} more`, `${p.need - filled} और`)}
+                                </span>
+                                {others.length > 0 && <p className="w-full pl-[108px] text-xs text-slate-500">{others.map(b => tr(`${b.count} ${SET_LABEL[b.kind]} counted here`, `${b.count} ${SET_LABEL[b.kind]} यहाँ गिने गए`)).join(" · ")}</p>}
+                            </li>
+                        );
+                    })}
+                </ul>
+                {available.other > 0 && <p className="text-xs text-slate-500">{tr(`${available.other} "Any other" sets don't fit the mix; they count in step 2.`, `${available.other} "कोई और" सेट मिक्स में नहीं गिने जाते; वे दूसरे कदम में गिने जाते हैं।`)}</p>}
+            </section>
+
+            <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                        <p className="text-xs font-bold uppercase tracking-wide text-orange-600">{tr("Step 2", "दूसरा कदम")}</p>
+                        <h3 className="text-base font-bold text-slate-900">{tr("Any 12 + 1, from the sets left", "कोई भी 12 + 1, बचे सेट से")}</h3>
+                        <p className="text-sm text-slate-600">{tr(`Sets left after step 1: ${s.left}. Every 12 of any series = 1 FOC set.`, `पहले कदम के बाद बचे सेट: ${s.left}। हर 12 सेट = 1 FOC सेट।`)}</p>
+                    </div>
+                    {s.twelve > 0 && <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-bold text-emerald-800">{`${s.twelve * 12} → ${s.twelve} FOC`}</span>}
+                </div>
+                <ProgressRow label={tr("Towards the next 12 + 1", "अगले 12 + 1 की ओर")} have={towards} need={12} />
+                <p className="text-sm font-semibold text-orange-700">{tr(`${12 - towards} more sets for the next FOC set`, `अगले FOC सेट के लिए ${12 - towards} सेट और`)}</p>
+            </section>
+
+            <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-4 py-3 text-white">
+                <p className="text-sm text-slate-300">{tr("FOC sets ready now", "अभी तैयार FOC सेट")}</p>
+                <p className="text-lg font-bold tabular-nums">{s.free}{(s.mixes && s.twelve) ? <span className="ml-2 text-sm font-medium text-slate-300">({s.mixes} + {s.twelve})</span> : null}</p>
+            </section>
+        </Card>
     );
 }
