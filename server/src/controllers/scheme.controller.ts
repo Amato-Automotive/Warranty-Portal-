@@ -12,6 +12,8 @@ import {
 import { correctEntry, type EntryEdit } from '../services/schemeCorrection.js';
 import { THAILAND, BUY_MORE_ONLY, offerDateProblem, readThailandSets, thailandQualifications, amazeFor, COVERS_PER_QUALIFICATION, thailandStanding, thailandClaimProblem, thailandApprovalProblem, type ThailandClaim, type ThailandSets, type Track } from '../services/thailandScheme.js';
 import { buySold, foc, mergeSold, oldSplit, sellSold, thailandSold, valueSplit } from '../services/programReport.js';
+import { lineOfScheme } from '../services/distributorLines.js';
+import { storesSupplying } from '../services/distributorScope.js';
 import {
     readSettings, settingsProblems, stepProblems, readSteps, periodsOf, targetResult, planTargetImport,
     stepsFor, growthTarget, windowPeriods, basisRange, averagePerMonth, pointsByProduct, roundPoints, tierOf,
@@ -889,7 +891,8 @@ async function myDistributor(req: Request) {
 /**
  * A distributor's stores on one option. On Option 2, those the admin has switched
  * on for it; on Option 1, every store whose seat covers it supplies, for Thailand invoices only
- * (14 Dec 2026): the admin's switches are for Buy More stores.
+ * (14 Dec 2026): the admin's switches are for Buy More stores. Either way only
+ * stores whose seat covers it supplies (16 Dec 2026).
  */
 async function distributorStores(scheme: Scheme, distributorId: string, option: 'buy_more' | 'sell_more' = 'buy_more') {
     const [rows]: any = await db.execute(
@@ -901,7 +904,14 @@ async function distributorStores(scheme: Scheme, distributorId: string, option: 
           WHERE fd.distributor_id = ?${option === 'buy_more' ? '' : ' AND fd.supplies_sam = 1'} ORDER BY vd.store_name`,
         [scheme.id, distributorId]
     );
-    return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === option)
+    /*
+     * 16 Dec 2026: only stores whose line of this scheme it supplies (Buy More
+     * too: seat covers only). A scheme with no line set shows no store at all.
+     */
+    const line = lineOfScheme(scheme, isSellMore(scheme.id));
+    if (!line) return [];
+    const supplies = await storesSupplying(distributorId, line);
+    return rows.filter((r: any) => optionOf(json<any>(r.terms, {})) === option && supplies.has(String(r.store_id)))
         .map((r: any) => ({ store_id: String(r.store_id), store_name: String(r.store_name ?? '').trim(), store_code: r.store_code ?? null, city: r.city ?? null, state: r.state ?? null }));
 }
 
