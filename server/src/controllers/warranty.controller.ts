@@ -1364,6 +1364,58 @@ export class WarrantyController {
         }
       });
 
+      /*
+       * A store answering "UID does not match the MRP sticker" corrects the
+       * UID. The UPDATE used to leave the uid column alone and put the new
+       * number only in product_details, so the card kept showing the rejected
+       * UID and search found the warranty under a number it did not display.
+       *
+       * The new UID gets the same checks a fresh registration does, and the
+       * row's own uid moves with it.
+       */
+      let finalUid: string = warranty.uid;
+      let isCustomerAddedUid = false;
+      if (warranty.product_type === 'seat-cover') {
+        const typedUid = String(warrantyData.productDetails?.uid ?? '').trim();
+        if (typedUid && typedUid !== warranty.uid) {
+          let candidate = typedUid;
+          if (matchFallbackUidSequence(candidate, warrantyData.customerPhone, FALLBACK_UID_YEAR) !== null) {
+            const resolved = await resolveFallbackUid(candidate, warrantyData.customerPhone, FALLBACK_UID_YEAR);
+            if (!resolved) {
+              return res.status(400).json({
+                error: 'This mobile number has no remaining warranty submissions allowed. Please contact admin to raise the limit.'
+              });
+            }
+            candidate = resolved.uid;
+            isCustomerAddedUid = true;
+          } else {
+            const [uidRows]: any = await db.execute(
+              'SELECT is_used FROM pre_generated_uids WHERE uid = ?',
+              [candidate]
+            );
+            if (uidRows.length === 0) {
+              return res.status(400).json({
+                error: 'Invalid UID. This UID does not exist in our system. Please check the UID on the MRP sticker.'
+              });
+            }
+            if (uidRows[0].is_used) {
+              return res.status(400).json({ error: 'This UID has already been used for another warranty registration.' });
+            }
+          }
+          const [taken]: any = await db.execute(
+            'SELECT id FROM warranty_registrations WHERE uid = ? AND id <> ?',
+            [candidate, warranty.id]
+          );
+          if (taken.length > 0) {
+            return res.status(400).json({ error: 'This UID is already registered on another warranty.' });
+          }
+          finalUid = candidate;
+        }
+        // The card, the search and the details always agree on one UID.
+        warrantyData.productDetails.uid = finalUid;
+      }
+      const uidChanged = finalUid !== warranty.uid;
+
       console.log(`[Update Warranty] Post-merge final keys:`, Object.keys(warrantyData.productDetails));
       console.log(`[Update Warranty] Final merged photos:`, JSON.stringify(warrantyData.productDetails.photos));
 
@@ -1405,9 +1457,10 @@ export class WarrantyController {
       }
       const storeId = storeResolution.storeId ?? warranty.vendor_details_id ?? null;
 
-      await db.execute(
+      await withTransaction(async (conn) => {
+      await conn.execute(
         `UPDATE warranty_registrations SET
-         vendor_details_id = ?,
+         uid = ?, vendor_details_id = ?,
          product_type = ?, customer_name = ?, customer_email = ?, customer_phone = ?,
          customer_address = ?, registration_number = ?, car_make = ?, car_model = ?, car_year = ?,
          car_colour = ?, purchase_date = ?, installer_name = ?,
@@ -1416,6 +1469,7 @@ export class WarrantyController {
          status = ?, rejection_reason = ${clearRejectionReason ? 'NULL' : 'rejection_reason'}
          WHERE id = ?`,
         [
+          finalUid,
           storeId,
           warrantyData.productType,
           warrantyData.customerName,
@@ -1439,6 +1493,28 @@ export class WarrantyController {
           warrantyRecordId
         ]
       );
+
+      // Keep the warranty's history and message trail on it under its new UID.
+      if (uidChanged) {
+        await conn.execute(
+          "UPDATE admin_activity_log SET target_id = ? WHERE target_id = ? AND target_type = 'WARRANTY'",
+          [finalUid, warranty.uid]
+        );
+        await conn.execute(
+          'UPDATE message_logs SET reference_id = ? WHERE reference_id = ?',
+          [finalUid, warranty.uid]
+        );
+      }
+      });
+
+      // Like a fresh registration: a customer-added UID needs a stock row for
+      // approval to mark used.
+      if (isCustomerAddedUid) {
+        await db.execute(
+          'INSERT INTO pre_generated_uids (uid, is_used, source) VALUES (?, FALSE, ?) ON DUPLICATE KEY UPDATE source = source',
+          [finalUid, 'customer_added']
+        );
+      }
 
       /*
        * Record a resubmission, so the rejection and the fix read as one chain.
@@ -1471,6 +1547,7 @@ export class WarrantyController {
               installer_contact: warrantyData.installerContact,
               warranty_type: warrantyData.warrantyType,
               product_details: warrantyData.productDetails,
+              uid: finalUid,
             },
             warranty.product_type
           );
@@ -1483,8 +1560,8 @@ export class WarrantyController {
             adminEmail: req.user?.email || undefined,
             actionType: 'WARRANTY_RESUBMITTED',
             targetType: 'WARRANTY',
-            targetId: warranty.uid,
-            targetName: `${warranty.customer_name} (${warranty.uid})`,
+            targetId: finalUid,
+            targetName: `${warranty.customer_name} (${finalUid})`,
             details: {
               summary: summariseChanges(changes, who),
               rejectionReason: warranty.rejection_reason || null,
@@ -1501,7 +1578,7 @@ export class WarrantyController {
       }
 
       // --- Notifications ---
-      const warrantyUid = warranty.uid;
+      const warrantyUid = finalUid;
 
       // 1. Notify the Customer (Owner)
       try {
