@@ -3,6 +3,9 @@ import { eligibility as standing } from "../../../server/src/services/sellMoreEa
 
 /** Sell More Earn More: this one scheme is hardcoded (see the server's services/sellMoreEarnMore.ts). */
 export const SELL_MORE_SCHEME_ID = "22dc9530-8c7e-4438-9230-4f7aa31d3e3d";
+/** The programme's three schemes, each its own card and page for admin, stores and distributors (16 Dec 2026). */
+export type ProgramPart = "option1" | "option2" | "thailand";
+export const PART_TITLE: Record<ProgramPart, string> = { option1: "Sell More Earn More", option2: "Buy More Get More", thailand: "Thailand Trip 2027" };
 
 export interface MonthReward { status: "requested" | "sent"; note: string | null; requested_at: string; sent_at: string | null; sets?: number }
 export interface RewardSlab { slab: number; points: number; to_next: number; sets: number; label: string; text: string }
@@ -104,7 +107,7 @@ export interface FocSource { approved: number; waiting: number; ready: number; t
  * places: a waiting Buy More request's sets are still in split.free, and an
  * approved Thailand reward counts what head office approved, not the rule's most.
  */
-export function focTotals(b: { eligibility: { split: { free: number } } } & Pick<StoreBuyMore, "rewards" | "claims">, t?: Pick<StoreThailand, "amaze_left" | "claims"> | null) {
+export function focTotals(b: { eligibility: { split: { free: number } } } & Pick<StoreBuyMore, "rewards" | "claims">, t?: { amaze_left: number; claims: Pick<ThailandReward, "status" | "amaze">[] } | null) {
     const source = (approved: number, waiting: number, ready: number): FocSource => ({ approved, waiting, ready, total: approved + waiting + ready });
     const free = b.eligibility.split.free;
     const asked = Math.min(free, b.claims.filter(c => c.status === "requested").reduce((n, c) => { const p = pickOf(c); return n + p.offer1 + p.offer2; }, 0));
@@ -118,6 +121,8 @@ export interface AdminBuyMoreStore {
     store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; brand: string;
     opted_at: string; approved: Sets; used: Sets; available: Sets; eligibility: BuyEligibility; rewards: number; waiting_sets: number; requests: number;
     distributors?: string[]; distributor_list?: { id: string; name: string }[];
+    /** Its Thailand FOC Amaze sets, given through Buy More (16 Dec 2026); null with no Thailand invoice. Missing from an older server. */
+    thailand?: { amaze_left: number; claims: Pick<ThailandReward, "status" | "amaze">[] } | null;
 }
 export interface AdminBuyMoreDistributor {
     id: string; name: string; city: string | null; stores: number; shown: number; can_add: boolean;

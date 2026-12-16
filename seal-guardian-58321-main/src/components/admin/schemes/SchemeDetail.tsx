@@ -12,9 +12,10 @@ import { AddEntryDialog } from "./AddEntryDialog";
 import { CorrectEntryDialog } from "./CorrectEntryDialog";
 import { ImportDialog } from "./ImportDialog";
 import { SellThroughTab } from "./SellThroughTab";
+import { SchemeDistributors } from "./SchemeDistributors";
 import { TargetsTab } from "./TargetsTab";
 import { SellMoreProgram } from "./SellMoreProgram";
-import { SELL_MORE_SCHEME_ID } from "@/lib/sellMore";
+import { PART_TITLE, SELL_MORE_SCHEME_ID, type ProgramPart } from "@/lib/sellMore";
 import { SchemeOverview } from "./SchemeOverview";
 import { ReviewQueue, type InvoiceOut } from "./ReviewQueue";
 import { type AdminEntry as Entry, type AdminDetail as Detail, stateKey, stateLabel, istDay } from "./adminTypes";
@@ -66,14 +67,16 @@ const monthLabel = (key: string) => new Date(`${key}-01T00:00:00Z`).toLocaleDate
 
 const when = (d: string) => new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = false, version = 0 }: {
-    id: string; onBack: () => void; onEdit: (s: Scheme) => void; onChanged: () => void; startOnReview?: boolean;
+export function SchemeDetail({ id, part, onBack, onEdit, onChanged, startOnReview = false, version = 0 }: {
+    id: string; part?: ProgramPart; onBack: () => void; onEdit: (s: Scheme, part?: ProgramPart) => void; onChanged: () => void; startOnReview?: boolean;
     /* Goes up each time the scheme is saved from the edit form, so the page (and the next Edit) reads the saved scheme. */
     version?: number;
 }) {
     const { toast } = useToast();
+    /* Which of the programme's schemes is open (16 Dec 2026); the overview is the programme itself. */
+    const [shownPart, setShownPart] = useState<ProgramPart | "overview">(part ?? "overview");
     const [data, setData] = useState<Detail | null>(null);
-    const [tab, setTab] = useState<"overview" | "entries" | "leaderboard" | "participants" | "adjustments" | "sellthrough">(startOnReview ? "entries" : "overview");
+    const [tab, setTab] = useState<"overview" | "entries" | "leaderboard" | "participants" | "adjustments" | "sellthrough" | "distributors">(startOnReview ? "entries" : "overview");
     const [entryFilter, setEntryFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
     const [busy, setBusy] = useState<string | null>(null);
     const [scoreEdit, setScoreEdit] = useState<Record<string, string>>({});
@@ -86,7 +89,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
     const [correcting, setCorrecting] = useState<Entry | null>(null);
     const [importOpen, setImportOpen] = useState(false);
     const [reloadKey, setReloadKey] = useState(0);
-    const [ef, setEf] = useState({ q: "", store: "all", state: "all", from: "", to: "", minPts: "", maxPts: "", product: "all" });
+    const [ef, setEf] = useState({ q: "", store: "all", state: "all", from: "", to: "", minPts: "", maxPts: "", product: "all", by: "all" });
     /* The entries list by day (all stores together) or by store, each store's days inside it. */
     const [groupBy, setGroupBy] = useState<"day" | "store">("day");
     const [openStores, setOpenStores] = useState<Set<string>>(new Set());
@@ -140,8 +143,16 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
         if (ef.minPts !== "" && e.score < Number(ef.minPts)) return false;
         if (ef.maxPts !== "" && e.score > Number(ef.maxPts)) return false;
         if (ef.product !== "all" && !(e.lines ?? []).some(l => l.product_id === ef.product)) return false;
+        /* Who added it (16 Dec 2026): the store, any distributor, one distributor, or head office. */
+        if (ef.by !== "all") {
+            const by = e.source === "admin" || e.source === "import" ? "admin" : e.added_by ? `d:${e.added_by}` : "store";
+            if (ef.by === "distributor" ? !by.startsWith("d:") : by !== ef.by) return false;
+        }
         return true;
     }), [data, entryFilter, ef]);
+
+    /* The distributors that added entries, for the "Added by" filter. */
+    const addedBy = useMemo(() => [...new Set((data?.entries ?? []).map(e => e.added_by).filter((n): n is string => Boolean(n)))].sort(), [data]);
 
     /* Every month any store has points in, for the month columns. */
     const boardMonths = useMemo(() => [...new Set((data?.leaderboard ?? []).flatMap(r => r.months.map(m => m.month)))].sort(), [data]);
@@ -377,6 +388,9 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
 
     /* A scheme run by targets has no entries to review: its page is the targets grid. */
     const byTargets = s.settings?.run === "targets";
+    /* The Sell More programme (16 Dec 2026): entries, Excel import and copy don't apply; one of its schemes can't end alone. */
+    const program = s.id === SELL_MORE_SCHEME_ID;
+    const onePart = program && shownPart !== "overview";
 
     return (
         <div className="space-y-5">
@@ -385,17 +399,17 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
             </button>
             <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center gap-4">
                 <div className="h-20 w-16 shrink-0 rounded-lg overflow-hidden bg-slate-100 hidden sm:block">
-                    {s.banner_url ? <img src={s.banner_url} alt="" className="h-full w-full object-cover object-top" />
+                    {(s.id === SELL_MORE_SCHEME_ID ? partBanner(s, shownPart) : s.banner_url) ? <img src={(s.id === SELL_MORE_SCHEME_ID ? partBanner(s, shownPart) : s.banner_url)!} alt="" className="h-full w-full object-cover object-top" />
                         : <div className="h-full w-full flex items-center justify-center bg-orange-50"><Gift className="h-6 w-6 text-orange-300" /></div>}
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-xl font-bold text-slate-900 truncate">{s.title}</h2>
+                        <h2 className="text-xl font-bold text-slate-900 truncate">{s.id === SELL_MORE_SCHEME_ID && shownPart !== "overview" ? PART_TITLE[shownPart] : s.title}</h2>
                         <span className={cn("rounded-full border px-2.5 py-0.5 text-xs font-semibold", STATE_META[s.state].tone)}>{STATE_META[s.state].label}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-sm text-slate-500">
                         <span>{CATEGORY_LABEL[s.category]}</span>
-                        <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{s.windows.length === 1 ? formatWindow(s.windows[0]) : `${s.windows.length} windows · ${formatWindow(s.windows[0])} …`}</span>
+                        {onePart && shownPart === "thailand" ? <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />Bills dated 24 Nov 2026</span> : <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{s.windows.length === 1 ? formatWindow(s.windows[0]) : `${s.windows.length} windows · ${formatWindow(s.windows[0])} …`}</span>}
                         {s.open_window ? <span className="font-medium text-emerald-700">Open now, until {formatWindow(s.open_window).split(" → ")[1]}</span>
                             : s.next_window ? <span className="text-sky-700">Next opens {formatWindow(s.next_window).split(" → ")[0]}</span> : null}
                         {rewardSummary(s.rewards) && <span className="text-slate-600">{rewardSummary(s.rewards)}</span>}
@@ -406,23 +420,23 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                         onClick={() => { setRefreshing(true); setReloadKey(k => k + 1); load().finally(() => setRefreshing(false)); }}>
                         <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
                     </Button>
-                    {!byTargets && <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}><FilePlus2 className="h-4 w-4 mr-1" /> Add entry</Button>}
-                    {products.length > 0 && !byTargets && (
+                    {!byTargets && !program && <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}><FilePlus2 className="h-4 w-4 mr-1" /> Add entry</Button>}
+                    {products.length > 0 && !byTargets && !program && (
                         <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}><FileSpreadsheet className="h-4 w-4 mr-1" /> Import Excel</Button>
                     )}
-                    <Button variant="outline" size="sm" onClick={() => onEdit(s)}><Pencil className="h-4 w-4 mr-1" /> Edit</Button>
-                    <Button variant="outline" size="sm" disabled={busy === "copy"} onClick={() => act("copy", () => api.post(`/schemes/admin/${s.id}/copy`), "Copied as a new draft")}>
+                    <Button variant="outline" size="sm" onClick={() => onEdit(s, onePart ? shownPart as ProgramPart : undefined)}><Pencil className="h-4 w-4 mr-1" /> Edit</Button>
+                    {!program && <Button variant="outline" size="sm" disabled={busy === "copy"} onClick={() => act("copy", () => api.post(`/schemes/admin/${s.id}/copy`), "Copied as a new draft")}>
                         <CopyIcon className="h-4 w-4 mr-1" /> Copy
-                    </Button>
+                    </Button>}
                     {s.status === "draft" && (
                         <Button size="sm" className="bg-orange-500 hover:bg-orange-600" disabled={busy === "publish"}
                             onClick={() => act("publish", () => api.post(`/schemes/admin/${s.id}/publish`), "Scheme published")}>
                             <Send className="h-4 w-4 mr-1" /> Publish
                         </Button>
                     )}
-                    {s.status === "published" && (confirmEnd ? (
+                    {s.status === "published" && !onePart && (confirmEnd ? (
                         <span className="flex items-center gap-1.5 text-xs text-slate-600">
-                            End it now?
+                            {program ? "End all three schemes now?" : "End it now?"}
                             <Button size="sm" variant="destructive" disabled={busy === "end"} onClick={() => { setConfirmEnd(false); act("end", () => api.post(`/schemes/admin/${s.id}/end`), "Scheme ended"); }}>Yes, end</Button>
                             <Button size="sm" variant="ghost" onClick={() => setConfirmEnd(false)}>No</Button>
                         </span>
@@ -432,7 +446,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                 </div>
             </div>
 
-            {s.id === SELL_MORE_SCHEME_ID ? <SellMoreProgram schemeId={s.id} refreshKey={reloadKey} /> : byTargets ? <TargetsTab scheme={s} refreshKey={reloadKey} onEditDetails={() => onEdit(s)} onChanged={() => { load(); onChanged(); }} /> : <>
+            {s.id === SELL_MORE_SCHEME_ID ? <SellMoreProgram schemeId={s.id} refreshKey={reloadKey} tab={shownPart} onTab={setShownPart} /> : byTargets ? <TargetsTab scheme={s} refreshKey={reloadKey} onEditDetails={() => onEdit(s)} onChanged={() => { load(); onChanged(); }} /> : <>
             <div className="flex gap-1 overflow-x-auto border-b border-slate-200">
                 {([
                     ["overview", "Overview"],
@@ -441,6 +455,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                     ["participants", `Stores (${data.participants.length})`],
                     ...(products.length ? [["sellthrough", "Sell-through"]] : []),
                     ["adjustments", "Adjustments"],
+                    ["distributors", "Distributors"],
                 ] as [typeof tab, string][]).map(([k, l]) => (
                     <button key={k} type="button" onClick={() => setTab(k)}
                         className={cn("px-3 py-2.5 text-sm font-medium border-b-2 -mb-px whitespace-nowrap flex items-center gap-1.5",
@@ -482,7 +497,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                     </div>
                     <FilterBar q={ef.q} onQ={q => setEf(f => ({ ...f, q }))} placeholder="Search city, invoice number, anything typed…"
                         shown={entries.length} total={data.entries.filter(e => entryFilter === "all" || e.status === entryFilter).length}
-                        active={JSON.stringify(ef) !== JSON.stringify({ q: "", store: "all", state: "all", from: "", to: "", minPts: "", maxPts: "", product: "all" })} onClear={() => setEf({ q: "", store: "all", state: "all", from: "", to: "", minPts: "", maxPts: "", product: "all" })}>
+                        active={JSON.stringify(ef) !== JSON.stringify({ q: "", store: "all", state: "all", from: "", to: "", minPts: "", maxPts: "", product: "all", by: "all" })} onClear={() => setEf({ q: "", store: "all", state: "all", from: "", to: "", minPts: "", maxPts: "", product: "all", by: "all" })}>
                         <Combobox options={storeOptions} value={ef.store} onChange={v => setEf(f => ({ ...f, store: v || "all" }))}
                             placeholder="All stores" searchPlaceholder="Type a store or city…" emptyMessage="No store matches."
                             className="h-9 w-[240px] font-normal text-sm" />
@@ -512,6 +527,18 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
                                 <SelectContent>
                                     <SelectItem value="all">Any product</SelectItem>
                                     {products.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        )}
+                        {addedBy.length > 0 && (
+                            <Select value={ef.by} onValueChange={v => setEf(f => ({ ...f, by: v }))}>
+                                <SelectTrigger className="h-9 w-[220px]" aria-label="Added by"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">Added by anyone</SelectItem>
+                                    <SelectItem value="store">Added by the store</SelectItem>
+                                    <SelectItem value="distributor">Added by any distributor</SelectItem>
+                                    {addedBy.map(n => <SelectItem key={n} value={`d:${n}`}>{n}</SelectItem>)}
+                                    <SelectItem value="admin">Added by head office</SelectItem>
                                 </SelectContent>
                             </Select>
                         )}
@@ -775,6 +802,7 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
             )}
 
             {tab === "sellthrough" && <SellThroughTab schemeId={s.id} refreshKey={reloadKey} />}
+            {tab === "distributors" && <SchemeDistributors schemeId={s.id} refreshKey={reloadKey} onShowAdded={name => { setEf(f => ({ ...f, by: `d:${name}` })); setEntryFilter("all"); setTab("entries"); }} />}
 
             {tab === "adjustments" && (
                 <div className="space-y-3">
@@ -823,4 +851,13 @@ export function SchemeDetail({ id, onBack, onEdit, onChanged, startOnReview = fa
             )}
         </div>
     );
+}
+
+/** The poster of the programme's open scheme: its own, else the programme's; Thailand only its own. */
+function partBanner(s: Scheme, part: ProgramPart | "overview"): string | null {
+    const b = s.settings?.option_banners ?? {};
+    if (part === "option1") return b.option1 || s.banner_url || null;
+    if (part === "option2") return b.option2 || s.banner_url || null;
+    if (part === "thailand") return b.thailand || null;
+    return s.banner_url || null;
 }

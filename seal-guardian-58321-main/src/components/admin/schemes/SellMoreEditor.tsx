@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { PART_TITLE, type ProgramPart } from "@/lib/sellMore";
 import { useEffect, useState } from "react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -56,9 +58,12 @@ function BannerBox({ label, url, onChange, onBusy }: { label: string; url: strin
     );
 }
 
-export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
+export function SellMoreEditor({ open, scheme, onClose, onSaved, part }: {
     open: boolean; scheme: Scheme | null; onClose: () => void; onSaved: (s: Scheme) => void;
+    /* Opened from one scheme's page (16 Dec 2026): only that scheme's settings; none = the whole programme. */
+    part?: ProgramPart;
 }) {
+    const all = !part;
     const { toast } = useToast();
     const [summary, setSummary] = useState("");
     const [terms, setTerms] = useState("");
@@ -120,23 +125,27 @@ export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
         <Dialog open={open} onOpenChange={o => { if (!o && !saving) onClose(); }}>
             <DialogContent className="max-h-[94vh] max-w-3xl overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle className="text-2xl">{scheme.title}</DialogTitle>
+                    <DialogTitle className="text-2xl">{part ? PART_TITLE[part] : scheme.title}</DialogTitle>
                     <DialogDescription>{formatDay(scheme.starts_on)} to {formatDay(scheme.ends_on)}. Points come from every warranty registered, unless it is rejected.</DialogDescription>
                 </DialogHeader>
 
                 <div className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                        <BannerBox label="Program banner" url={banner} onChange={setBanner} onBusy={busy} />
-                        <BannerBox label="Option 1 banner" url={option1} onChange={setOption1} onBusy={busy} />
-                        <BannerBox label="Option 2 banner" url={option2} onChange={setOption2} onBusy={busy} />
-                        <BannerBox label="Thailand banner" url={thailand} onChange={setThailand} onBusy={busy} />
+                    <div className={cn("grid gap-3", all ? "sm:grid-cols-2 lg:grid-cols-4" : "max-w-xs")}>
+                        {all && <BannerBox label="Program banner" url={banner} onChange={setBanner} onBusy={busy} />}
+                        {(all || part === "option1") && <BannerBox label="Sell More Earn More banner" url={option1} onChange={setOption1} onBusy={busy} />}
+                        {(all || part === "option2") && <BannerBox label="Buy More Get More banner" url={option2} onChange={setOption2} onBusy={busy} />}
+                        {(all || part === "thailand") && <BannerBox label="Thailand Trip 2027 banner" url={thailand} onChange={setThailand} onBusy={busy} />}
                     </div>
+                    {all && <>
                     <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-900">Description</span>
                         <Input value={summary} onChange={e => setSummary(e.target.value)} maxLength={500} className="h-11" /></label>
                     <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-900">More terms</span>
                         <Textarea value={terms} onChange={e => setTerms(e.target.value)} rows={3} />
                         <span className="block text-xs text-slate-500">Shown below the poster's terms when a store chooses its option.</span></label>
+                    </>}
                 </div>
+
+                {(all || part === "option1") && <>
 
                 <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
                     {products === null
@@ -181,6 +190,7 @@ export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
                 </section>
 
                 <StoreTargetsEditor schemeId={scheme.id} open={open} edits={targets} onEdits={setTargets} />
+                </>}
 
                 <DialogFooter className="gap-2">
                     <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>

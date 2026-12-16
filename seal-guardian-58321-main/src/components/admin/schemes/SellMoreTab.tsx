@@ -202,7 +202,7 @@ export function SellMoreTab({ schemeId, refreshKey }: { schemeId: string; refres
             </div>
 
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-4 [&>div]:bg-white [&>div]:px-4 [&>div]:py-3">
-                <div><p className="text-xs text-slate-500">Opted Option 1</p><p className="text-2xl font-bold tabular-nums">{d.stores.length}</p></div>
+                <div><p className="text-xs text-slate-500">Stores on Sell More</p><p className="text-2xl font-bold tabular-nums">{d.stores.length}</p></div>
                 <div><p className="text-xs text-slate-500">No target set</p><p className={cn("text-2xl font-bold tabular-nums", all.some(m => m.target === null) && "text-amber-700")}>{all.filter(m => m.target === null).length}</p></div>
                 <div><p className="text-xs text-slate-500">Reached target</p><p className="text-2xl font-bold tabular-nums">{all.filter(m => standing(m) === "met").length}</p></div>
                 <div><p className="text-xs text-slate-500">Asked / sent</p><p className="text-2xl font-bold tabular-nums">{all.filter(m => m.reward === "requested").length} / {all.filter(m => m.reward === "sent").length}</p></div>

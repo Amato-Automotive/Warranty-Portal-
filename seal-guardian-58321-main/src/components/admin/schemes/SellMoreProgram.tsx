@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { stampDay, type AssignedOption, type Audience, type AudienceGroup, type ProgramOverview, type ProgramStore } from "@/lib/sellMore";
+import { PART_TITLE, stampDay, type ProgramPart, type AssignedOption, type Audience, type AudienceGroup, type ProgramOverview, type ProgramStore } from "@/lib/sellMore";
 import { SellMoreTab } from "./SellMoreTab";
 import { BuyMoreTab } from "./BuyMoreTab";
 import { ThailandTab } from "./ThailandTab";
@@ -28,23 +28,23 @@ function Overview({ schemeId, refreshKey, go }: { schemeId: string; refreshKey: 
     if (!d) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
 
     const todo: { n: number; label: string; hint?: string; tab: Tab }[] = [
-        { n: d.invoices_waiting, label: "Invoices to review", hint: d.oldest_invoice ? `Oldest from ${stampDay(d.oldest_invoice)}` : undefined, tab: "option2" },
+        { n: d.invoices_waiting, label: "Buy More invoices to review", hint: d.oldest_invoice ? `Oldest from ${stampDay(d.oldest_invoice)}` : undefined, tab: "option2" },
         { n: d.thailand_waiting ?? 0, label: "Thailand invoices to review", hint: d.oldest_thailand ? `Oldest from ${stampDay(d.oldest_thailand)}` : undefined, tab: "thailand" },
-        { n: d.redeem_waiting, label: "Option 2 redeem requests", tab: "option2" },
-        { n: d.reward_waiting, label: "Option 1 reward requests", tab: "option1" },
-        { n: d.no_target, label: `Option 1 stores with no target`, hint: d.month_label, tab: "option1" },
+        { n: d.redeem_waiting, label: "Buy More FOC requests", tab: "option2" },
+        { n: d.reward_waiting, label: "Sell More reward requests", tab: "option1" },
+        { n: d.no_target, label: `Sell More stores with no target`, hint: d.month_label, tab: "option1" },
     ];
     const split: { label: string; n: number; tab?: Tab }[] = [
-        { label: "Option 1: Sell More Earn More", n: d.option1, tab: "option1" },
-        { label: "Option 2: Buy More Get More", n: d.option2, tab: "option2" },
+        { label: PART_TITLE.option1, n: d.option1, tab: "option1" },
+        { label: PART_TITLE.option2, n: d.option2, tab: "option2" },
         { label: "Not chosen yet", n: d.not_chosen.length },
     ];
     const totals: [string, number | string][] = [
-        [`Option 1 category points, ${d.month_label}`, d.month_points.toLocaleString("en-IN")],
-        ["Option 1 rewards sent", d.rewards_sent],
-        ["Option 2 sets approved", d.sets_approved.toLocaleString("en-IN")],
-        ["Option 2 free sets given", d.free_given],
-        [`Option 1 warranties in no series, ${d.month_label}`, d.no_series],
+        [`Sell More category points, ${d.month_label}`, d.month_points.toLocaleString("en-IN")],
+        ["Sell More rewards sent", d.rewards_sent],
+        ["Buy More sets approved", d.sets_approved.toLocaleString("en-IN")],
+        ["Buy More FOC sets given", d.free_given],
+        [`Sell More warranties in no series, ${d.month_label}`, d.no_series],
     ];
 
     return (
@@ -172,8 +172,8 @@ function AudiencePanel({ audience, stores, onSave }: { audience: Audience; store
                                     </select>
                                     <select value={assignment(s.id)} disabled={busy} onChange={e => setAssignment(s.id, e.target.value)} aria-label={`Scheme option for ${s.name}`} className="h-8 rounded-md border border-orange-200 bg-orange-50 px-2 text-xs font-semibold text-orange-800">
                                         <option value="self">Store chooses</option>
-                                        <option value="sell_more" disabled={s.group === "distributors"}>Assign Option 1</option>
-                                        <option value="buy_more">Assign Option 2</option>
+                                        <option value="sell_more" disabled={s.group === "distributors"}>Put on Sell More Earn More</option>
+                                        <option value="buy_more">Put on Buy More Get More</option>
                                     </select>
                                 </div>
                             </li>
@@ -252,28 +252,54 @@ function LiveBar({ schemeId, refreshKey, onChanged }: { schemeId: string; refres
     );
 }
 
-export function SellMoreProgram({ schemeId, refreshKey }: { schemeId: string; refreshKey: number }) {
-    const [tab, setTab] = useState<Tab>("overview");
+/**
+ * One scheme's own bar (16 Dec 2026): whether it is live and how many stores
+ * are on it. The live switch and who is on which scheme are the programme's,
+ * on its overview, because one switch runs all three.
+ */
+function PartBar({ schemeId, part, refreshKey, onSettings, onReport }: { schemeId: string; part: ProgramPart; refreshKey: number; onSettings: () => void; onReport: () => void }) {
+    const [d, setD] = useState<ProgramOverview | null>(null);
+    useEffect(() => { api.get(`/schemes/admin/${schemeId}/program`).then(r => setD(r.data)).catch(() => setD(null)); }, [schemeId, refreshKey]);
+    const stores = !d ? null : part === "option1" ? `${d.option1} stores on it` : part === "option2" ? `${d.option2} stores on it` : `${d.option1 + d.option2} stores can join`;
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                {d && <span className={cn("flex items-center gap-2 font-bold", d.live ? "text-emerald-800" : "text-amber-900")}><span className={cn("h-2.5 w-2.5 rounded-full", d.live ? "bg-emerald-500" : "bg-amber-500")} />{d.live ? "Live" : "Paused"}</span>}
+                {stores && <span className="text-slate-600">{stores}</span>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={onSettings}>Live switch &amp; who is on which scheme</Button>
+                <Button variant="outline" size="sm" className="border-orange-300 font-semibold text-orange-800 hover:bg-orange-50" onClick={onReport}><LayoutList className="mr-1.5 h-4 w-4" />Detailed view</Button>
+            </div>
+        </div>
+    );
+}
+
+/**
+ * The Sell More programme for the admin. Each of its schemes opens on its own
+ * page with only its own work; `overview` is the programme itself: its live
+ * switch, who is on which scheme, and what needs doing across all three.
+ */
+export function SellMoreProgram({ schemeId, refreshKey, tab, onTab: setTab }: { schemeId: string; refreshKey: number; tab: Tab; onTab: (t: Tab) => void }) {
     const [version, setVersion] = useState(0);
     const [report, setReport] = useState(false);
-    return (
+    if (tab === "overview") return (
         <div className="space-y-5">
             <LiveBar schemeId={schemeId} refreshKey={refreshKey} onChanged={() => setVersion(v => v + 1)} />
-            <div className="flex items-end gap-2 border-b border-slate-200">
-            <div className="flex flex-1 gap-1 overflow-x-auto">
-                {([["overview", "Overview"], ["option1", "Option 1: Sell More Earn More"], ["option2", "Option 2: Buy More Get More"], ["thailand", "Thailand Scheme · 24 Nov 2026"]] as const).map(([k, label]) => (
-                    <button key={k} type="button" onClick={() => setTab(k)} aria-pressed={tab === k}
-                        className={cn("whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold", tab === k ? "border-orange-500 text-orange-700" : "border-transparent text-slate-500 hover:text-slate-800")}>
-                        {label}
-                    </button>
-                ))}
-            </div>
-                <Button variant="outline" size="sm" className="mb-1.5 shrink-0 border-orange-300 font-semibold text-orange-800 hover:bg-orange-50" onClick={() => setReport(true)}>
-                    <LayoutList className="mr-1.5 h-4 w-4" />Detailed view
-                </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
+                    {(["option1", "option2", "thailand"] as const).map(k => <Button key={k} variant="outline" size="sm" onClick={() => setTab(k)}>Open {PART_TITLE[k]}</Button>)}
+                </div>
+                <Button variant="outline" size="sm" className="border-orange-300 font-semibold text-orange-800 hover:bg-orange-50" onClick={() => setReport(true)}><LayoutList className="mr-1.5 h-4 w-4" />Detailed view</Button>
             </div>
             <ProgramReport schemeId={schemeId} open={report} onClose={() => setReport(false)} />
-            {tab === "overview" && <Overview schemeId={schemeId} refreshKey={refreshKey + version} go={setTab} />}
+            <Overview schemeId={schemeId} refreshKey={refreshKey + version} go={setTab} />
+        </div>
+    );
+    return (
+        <div className="space-y-5">
+            <PartBar schemeId={schemeId} part={tab} refreshKey={refreshKey} onSettings={() => setTab("overview")} onReport={() => setReport(true)} />
+            <ProgramReport key={tab} schemeId={schemeId} open={report} onClose={() => setReport(false)} only={tab} />
             {tab === "option1" && <SellMoreTab schemeId={schemeId} refreshKey={refreshKey} />}
             {tab === "option2" && <BuyMoreTab schemeId={schemeId} refreshKey={refreshKey} />}
             {tab === "thailand" && <ThailandTab schemeId={schemeId} refreshKey={refreshKey} />}

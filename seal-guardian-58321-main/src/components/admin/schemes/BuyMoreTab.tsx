@@ -13,9 +13,9 @@ import { istDay, rangeKeyOf, rangeOf, type RangeKey } from "@/lib/dateRange";
 import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
 import { REJECTION_REASONS, rejectionLetter } from "@/lib/rejectionReasons";
 import { RejectionNote } from "@/components/fms/RejectionNote";
-import { InvoiceForm } from "@/components/fms/BuyMoreView";
+import { HowCounted, InvoiceForm } from "@/components/fms/BuyMoreView";
 import { approvalProblem, pickLimits, setsForPick } from "../../../../../server/src/services/sellMoreEarnMore";
-import { readyText, buildActivity, freeSets, pickLabel, pickOf, readyAfter, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreDistributor, type AdminBuyMoreInvoice, type AdminBuyMoreStore, type AdminFreeSet, type OfferPick } from "@/lib/sellMore";
+import { focTotals, readyText, buildActivity, freeSets, pickLabel, pickOf, readyAfter, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreDistributor, type AdminBuyMoreInvoice, type AdminBuyMoreStore, type AdminFreeSet, type OfferPick } from "@/lib/sellMore";
 
 /**
  * Option 2, Buy More Get More, for the admin: invoices reviewed one at a time,
@@ -102,14 +102,14 @@ function ManageStores({ schemeId, dist, onClose, onSaved }: { schemeId: string; 
                                     <span className="min-w-0 text-sm"><span className="block font-semibold text-slate-900">{r.store_name}</span><span className="block text-xs text-slate-500">{[r.store_code, r.city].filter(Boolean).join(" · ")}</span>
                                         {(!r.sam || r.others.length > 0) && (
                                             <span className="mt-1 flex flex-wrap gap-1">
-                                                {!r.sam && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800" title="This distributor is not the store's seat cover, accessories and mats distributor">Not SAM</span>}
+                                                {!r.sam && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800" title="This distributor does not supply this store's seat covers (admin Network)">Doesn't supply seat covers</span>}
                                                 {r.others.length > 0 && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700" title={`Also: ${r.others.join(", ")}`}>{r.others.length + 1} distributors</span>}
                                             </span>
                                         )}
                                     </span>
                                 </li>
                             ))}
-                            {!rows.length && <li className="px-3 py-8 text-center text-sm text-slate-500">None of this distributor's stores are on Option 2.</li>}
+                            {!rows.length && <li className="px-3 py-8 text-center text-sm text-slate-500">None of this distributor's stores are on Buy More Get More.</li>}
                         </ul>
                     </div>
                 )}
@@ -312,7 +312,7 @@ export function AdminAddInvoice({ schemeId, stores, products, preset, onClose, o
                                     </button>
                                 </li>
                             ))}
-                            {!matches.length && <li className="px-3 py-4 text-center text-sm text-slate-500">No store on Option 2 matches.</li>}
+                            {!matches.length && <li className="px-3 py-4 text-center text-sm text-slate-500">No store on Buy More Get More matches.</li>}
                         </ul>
                     </div>
                 )}
@@ -702,6 +702,23 @@ function RedeemRow({ c, onSet }: { c: AdminFreeSet; onSet: (c: AdminFreeSet, sta
     );
 }
 
+/** A store's FOC 2-row Amaze sets, Buy More and Thailand, counted as the store sees them (16 Dec 2026). */
+const focOf = (s: AdminBuyMoreStore, claims: AdminFreeSet[]) =>
+    focTotals({ eligibility: s.eligibility, rewards: s.rewards, claims: claims.filter(c => c.store_id === s.store_id) }, s.thailand ?? null);
+
+/** The FOC sets line above a store's counting: the same total the store sees. */
+function FocLine({ f }: { f: ReturnType<typeof focTotals> }) {
+    const part = (name: string, x: ReturnType<typeof focTotals>["buyMore"]) =>
+        `${name} ${x.total}${x.total ? ` (${[x.approved && `${x.approved} given`, x.waiting && `${x.waiting} asked`, x.ready && `${x.ready} not asked yet`].filter(Boolean).join(", ")})` : ""}`;
+    return (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+            <span className="font-bold text-slate-900">FOC 2-row Amaze sets: {f.total}</span>
+            <span className="text-slate-600">{part("Buy More", f.buyMore)}</span>
+            {f.thailand.total > 0 && <span className="text-slate-600">{part("Thailand, given through Buy More", f.thailand)}</span>}
+        </div>
+    );
+}
+
 /** What a store still needs for its closest offer, for the table. */
 function ReadyCell({ s }: { s: AdminBuyMoreStore }) {
     const e = s.eligibility;
@@ -807,6 +824,8 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
     const current = queue[Math.min(at, queue.length - 1)];
     const requests = d.free_sets.filter(c => c.status === "requested");
     const given = d.free_sets.filter(c => c.status === "approved").reduce((n, c) => n + c.pick.offer1 + c.pick.offer2, 0);
+    const foc = (s: AdminBuyMoreStore) => focOf(s, d.free_sets);
+    const thaiGiven = d.stores.reduce((n, s) => n + foc(s).thailand.approved, 0);
 
     const review: Review = async (inv, status, sets, note) => {
         try {
@@ -834,6 +853,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
         ...Object.fromEntries(SET_KINDS.map(k => [`${label(k)} available`, s.available[k]])),
         "Approved sets": total(s.approved), "Used sets": total(s.used), "Available sets": s.eligibility.total, "Waiting sets": s.waiting_sets,
         "7+1 free sets ready": s.eligibility.split.mixes, "12+1 free sets ready": s.eligibility.split.twelve, "Free sets given": s.rewards,
+        "Thailand FOC given": focOf(s, d.free_sets).thailand.approved, "Thailand FOC asked": focOf(s, d.free_sets).thailand.waiting, "Thailand FOC not asked yet": focOf(s, d.free_sets).thailand.ready,
     })), "buy_more_get_more.csv");
 
     const tabs = [["review", `Invoices to review (${pending.length})`], ["redeem", `Redeem requests (${requests.length})`], ["stores", `Stores (${d.stores.length})`], ["distributors", `Distributors (${(d.distributors ?? []).length})`], ["history", "All invoices"]] as const;
@@ -841,10 +861,10 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
     return (
         <div className="space-y-4">
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-4 [&>div]:bg-white [&>div]:px-4 [&>div]:py-3">
-                <div><p className="text-xs text-slate-500">Opted Option 2</p><p className="text-2xl font-bold tabular-nums">{d.stores.length}</p></div>
+                <div><p className="text-xs text-slate-500">Stores on Buy More</p><p className="text-2xl font-bold tabular-nums">{d.stores.length}</p></div>
                 <div><p className="text-xs text-slate-500">Invoices waiting</p><p className={cn("text-2xl font-bold tabular-nums", pending.length && "text-amber-700")}>{pending.length}</p></div>
-                <div><p className="text-xs text-slate-500">Redeem requests waiting</p><p className={cn("text-2xl font-bold tabular-nums", requests.length && "text-amber-700")}>{requests.length}</p></div>
-                <div><p className="text-xs text-slate-500">Free sets given</p><p className="text-2xl font-bold tabular-nums">{given}</p></div>
+                <div><p className="text-xs text-slate-500">FOC requests waiting</p><p className={cn("text-2xl font-bold tabular-nums", requests.length && "text-amber-700")}>{requests.length}</p></div>
+                <div><p className="text-xs text-slate-500">FOC sets given</p><p className="text-2xl font-bold tabular-nums">{given + thaiGiven}</p>{thaiGiven > 0 && <p className="text-xs text-slate-500">Buy More {given} · Thailand {thaiGiven}</p>}</div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -955,7 +975,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                                     <th className="px-3 py-2.5 text-right font-semibold">Approved / used</th>
                                     <th className="px-3 py-2.5 font-semibold">Waiting</th>
                                     <th className="px-3 py-2.5 font-semibold">Ready for</th>
-                                    <th className="px-3 py-2.5 text-right font-semibold">Free given</th>
+                                    <th className="px-3 py-2.5 text-right font-semibold">FOC given</th>
                                     <th className="w-10 px-2 py-2.5" />
                                 </tr>
                             </thead>
@@ -991,14 +1011,19 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
                                                     ) : <span className="text-slate-300">0</span>}
                                                 </td>
                                                 <td className="whitespace-nowrap px-3 py-2"><ReadyCell s={s} /></td>
-                                                <td className="px-3 py-2 text-right font-bold tabular-nums">{s.rewards}</td>
+                                                <td className="px-3 py-2 text-right">
+                                                    <p className="font-bold tabular-nums">{s.rewards + foc(s).thailand.approved}</p>
+                                                    {foc(s).thailand.total > 0 && <p className="whitespace-nowrap text-xs text-slate-500">BM {s.rewards} · TH {foc(s).thailand.approved}</p>}
+                                                </td>
                                                 <td className="px-2 py-2 text-right">
                                                     <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => setAdding(s.store_id)} aria-label={`Add an invoice for ${s.store_name}`} title="Add an invoice"><Plus className="h-4 w-4" /></Button>
                                                 </td>
                                             </tr>
                                             {open === s.store_id && (
                                                 <tr className="bg-slate-50">
-                                                    <td colSpan={8} className="px-3 py-3 sm:px-4">
+                                                    <td colSpan={8} className="space-y-3 px-3 py-3 sm:px-4">
+                                                        <FocLine f={foc(s)} />
+                                                        <HowCounted available={s.available} e={s.eligibility} />
                                                         {mine.length || claims.length ? (
                                                             <ul className="divide-y divide-slate-100 rounded-lg bg-white text-xs">
                                                                 {buildActivity(mine, claims.map(c => ({ ...c, used: c.status === "approved" ? c.used : null }))).map(a => (

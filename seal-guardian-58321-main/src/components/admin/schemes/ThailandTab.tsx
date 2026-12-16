@@ -143,7 +143,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 {[
                     { label: "Invoices", value: d.invoices.length, sub: `${storesIn(d.invoices)} stores` },
-                    { label: "Still in Buy More", value: inBuyMore.length, sub: `${storesIn(inBuyMore)} stores` },
+                    { label: "24 Nov bills still in Buy More", value: inBuyMore.length, sub: `${storesIn(inBuyMore)} stores` },
                     { label: "In Thailand", value: thailand.length, sub: `${storesIn(thailand)} stores${thaiWaiting ? ` · ${thaiWaiting} waiting` : ""}` },
                     { label: "Approved sets (counted)", value: thaiApproved.sportz + thaiApproved.any, sub: `Sportz ${thaiApproved.sportz} · Any ${thaiApproved.any}` },
                 ].map(t => (
@@ -157,7 +157,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
 
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-100 bg-white p-3">
                 <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold">
-                    {([["thailand", `In Thailand (${thailand.length})`], ["buy_more", `Still in Buy More (${inBuyMore.length})`]] as const).map(([k, l]) => (
+                    {([["thailand", `In Thailand (${thailand.length})`], ["buy_more", `24 Nov bills still in Buy More (${inBuyMore.length})`]] as const).map(([k, l]) => (
                         <button key={k} type="button" onClick={() => { setView(k); setRewards(false); }} aria-pressed={!rewards && view === k}
                             className={cn("rounded-md px-3 py-1.5", !rewards && view === k ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-800")}>{l}</button>
                     ))}
@@ -201,7 +201,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
                                 return (
                                     <p className="text-xs">
                                         <span className="font-semibold text-slate-800">{list.length} invoice{list.length === 1 ? "" : "s"} · Approved: Sportz {c.sportz} · Any {c.any}</span>
-                                        <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 font-semibold text-orange-700">Option 1 × {qf.option1} · Option 2 × {qf.option2}</span>
+                                        <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 font-semibold text-orange-700">24 Sportz × {qf.option1} · 36 any × {qf.option2}</span>
                                         {notCounted > 0 && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">{notCounted} not counted yet</span>}
                                     </p>
                                 );

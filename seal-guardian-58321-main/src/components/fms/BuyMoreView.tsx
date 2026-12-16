@@ -495,7 +495,7 @@ function CountedLines({ e, waiting }: { e: StoreBuyMore["eligibility"]; waiting:
 }
 
 /** The Buy More tab: step 1 the premium mix, place by place; step 2 any 12 from what is left; then what the store gets. */
-function HowCounted({ available, e }: { available: StoreBuyMore["available"]; e: StoreBuyMore["eligibility"] }) {
+export function HowCounted({ available, e }: { available: StoreBuyMore["available"]; e: StoreBuyMore["eligibility"] }) {
     const { tr } = useLanguage();
     const s = e.split;
     const mixes = s.mixes;
