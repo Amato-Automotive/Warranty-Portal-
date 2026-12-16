@@ -19,6 +19,8 @@ import { applyRaises, todayIst, type PosmRaise } from '../services/posmLimitRais
 const roleOf = (req: AuthRequest): 'admin' | 'asm' | 'franchise' =>
     req.user?.role === 'admin' ? 'admin' : req.user?.role === 'asm' ? 'asm' : 'franchise';
 import { applyLineAction, lineActionsFor, requestStatus, stepText, type LineAction } from '../services/posmLineFlow.js';
+import { seesPosmRequest } from '../services/distributorLines.js';
+import { linesByStore } from '../services/distributorScope.js';
 
 /** A step on some items: what changed, the items after it, or why it cannot be taken. */
 function stepLines(lines: PosmLine[], action: LineAction, specs: { index: number; qty?: unknown; note?: unknown }[], input: { note?: unknown; dispatch?: unknown; by?: 'admin' | 'franchise' }):
@@ -702,8 +704,10 @@ class POSMController {
             const store = d ? await this.distributorStore(d.id, String(req.params.id)) : null;
             if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
             const catalog = await loadCatalog();
+            /* The store's POSM so far only for its seat cover distributor (16 Dec 2026); the limits still apply when it sends. */
+            const seat = Boolean((await linesByStore(String(d!.id))).get(String(store.id))?.has('seat-cover'));
             return res.json({ success: true, data: {
-                catalog: storeCatalog(await storeRules(String(store.id), catalog), storeBrands(store.allowed_brands)), brands: storeBrands(store.allowed_brands), usage: await storeUsage(store.id),
+                catalog: storeCatalog(await storeRules(String(store.id), catalog), storeBrands(store.allowed_brands)), brands: storeBrands(store.allowed_brands), usage: seat ? await storeUsage(store.id) : {},
             } });
         } catch (error: any) {
             console.error('POSM catalog for distributor error:', error);
@@ -730,14 +734,17 @@ class POSMController {
             const d = await this.distributorOf(req.user!.id);
             if (!d) return res.status(403).json({ success: false, error: 'Only a distributor can do this' });
             const [rows]: any = await db.execute(
-                `SELECT r.id, r.ticket_id, r.requirement, r.status, r.items, r.created_by_role, creator.name AS created_by_name, r.created_at, r.updated_at, r.dispatch,
+                `SELECT r.id, r.ticket_id, r.requirement, r.status, r.items, r.created_by, r.created_by_role, creator.name AS created_by_name, r.created_at, r.updated_at, r.dispatch,
                         vd.id AS store_id, TRIM(vd.store_name) AS store_name, vd.city, COALESCE(vd.allowed_brands, 'AF') AS store_brands
                    FROM posm_requests r JOIN vendor_details vd ON vd.id = r.franchise_id
                    LEFT JOIN profiles creator ON creator.id = r.created_by
                   WHERE vd.user_id IN (SELECT franchise_user_id FROM franchise_distributors WHERE distributor_id = ?) AND vd.user_id <> ?
                   ORDER BY r.created_at DESC LIMIT 300`, [d.id, req.user!.id]);
+            /* 16 Dec 2026: the ones it raised itself, and the rest only of stores whose seat covers it supplies. */
+            const lines = await linesByStore(String(d.id));
+            const mine = rows.filter((r: any) => seesPosmRequest(String(r.created_by ?? '') === req.user!.id, lines.get(String(r.store_id))));
             const parse = (v: unknown) => { if (v == null) return null; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return null; } };
-            return res.json({ success: true, requests: rows.map((r: any) => ({ ...r, store_id: String(r.store_id), items: parse(r.items), dispatch: parse(r.dispatch) })) });
+            return res.json({ success: true, requests: mine.map(({ created_by: _by, ...r }: any) => ({ ...r, store_id: String(r.store_id), items: parse(r.items), dispatch: parse(r.dispatch) })) });
         } catch (error: any) {
             console.error('POSM distributor requests error:', error);
             return res.status(500).json({ success: false, error: 'Could not load the requests' });
