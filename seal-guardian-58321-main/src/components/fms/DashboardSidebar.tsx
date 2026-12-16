@@ -19,7 +19,7 @@ import {
     ChevronLeft,
     LogOut,
     User,
-    PhoneIncoming, MessageSquareHeart, History }
+    PhoneIncoming, MessageSquareHeart, History, Store, Truck }
     from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNotifications } from "@/contexts/NotificationContext";
@@ -35,6 +35,8 @@ import {
 
 export type FmsModule =
     | 'home'
+    | 'stores'
+    | 'suppliers'
     | 'warranty'
     | 'old-warranties'
     | 'leads'
@@ -152,6 +154,10 @@ export const menuGroups = [
         label: "Core",
         items: [
             { id: 'home' as const, label: "Home", icon: Home },
+            /* A distributor's stores with their activity (16 Dec 2026); the distributor side only. */
+            { id: 'stores' as const, label: "My Stores", icon: Store, distributorOnly: true },
+            /* The store's side: who supplies it what (16 Dec 2026); the franchise side only. */
+            { id: 'suppliers' as const, label: "My Suppliers", icon: Truck },
             // { id: 'register' as const, label: "Register Warranty", icon: PlusCircle }, // Hidden by request
             { id: 'profile' as const, label: "My Profile", icon: User },
             {
@@ -220,6 +226,22 @@ export const menuGroups = [
         ]
     }
 ];
+/**
+ * The one rule for what each side's menu shows (16 Dec 2026). The desktop
+ * sidebar and the phone menu used two lists, and the phone one missed POSM and
+ * Franchise Forms, so a distributor on a phone saw both. Both menus and the
+ * page itself read this now.
+ * The distributor side: no POSM (stores raise it), no Franchise Forms, no
+ * franchise work (leads, old warranties, manpower, audit, targets); Offers &
+ * Schemes only when it has a scheme. The franchise side: no My Stores.
+ */
+export const FRANCHISE_ONLY = ['suppliers', 'old-warranties', 'leads', 'register', 'manpower', 'posm', 'audit', 'targets', 'franchise-forms'] as const;
+export function sideShows(id: string, distributorSide: boolean, distributorScheme: boolean, distributorOnly?: boolean): boolean {
+    if (!distributorSide) return !distributorOnly;
+    if ((FRANCHISE_ONLY as readonly string[]).includes(id)) return false;
+    return id !== 'offers' || distributorScheme;
+}
+
 export const DashboardSidebar = ({ activeModule, onModuleChange, isCollapsed, onToggleCollapse }: DashboardSidebarProps) => {
     const { logout, user } = useAuth();
     const look = brandLook(user?.brand);
@@ -253,10 +275,7 @@ export const DashboardSidebar = ({ activeModule, onModuleChange, isCollapsed, on
     const filteredGroups = groupsWithBadges.map(group => {
         let items = group.items;
 
-        if (isDistributor && !isFranchise) {
-            const franchiseOnly = ['old-warranties', 'leads', 'register', 'manpower', 'posm', ...(distributorScheme ? [] : ['offers']), 'audit', 'targets', 'franchise-forms'];
-            items = items.filter(item => !franchiseOnly.includes(item.id));
-        }
+        items = items.filter(item => sideShows(item.id, isDistributor && !isFranchise, distributorScheme, (item as { distributorOnly?: boolean }).distributorOnly));
 
         return { ...group, items };
     }).filter(group => group.items.length > 0);

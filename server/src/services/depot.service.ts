@@ -2,6 +2,8 @@ import { v4 as uuidv4 } from 'uuid';
 import db from '../config/database.js';
 import { cleanAsmName, normalizeAsmEmail, normalizeAsmMobile } from './asmAccount.service.js';
 import { activityDays, depotTasksFrom, monthName, rewardTaskOf, type TaskSource } from './depotRules.js';
+import { SEAT, lineKey } from './distributorLines.js';
+import { lineCatalogue } from './distributorScope.js';
 
 /**
  * The depot level (16 Dec 2026): depot → distributor → store.
@@ -98,6 +100,8 @@ export interface NetStore {
     store_id: string; user_id: string; code: string | null; name: string; city: string | null; state: string | null;
     brands: string | null; asm_id: string | null; asm: string | null; active: boolean;
     own: boolean; seat_cover: boolean; scope: string; also: string[]; activity: Activity;
+    /** The other lines ticked on this link (EV / PPF, …). */
+    lines: string[];
 }
 export interface NetDistributor {
     id: string; name: string; city: string | null; state: string | null; brands: string | null; login: boolean;
@@ -134,6 +138,9 @@ async function distributorsWithStores(opts: { depotId?: string; days: number }):
         `SELECT fd.franchise_user_id u, TRIM(d.name) name FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id WHERE fd.franchise_user_id IN (?)`, [userIds]) : [[]];
     const names = new Map<string, string[]>();
     for (const r of all) names.set(String(r.u), [...(names.get(String(r.u)) ?? []), String(r.name)]);
+    const [ticks]: any = await db.query('SELECT franchise_user_id u, distributor_id d, line FROM franchise_distributor_lines WHERE distributor_id IN (?)', [ids]);
+    const ticked = new Map<string, string[]>();
+    for (const t of ticks) { const k = `${t.u}|${t.d}`; ticked.set(k, [...(ticked.get(k) ?? []), String(t.line)]); }
     const storeIds = [...new Set<string>(links.map((l: any) => String(l.store_id)))];
     const act = await storeActivity(storeIds, userIds, opts.days, opts.depotId ? ids : undefined);
     return ds.map((d: any) => ({
@@ -145,6 +152,7 @@ async function distributorsWithStores(opts: { depotId?: string; days: number }):
             active: !(l.is_active === 0 || l.is_active === false || l.is_active === '0'),
             own: Boolean(d.profile_id) && String(d.profile_id) === String(l.user_id),
             seat_cover: Number(l.supplies_sam) !== 0, scope: String(l.category_scope ?? 'all'),
+            lines: (ticked.get(`${l.user_id}|${d.id}`) ?? []).sort(),
             also: (names.get(String(l.user_id)) ?? []).filter(x => x !== String(d.name)),
             activity: act.get(String(l.store_id)) ?? { ...EMPTY },
         })).sort((a: NetStore, b: NetStore) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name)),
@@ -153,11 +161,12 @@ async function distributorsWithStores(opts: { depotId?: string; days: number }):
 
 /** Admin › Network: the whole tree, the stores with no distributor, depots and their logins. */
 export async function adminNetwork(days = activityDays()) {
-    const [list, distributors, users, asms] = await Promise.all([
+    const [list, distributors, users, asms, lines] = await Promise.all([
         depots(),
         distributorsWithStores({ days }),
         db.query('SELECT id, depot_id, name, phone, email, is_active, created_at FROM depot_users ORDER BY name').then((r: any) => r[0]),
         db.query("SELECT id, name FROM asms WHERE is_active = 1 AND name NOT LIKE '%TEST%' ORDER BY name").then((r: any) => r[0]),
+        lineCatalogue(),
     ]);
     const [loose]: any = await db.query(
         `SELECT vd.id store_id, vd.user_id, vd.store_code, TRIM(vd.store_name) store_name, TRIM(vd.city) city, TRIM(vd.state) state, vd.pincode,
@@ -184,6 +193,7 @@ export async function adminNetwork(days = activityDays()) {
             activity: act.get(String(r.store_id)) ?? { ...EMPTY },
         })),
         asms: asms.map((a: any) => ({ id: String(a.id), name: String(a.name) })),
+        lines,
     };
 }
 
@@ -246,6 +256,35 @@ export async function saveStoreDetails(storeId: string, body: { code?: unknown; 
     } finally {
         conn.release();
     }
+}
+
+/**
+ * Turn one line on or off for one store-distributor link (16 Dec 2026). Seat
+ * covers are the link's seat cover switch, and a store keeps one seat cover
+ * distributor: switching it on where another already has it is refused, never
+ * taken from the other. Every other line is a tick of its own.
+ */
+export async function setLinkLine(distributorId: string, storeId: string, lineIn: unknown, on: boolean, by: string | null) {
+    const line = lineKey(lineIn);
+    if (!line) throw new DepotError('Pick a line');
+    if (!(await lineCatalogue()).some(l => l.key === line)) throw new DepotError('Unknown line');
+    const [[link]]: any = await db.query(
+        `SELECT fd.franchise_user_id u, fd.supplies_sam FROM franchise_distributors fd JOIN vendor_details vd ON vd.user_id = fd.franchise_user_id
+          WHERE fd.distributor_id = ? AND vd.id = ?`, [distributorId, storeId]);
+    if (!link) throw new DepotError('This store is not linked to this distributor');
+    if (line === SEAT) {
+        if (on) {
+            const [[other]]: any = await db.query(
+                `SELECT TRIM(d.name) name FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id
+                  WHERE fd.franchise_user_id = ? AND fd.supplies_sam = 1 AND fd.distributor_id <> ? LIMIT 1`, [link.u, distributorId]);
+            if (other) throw new DepotError(`${other.name} already supplies this store's seat covers`);
+        }
+        await db.query('UPDATE franchise_distributors SET supplies_sam = ? WHERE franchise_user_id = ? AND distributor_id = ?', [on ? 1 : 0, link.u, distributorId]);
+        return { line, on };
+    }
+    if (on) await db.query('INSERT IGNORE INTO franchise_distributor_lines (franchise_user_id, distributor_id, line, created_by) VALUES (?, ?, ?, ?)', [link.u, distributorId, line, by]);
+    else await db.query('DELETE FROM franchise_distributor_lines WHERE franchise_user_id = ? AND distributor_id = ? AND line = ?', [link.u, distributorId, line]);
+    return { line, on };
 }
 
 /* ---------------- depot logins ---------------- */

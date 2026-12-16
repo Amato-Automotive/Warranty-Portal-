@@ -91,6 +91,8 @@ router.get('/', ...store, SchemeController.storeList);
 // A distributor: its stores that are in Buy More Get More, and invoices it adds for them.
 router.get('/distributor', ...store, SchemeController.distributorBuyMoreList);
 router.get('/distributor/:id', ...store, SchemeController.distributorBuyMore);
+router.get('/distributor/:id/info', ...store, SchemeController.distributorSchemeInfo);
+router.post('/distributor/:id/entries', ...store, entryFiles, SchemeController.distributorSubmit);
 router.post('/distributor/:id/invoices', ...store, entryFiles, SchemeController.distributorBuyInvoice);
 router.post('/distributor/:id/thailand/invoices', ...store, entryFiles, SchemeController.distributorThailandInvoice);
 router.get('/:id', ...store, SchemeController.storeGet);

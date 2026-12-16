@@ -6,6 +6,8 @@ export interface AdminEntry {
     id: string; store_id: string; store_name: string; city: string | null; state: string | null; answers: Record<string, string>;
     files: Record<string, EntryFile[]>; score: number; lines: EntryLine[] | null; claimed_lines: EntryLine[] | null;
     source: "store" | "admin" | "import"; invoice_no: string | null;
+    /** The distributor that added it for the store (16 Dec 2026), else null. */
+    added_by?: string | null;
     /** Approved invoice by invoice: each invoice's number, its files (pages) and what was on it. */
     invoices: { invoice_no: string; files: string[]; lines: EntryLine[]; points: number }[] | null;
     status: "pending" | "approved" | "rejected";

@@ -599,6 +599,8 @@ async function runMigrations() {
     /* Whether this distributor supplies the store's seat covers, accessories and mats (SAM). Buy More invoices come only from those; EV and care distributors stay mapped. */
     const [fdSam]: any = await pool.query("SHOW COLUMNS FROM franchise_distributors LIKE 'supplies_sam'");
     if (!fdSam.length) await pool.query('ALTER TABLE franchise_distributors ADD COLUMN supplies_sam TINYINT(1) NOT NULL DEFAULT 1');
+    /* 16 Dec 2026: the other warranty lines a distributor supplies a store (EV / PPF, …), ticked by head office in Network. Not ticked = that distributor sees none of it. */
+    await pool.query(`CREATE TABLE IF NOT EXISTS franchise_distributor_lines (franchise_user_id VARCHAR(36) NOT NULL, distributor_id VARCHAR(36) NOT NULL, line VARCHAR(64) NOT NULL, created_by VARCHAR(36) NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (franchise_user_id, distributor_id, line), KEY idx_fdl_distributor (distributor_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     /* Depot level (16 Dec 2026): depots, each distributor's depot, depot logins and their task marks. */
     await ensureDepotTables(pool);
     const [srrMonth]: any = await pool.query("SHOW COLUMNS FROM scheme_reward_requests LIKE 'month'");
@@ -627,6 +629,8 @@ async function runMigrations() {
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     const [linesCol]: any = await pool.query("SHOW COLUMNS FROM scheme_entries LIKE 'lines'");
     if (linesCol.length === 0) await pool.query('ALTER TABLE scheme_entries ADD COLUMN `lines` JSON NULL AFTER score');
+    // 16 Dec 2026: a distributor can add a store's invoice (Plan Karo Save Karo); who added it.
+    await addColumn('scheme_entries', 'added_by_distributor_id', 'added_by_distributor_id VARCHAR(36) NULL');
 
     // POSM requests as item lines (posmCatalog), with dispatch and delivery
     // details; the item lists the stores pick from, edited by the admin.

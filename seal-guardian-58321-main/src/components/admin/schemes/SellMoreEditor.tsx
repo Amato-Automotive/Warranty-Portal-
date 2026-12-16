@@ -65,6 +65,7 @@ export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
     const [banner, setBanner] = useState("");
     const [option1, setOption1] = useState("");
     const [option2, setOption2] = useState("");
+    const [thailand, setThailand] = useState("");
     /* How many banners are still uploading. */
     const [uploading, setUploading] = useState(0);
     const busy = (on: boolean) => setUploading(n => n + (on ? 1 : -1));
@@ -81,6 +82,7 @@ export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
         setTargets({});
         setOption1(scheme.settings.option_banners?.option1 ?? "");
         setOption2(scheme.settings.option_banners?.option2 ?? "");
+        setThailand(scheme.settings.option_banners?.thailand ?? "");
         setRule(scheme.settings.points);
     }, [open, scheme]);
 
@@ -106,7 +108,7 @@ export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
         setSaving(true);
         try {
             if (Object.values(targets).some(m => Object.keys(m).length)) await api.put(`/schemes/admin/${scheme.id}/sell-more/targets`, { targets });
-            const r = await api.put(`/schemes/admin/${scheme.id}`, { ...scheme, summary, terms, banner_url: banner, settings: { ...scheme.settings, points: rule, option_banners: { option1, option2 } } });
+            const r = await api.put(`/schemes/admin/${scheme.id}`, { ...scheme, summary, terms, banner_url: banner, settings: { ...scheme.settings, points: rule, option_banners: { option1, option2, thailand } } });
             toast({ title: "Saved" });
             onSaved(r.data.scheme);
         } catch (e: any) {
@@ -123,10 +125,11 @@ export function SellMoreEditor({ open, scheme, onClose, onSaved }: {
                 </DialogHeader>
 
                 <div className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         <BannerBox label="Program banner" url={banner} onChange={setBanner} onBusy={busy} />
                         <BannerBox label="Option 1 banner" url={option1} onChange={setOption1} onBusy={busy} />
                         <BannerBox label="Option 2 banner" url={option2} onChange={setOption2} onBusy={busy} />
+                        <BannerBox label="Thailand banner" url={thailand} onChange={setThailand} onBusy={busy} />
                     </div>
                     <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-900">Description</span>
                         <Input value={summary} onChange={e => setSummary(e.target.value)} maxLength={500} className="h-11" /></label>

@@ -3,7 +3,7 @@ import { AuthRequest, invalidateSessionState } from '../middleware/auth.js';
 import { ActivityLogService } from '../services/activity-log.service.js';
 import {
     DepotError, addDepotLogin, adminNetwork, depotHome, depotOfUser, depotTasks, markDepotTask,
-    saveStoreDetails, setDepotLoginActive, setDistributorDepot,
+    saveStoreDetails, setDepotLoginActive, setDistributorDepot, setLinkLine,
 } from '../services/depot.service.js';
 
 const fail = (res: Response, error: unknown, what: string) => {
@@ -36,6 +36,16 @@ export class DepotController {
             if (Object.keys(changed).length) await log(req, 'STORE_NETWORK_DETAILS', 'vendor', String(req.params.id), changed);
             res.json({ success: true, changed });
         } catch (e) { fail(res, e, 'save the store'); }
+    }
+
+    /** Head office ticks a line on a store-distributor link: who supplies that store what. */
+    static async setLine(req: AuthRequest, res: Response) {
+        try {
+            const on = req.body?.on === true;
+            const r = await setLinkLine(String(req.params.id), String(req.params.storeId), req.body?.line, on, req.user?.id ?? null);
+            await log(req, 'DISTRIBUTOR_STORE_LINE', 'distributor', String(req.params.id), { store_id: String(req.params.storeId), ...r });
+            res.json({ success: true, ...r });
+        } catch (e) { fail(res, e, 'save the line'); }
     }
 
     static async addLogin(req: AuthRequest, res: Response) {

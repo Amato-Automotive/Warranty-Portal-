@@ -22,6 +22,8 @@ export interface NetStore {
     store_id: string; user_id: string; code: string | null; name: string; city: string | null; state: string | null;
     brands: string | null; asm_id: string | null; asm: string | null; active: boolean;
     own: boolean; seat_cover: boolean; scope: string; also: string[]; activity: Activity;
+    /** The other lines ticked on this link (EV / PPF, …); seat covers are seat_cover. */
+    lines?: string[];
 }
 export interface NetDistributor {
     id: string; name: string; city: string | null; state: string | null; brands: string | null; login: boolean;
@@ -33,7 +35,9 @@ export interface LooseStore {
     store_id: string; code: string | null; name: string; city: string | null; state: string | null; pincode: string | null;
     brands: string | null; asm_id: string | null; asm: string | null; email: string | null; phone: string | null; active: boolean; activity: Activity;
 }
-export interface Network { days: number; depots: Depot[]; distributors: NetDistributor[]; needs_details: LooseStore[]; asms: { id: string; name: string }[] }
+export interface Network { days: number; depots: Depot[]; distributors: NetDistributor[]; needs_details: LooseStore[]; asms: { id: string; name: string }[];
+    /** Every line head office can tick on a store-distributor link: seat covers first. */
+    lines?: { key: string; label: string }[] }
 
 export interface DepotTask {
     kind: "sell_more" | "buy_more"; ref_id: string; depot_id: string | null; depot: string | null;

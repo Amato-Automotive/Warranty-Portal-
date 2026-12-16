@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, CheckCircle2, Gift, Target, Trophy } from "lucide-react";
+import { ArrowRight, CalendarDays, CheckCircle2, Gift, Plane, Target, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ClubBadge } from "@/components/schemes/ClubBadge";
 import type { Club } from "@/lib/schemes";
@@ -21,6 +21,8 @@ export interface HomeScheme {
     achieved: { score: number; rank: number; of: number; club?: Club | null } | null;
     run?: "targets" | "sell_more"; target_now?: StorePeriod | null;
     sell_more?: SellMoreCard;
+    /** Thailand Trip 2027's own creative (16 Dec 2026). */
+    thailand_banner?: string | null;
 }
 
 const W = {
@@ -36,6 +38,8 @@ const W = {
         choose: "Choose your option", chooseNote: "Two options. Choose one.", total: "total", viewPoints: "View my points",
         freeSets: "free sets", approvedSets: (n: number) => `${n} sets available`, viewOffers: "View my offers",
         submit: "Submit invoice", join: "Join the scheme", open: "Open the scheme", starts: (d: string) => `Starts ${d}`, see: "See what's in it",
+        thailand: "Thailand Trip 2027", oneDay: "One day offer · 24 Nov 2026", qualify: (n: number) => `You qualify × ${n}`, setsApproved: "sets approved",
+        chooseReward: "Choose your reward", viewThailand: "View Thailand", fromBuyMore: "Its FOC Amaze sets are given through Buy More Get More.",
     },
     hi: {
         title: "आपकी स्कीम", seeAll: "सभी स्कीम देखें",
@@ -49,6 +53,8 @@ const W = {
         choose: "अपना विकल्प चुनें", chooseNote: "दो विकल्प। एक चुनें।", total: "कुल", viewPoints: "मेरे पॉइंट देखें",
         freeSets: "मुफ़्त सेट", approvedSets: (n: number) => `${n} सेट उपलब्ध`, viewOffers: "मेरे ऑफ़र देखें",
         submit: "इनवॉइस जमा करें", join: "स्कीम से जुड़ें", open: "स्कीम खोलें", starts: (d: string) => `${d} से शुरू`, see: "देखें इसमें क्या है",
+        thailand: "थाईलैंड ट्रिप 2027", oneDay: "एक दिन का ऑफ़र · 24 नवंबर 2026", qualify: (n: number) => `आप क्वालिफ़ाई × ${n}`, setsApproved: "सेट मंज़ूर",
+        chooseReward: "अपना रिवॉर्ड चुनें", viewThailand: "थाईलैंड देखें", fromBuyMore: "इसके FOC Amaze सेट Buy More Get More से दिए जाते हैं।",
     },
 };
 
@@ -96,23 +102,23 @@ export function HomeSchemes({ schemes, lang, onOpen }: { schemes: HomeScheme[] |
             <div className="flex items-end justify-between gap-3">
                 <div>
                     <h2 className="text-lg font-bold text-slate-900">{w.title}</h2>
-                    <p className="text-sm text-slate-500">{w.count(live.length, soon.length)}</p>
+                    <p className="text-sm text-slate-500">{w.count(live.length + live.filter(s => s.run === "sell_more" && (s.sell_more?.thailand || s.sell_more?.can_add_thailand)).length, soon.length)}</p>
                 </div>
                 <button type="button" onClick={() => onOpen("")} className="flex h-10 items-center gap-1 text-sm font-semibold text-orange-700 hover:underline">
                     {w.seeAll} <ArrowRight className="h-4 w-4" />
                 </button>
             </div>
             <div className="-mx-1 flex snap-x gap-4 overflow-x-auto no-scrollbar px-1 pb-2 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3">
-                {live.map(s => {
+                {live.flatMap(s => {
                     if (s.run === "sell_more") {
                         const m = s.sell_more;
-                        return (
+                        return [
                             <button key={s.id} type="button" onClick={() => onOpen(s.id)} className={card}>
                                 <Top s={s} kind="points" badge={{ text: w.live, live: true }} />
                                 <div className="flex flex-1 flex-col gap-3 p-4">
                                     <div>
                                         <p className="text-xs font-semibold uppercase tracking-[0.08em] text-orange-600">{w.points}{m?.option === "sell_more" && m.month_label ? ` · ${m.month_label}` : ""}</p>
-                                        <p className="mt-0.5 text-base font-bold leading-snug text-slate-900">{s.title}</p>
+                                        <p className="mt-0.5 text-base font-bold leading-snug text-slate-900">{m?.option === "buy_more" ? "Buy More Get More" : m?.option === "sell_more" ? "Sell More Earn More" : s.title}</p>
                                     </div>
                                     {m?.option === "buy_more" ? (
                                         <div className="flex items-end justify-between gap-3">
@@ -133,8 +139,33 @@ export function HomeSchemes({ schemes, lang, onOpen }: { schemes: HomeScheme[] |
                                     ) : <p className="text-sm text-slate-500">{w.chooseNote}</p>}
                                     {button(m?.option === "buy_more" ? w.viewOffers : m?.opted ? w.viewPoints : w.choose, !m?.opted)}
                                 </div>
-                            </button>
-                        );
+                            </button>,
+                            /* Thailand Trip 2027 as its own card, as in Offers & Schemes. */
+                            ...(m?.thailand || m?.can_add_thailand ? [(
+                                <button key={`${s.id}-thailand`} type="button" onClick={() => onOpen(`${s.id}:thailand`)} className={card}>
+                                    <div className="relative h-28 overflow-hidden rounded-t-2xl bg-sky-50">
+                                        {s.thailand_banner
+                                            ? <img src={s.thailand_banner} alt="" className="h-full w-full object-cover object-top" loading="lazy" />
+                                            : <div className="flex h-full items-center justify-center"><Plane className="h-10 w-10 text-sky-300" aria-hidden /></div>}
+                                    </div>
+                                    <div className="flex flex-1 flex-col gap-3 p-4">
+                                        <div>
+                                            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-sky-700">{w.oneDay}</p>
+                                            <p className="mt-0.5 text-base font-bold leading-snug text-slate-900">{w.thailand}</p>
+                                        </div>
+                                        <div className="flex items-end justify-between gap-3">
+                                            <p className="flex items-baseline gap-1.5">
+                                                <span className="text-4xl font-extrabold leading-none tabular-nums text-slate-900">{m?.thailand?.sets ?? 0}</span>
+                                                <span className="text-sm font-medium text-slate-500">{w.setsApproved}</span>
+                                            </p>
+                                            {(m?.thailand?.qualifications ?? 0) > 0 && <span className="text-xs font-semibold text-emerald-700">{w.qualify(m!.thailand!.qualifications)}</span>}
+                                        </div>
+                                        {m?.option === "buy_more" && <p className="text-xs leading-5 text-slate-600">{w.fromBuyMore}</p>}
+                                        {button(m?.thailand?.left ? w.chooseReward : w.viewThailand, Boolean(m?.thailand?.left))}
+                                    </div>
+                                </button>
+                            )] : []),
+                        ];
                     }
                     if (s.run === "targets") {
                         const p = s.target_now;

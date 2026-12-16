@@ -234,6 +234,7 @@ function EntryPanel({ e, scheme, products, hasScore, busy, position, listOpen, o
                         <p className="text-xs text-slate-500 truncate">
                             {[e.city, e.state].filter(Boolean).join(", ")}{e.city || e.state ? " · " : ""}sent {when(e.created_at)} · {files.length} file{files.length === 1 ? "" : "s"}
                             {e.source !== "store" && <span className="ml-2 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500">{e.source === "import" ? "Imported" : "Added by admin"}</span>}
+                            {e.added_by && <span className="ml-2 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700">Added by {e.added_by}</span>}
                         </p>
                     </div>
                 </div>

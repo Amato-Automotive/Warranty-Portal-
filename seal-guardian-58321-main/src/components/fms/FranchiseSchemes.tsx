@@ -30,7 +30,7 @@ import { points, type SellMoreCard, type StoreSellMore } from "@/lib/sellMore";
 
 interface Achieved { score: number; approved: number; rank: number; of: number; reward: string | null; club?: Club | null }
 interface Listed {
-    id: string; title: string; category: SchemeCategory; summary: string | null; banner_url: string | null;
+    id: string; title: string; category: SchemeCategory; summary: string | null; banner_url: string | null; thailand_banner?: string | null;
     starts_on: string; ends_on: string; state: SchemeState;
     windows: SchemeWindow[]; open_window: SchemeWindow | null; next_window: SchemeWindow | null;
     has_score: boolean; joined: boolean; achieved: Achieved | null;
@@ -114,23 +114,26 @@ function Stat({ label, children, hint, className }: { label: string; children: R
     );
 }
 
-export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: string | null } = {}) => {
+/** `hideSellMore`: a distributor sees the Sell More programme on its own page, so it is left out of this list there. */
+/** `onClose`: the open scheme's Back leaves this list too (a distributor's scheme cards are their own list). */
+export const FranchiseSchemes = ({ initialOpenId = null, hideSellMore = false, onClose }: { initialOpenId?: string | null; hideSellMore?: boolean; onClose?: () => void } = {}) => {
     const { toast } = useToast();
     const { t, tr } = useLanguage();
     const [list, setList] = useState<Listed[] | null>(null);
     const [tab, setTab] = useState<"now" | "upcoming" | "past">("now");
-    const [openId, setOpenId] = useState<string | null>(initialOpenId);
+    /* A link to "<id>:thailand" (Home's Thailand card) opens the Thailand page itself. */
+    const [openId, setOpenId] = useState<string | null>(initialOpenId ? initialOpenId.replace(/:thailand$/, "") : null);
     /* The Thailand scheme opens on a page of its own, though it belongs to Sell More / Buy More. */
-    const [thailandOnly, setThailandOnly] = useState(false);
+    const [thailandOnly, setThailandOnly] = useState(Boolean(initialOpenId?.endsWith(":thailand")));
     /* Opening a scheme from its card's "Submit invoice" opens the form too. */
     const [startSubmit, setStartSubmit] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
 
     const load = useCallback(() => {
         return api.get("/schemes")
-            .then(r => setList(r.data.schemes || []))
+            .then(r => setList(((r.data.schemes || []) as Listed[]).filter(s => !(hideSellMore && s.run === "sell_more"))))
             .catch(e => { setList([]); toast({ title: t("Could not load schemes"), description: getErrorMessage(e, t("Try again")), variant: "destructive" }); });
-    }, [toast, t]);
+    }, [toast, t, hideSellMore]);
     useEffect(() => { load(); }, [load]);
 
     const groups = useMemo(() => ({
@@ -139,7 +142,7 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
         past: (list ?? []).filter(s => s.state === "closed"),
     }), [list]);
 
-    if (openId) return <SchemeView id={openId} startSubmit={startSubmit} thailandOnly={thailandOnly} onBack={() => { setOpenId(null); setThailandOnly(false); setStartSubmit(false); load(); }} />;
+    if (openId) return <SchemeView id={openId} startSubmit={startSubmit} thailandOnly={thailandOnly} onThailand={() => { setThailandOnly(true); window.scrollTo({ top: 0 }); }} onBack={() => { if (onClose) return onClose(); setOpenId(null); setThailandOnly(false); setStartSubmit(false); load(); }} />;
 
     if (list === null) {
         return <div className="flex items-center justify-center min-h-[400px] gap-3 text-slate-400"><Loader2 className="h-5 w-5 animate-spin text-orange-500" /><span className="text-sm font-medium">{t("Loading schemes…")}</span></div>;
@@ -244,6 +247,12 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
                                         <Button variant="ghost" size="sm" className="text-slate-600" onClick={() => open(s.id)}>
                                             {t("View details")} <ChevronRight className="h-4 w-4 ml-0.5" />
                                         </Button>
+                                        {/* Buy More takes invoices on any day of the programme: its card has the button too. */}
+                                        {s.run === "sell_more" && s.sell_more?.option === "buy_more" && s.state === "live" && (
+                                            <Button size="sm" className="h-10 sm:h-9 bg-orange-500 hover:bg-orange-600" onClick={() => open(s.id, true)}>
+                                                <Plus className="h-4 w-4 mr-1" /> {tr("Add a Buy More invoice", "Buy More इनवॉइस जोड़ें")}
+                                            </Button>
+                                        )}
                                         {s.joined ? (
                                             s.open_window && (
                                                 <Button size="sm" className="h-10 sm:h-9 bg-orange-500 hover:bg-orange-600" onClick={() => open(s.id, true)}>
@@ -256,7 +265,7 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
                                     </div>
                                 </div>
                             </div>
-                        ), ...(thailandIn(tab).includes(s) ? [<ThailandListCard key={`${s.id}-thailand`} data={s.sell_more!} onOpen={() => open(s.id, false, true)} />] : [])];
+                        ), ...(thailandIn(tab).includes(s) ? [<ThailandListCard key={`${s.id}-thailand`} data={s.sell_more!} poster={s.thailand_banner ?? null} onOpen={() => open(s.id, false, true)} />] : [])];
                     })}
                 </div>
             )}
@@ -265,7 +274,7 @@ export const FranchiseSchemes = ({ initialOpenId = null }: { initialOpenId?: str
 };
 
 /** The Thailand scheme in the list, apart from Buy More: where the store stands, and the way in to add its invoices. */
-function ThailandListCard({ data, onOpen }: { data: SellMoreCard; onOpen: () => void }) {
+function ThailandListCard({ data, poster, onOpen }: { data: SellMoreCard; poster: string | null; onOpen: () => void }) {
     const { t, tr } = useLanguage();
     const s = data.thailand;
     const cells: [string, string | number][] = s ? [
@@ -273,7 +282,7 @@ function ThailandListCard({ data, onOpen }: { data: SellMoreCard; onOpen: () => 
     ] : [];
     return (
         <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-all hover:border-orange-300 hover:shadow-md sm:flex-row">
-            <button type="button" onClick={onOpen} aria-label={tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")} className="flex h-32 shrink-0 items-center justify-center bg-sky-50 sm:h-auto sm:w-48"><Plane className="h-10 w-10 text-sky-500" /></button>
+            <button type="button" onClick={onOpen} aria-label={tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")} className="flex h-32 shrink-0 items-center justify-center overflow-hidden bg-sky-50 sm:h-auto sm:w-48">{poster ? <Poster url={poster} /> : <Plane className="h-10 w-10 text-sky-500" />}</button>
             <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:p-5">
                 <button type="button" onClick={onOpen} className="text-left text-lg font-bold leading-snug text-slate-900 hover:text-orange-700">{tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")}</button>
                 <p className="flex items-center gap-2 text-sm text-slate-500"><CalendarDays className="h-4 w-4 text-slate-400" />{tr("One day offer · 24 Nov 2026", "एक दिन का ऑफ़र · 24 नवंबर 2026")}</p>
@@ -293,7 +302,7 @@ function ThailandListCard({ data, onOpen }: { data: SellMoreCard; onOpen: () => 
 
 type ViewTab = "entries" | "rewards" | "how" | "leaderboard" | "terms";
 
-function SchemeView({ id, startSubmit, thailandOnly, onBack }: { id: string; startSubmit: boolean; thailandOnly?: boolean; onBack: () => void }) {
+function SchemeView({ id, startSubmit, thailandOnly, onBack, onThailand }: { id: string; startSubmit: boolean; thailandOnly?: boolean; onBack: () => void; onThailand?: () => void }) {
     const { toast } = useToast();
     const { t, tr } = useLanguage();
     const [d, setD] = useState<Detail | null>(null);
@@ -319,7 +328,7 @@ function SchemeView({ id, startSubmit, thailandOnly, onBack }: { id: string; sta
     }, [startSubmit, Boolean(d)]);
 
     if (!d) return <div className="flex items-center justify-center min-h-[400px] gap-3 text-slate-400"><Loader2 className="h-5 w-5 animate-spin text-orange-500" /></div>;
-    if (d.sell_more) return <SellMoreView scheme={d.scheme} data={d.sell_more} thailandOnly={thailandOnly} onBack={onBack} onRefresh={load} />;
+    if (d.sell_more) return <SellMoreView scheme={d.scheme} data={d.sell_more} thailandOnly={thailandOnly} onBack={onBack} onRefresh={load} startAdd={startSubmit} />;
     if (d.targets) return <SchemeTargetView scheme={d.scheme} targets={d.targets} onBack={onBack} onRefresh={load} />;
     const s = d.scheme;
     const a = d.achieved;
@@ -741,9 +750,11 @@ function Leaderboard({ rows }: { rows: NonNullable<Detail["leaderboard"]> }) {
  * field. On a scheme scored by products the store only sends its invoice:
  * our team reads it and adds the products and points when approving.
  */
-function EntryForm({ open, scheme, distributors, onClose, onDone }: {
-    open: boolean; scheme: Omit<Scheme, "eligibility">; distributors: { id: string; name: string; city: string | null }[];
+export function EntryForm({ open, scheme, distributors, onClose, onDone, url, extra, subtitle }: {
+    open: boolean; scheme: Pick<Scheme, "id" | "title" | "fields"> & { score_rule: Pick<Scheme["score_rule"], "mode"> }; distributors: { id: string; name: string; city: string | null }[];
     onClose: () => void; onDone: () => void;
+    /** A distributor adding for one of its stores: where it goes, the store, and its name under the title. */
+    url?: string; extra?: Record<string, string>; subtitle?: string;
 }) {
     const byProducts = scheme.score_rule.mode === "products";
     const [confirming, setConfirming] = useState(false);
@@ -774,9 +785,10 @@ function EntryForm({ open, scheme, distributors, onClose, onDone }: {
             const sent = { ...answers };
             for (const [k, v] of Object.entries(other)) if (sent[k] === "__other") sent[k] = v.trim();
             form.append("answers", JSON.stringify(sent));
+            for (const [k, v] of Object.entries(extra ?? {})) form.append(k, v);
             for (const [fid, list] of Object.entries(files)) for (const f of list) form.append(fid, f);
-            await api.post(`/schemes/${scheme.id}/entries`, form, { headers: { "Content-Type": "multipart/form-data" } });
-            toast({ title: t("Invoice sent"), description: t("Our team will check it and add your points.") });
+            await api.post(url ?? `/schemes/${scheme.id}/entries`, form, { headers: { "Content-Type": "multipart/form-data" } });
+            toast({ title: t("Invoice sent"), description: url ? tr("Our team will check it and add the store's points.", "हमारी टीम इसे जाँचकर स्टोर के पॉइंट जोड़ेगी।") : t("Our team will check it and add your points.") });
             onDone();
         } catch (e: any) {
             const list = e?.response?.data?.problems;
@@ -812,7 +824,7 @@ function EntryForm({ open, scheme, distributors, onClose, onDone }: {
             <DialogContent className="flex flex-col gap-0 p-0 max-w-none h-[100dvh] max-h-[100dvh] rounded-none sm:max-w-xl sm:h-auto sm:max-h-[92vh] sm:rounded-xl overflow-hidden">
                 <DialogHeader className="px-4 pt-4 pb-3 pr-12 border-b border-slate-100 text-left">
                     <DialogTitle>{t("Submit invoice")}</DialogTitle>
-                    <DialogDescription>{scheme.title}</DialogDescription>
+                    <DialogDescription>{subtitle ? `${subtitle} · ${scheme.title}` : scheme.title}</DialogDescription>
                 </DialogHeader>
                 <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5">
                     {fileFields.map(f => {
@@ -860,7 +872,7 @@ function EntryForm({ open, scheme, distributors, onClose, onDone }: {
                     {byProducts && (
                         <p className="rounded-lg bg-sky-50 border border-sky-100 px-3 py-2.5 text-sm text-sky-900 flex items-start gap-2">
                             <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-sky-600" />
-                            <span>{t("Just send the invoice — our team reads it and adds the series and your points. You'll see them here once it's approved.")}</span>
+                            <span>{url ? tr("Just send the invoice — our team reads it and adds the series and the store's points once it's approved.", "बस इनवॉइस भेजें — हमारी टीम इसे पढ़कर सीरीज़ और स्टोर के पॉइंट जोड़ेगी।") : t("Just send the invoice — our team reads it and adds the series and your points. You'll see them here once it's approved.")}</span>
                         </p>
                     )}
 

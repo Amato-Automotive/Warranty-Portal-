@@ -1,6 +1,6 @@
 import db from '../config/database.js';
-import { productTypesOf } from './distributorLines.js';
-import { storesSupplying } from './distributorScope.js';
+import { Line, SEAT, scopeSql } from './distributorLines.js';
+import { linesByStore } from './distributorScope.js';
 
 /**
  * A distributor's view of the stores mapped to it: their warranties and claims,
@@ -9,9 +9,9 @@ import { storesSupplying } from './distributorScope.js';
  * customer name, phone or address is returned: store, UID, product, dates and
  * status only.
  *
- * 16 Dec 2026: only the stores whose seat covers the distributor supplies, and
- * only their seat cover warranties and claims. A distributor that sells a
- * store other items sees none of its seat cover activity (distributorLines.ts).
+ * 16 Dec 2026: only the lines the distributor supplies each store (seat covers
+ * by the seat cover switch, EV / PPF and any later kind by a tick in Network),
+ * and only those lines' warranties and claims (distributorLines.ts).
  */
 
 export interface MappedStore { store_id: string; user_id: string; store_name: string; store_code: string | null; city: string | null }
@@ -30,13 +30,32 @@ export async function mappedStores(distributorId: string): Promise<MappedStore[]
     return rows.map((r: any) => ({ store_id: String(r.store_id), user_id: String(r.user_id), store_name: String(r.store_name ?? '').trim(), store_code: r.store_code ?? null, city: r.city ?? null }));
 }
 
-/** The mapped stores whose seat covers this distributor supplies: the ones whose warranties and claims it sees. */
-async function seatCoverStores(distributorId: string): Promise<MappedStore[]> {
-    const [stores, seat] = await Promise.all([mappedStores(distributorId), storesSupplying(distributorId, 'seat-cover')]);
-    return stores.filter(s => seat.has(s.store_id));
+/** The mapped stores this distributor supplies any line to, with those lines. */
+export async function suppliedStores(distributorId: string): Promise<{ stores: MappedStore[]; lines: Map<string, Set<Line>> }> {
+    const [all, lines] = await Promise.all([mappedStores(distributorId), linesByStore(distributorId)]);
+    const stores = all.filter(s => (lines.get(s.store_id)?.size ?? 0) > 0);
+    return { stores, lines: new Map(stores.map(s => [s.store_id, lines.get(s.store_id)!])) };
 }
 
-const SEAT_TYPES = productTypesOf('seat-cover');
+/** Only the stores asked for (one, or all). */
+const only = (lines: Map<string, Set<Line>>, storeId?: string) => storeId && lines.has(storeId) ? new Map([[storeId, lines.get(storeId)!]]) : lines;
+
+/** A warranty belongs to a store by its store id, or (before it had one) by who submitted it. */
+export function warrantyScope(stores: MappedStore[], lines: Map<string, Set<Line>>) {
+    const userOf = new Map(stores.map(s => [s.store_id, s.user_id]));
+    return scopeSql(lines,
+        ids => ({ sql: '(w.vendor_details_id IN (?) OR (w.vendor_details_id IS NULL AND w.user_id IN (?)))', params: [ids, ids.map(i => userOf.get(i) ?? '')] }),
+        types => ({ sql: 'w.product_type IN (?)', params: [types] }));
+}
+
+/** A claim is a line's by its warranty; a claim with no warranty on the portal counts as seat covers. */
+export function claimScope(lines: Map<string, Set<Line>>) {
+    return scopeSql(lines,
+        ids => ({ sql: 'c.store_id IN (?)', params: [ids] }),
+        (types, line) => line === SEAT
+            ? { sql: 'NOT EXISTS (SELECT 1 FROM warranty_registrations wx WHERE wx.uid = c.warranty_uid AND wx.product_type NOT IN (?))', params: [types] }
+            : { sql: 'EXISTS (SELECT 1 FROM warranty_registrations wx WHERE wx.uid = c.warranty_uid AND wx.product_type IN (?))', params: [types] });
+}
 
 /** The distributor record of a signed-in user, if they are one. */
 export async function distributorOfUser(userId: string): Promise<string | null> {
@@ -49,25 +68,22 @@ const page = (v: unknown) => Math.max(1, Math.floor(Number(v) || 1));
 
 /** Store warranties with each store's counts. Filters: store, status, UID search, page. */
 export async function storeWarranties(distributorId: string, q: { store_id?: string; status?: string; search?: string; page?: unknown }) {
-    const stores = await seatCoverStores(distributorId);
+    const { stores, lines } = await suppliedStores(distributorId);
     const empty = { stores: stores.map(s => ({ ...s, total: 0, validated: 0, pending: 0, rejected: 0 })), rows: [], total: 0, page: 1, pages: 1 };
     if (!stores.length) return empty;
-    const ids = q.store_id && stores.some(s => s.store_id === q.store_id) ? [q.store_id] : stores.map(s => s.store_id);
-    const userIds = stores.filter(s => ids.includes(s.store_id)).map(s => s.user_id);
-    // A warranty belongs to a store by its store id, or (before it had one) by who submitted it.
-    const scope = `(w.vendor_details_id IN (?) OR (w.vendor_details_id IS NULL AND w.user_id IN (?))) AND w.product_type IN (?)`;
+    const all = warrantyScope(stores, lines), mine = warrantyScope(stores, only(lines, q.store_id));
 
     const [counts]: any = await db.query(
         `SELECT COALESCE(w.vendor_details_id, vd.id) AS store_id, COUNT(*) AS total,
                 SUM(w.status = 'validated') AS validated, SUM(w.status IN ('pending', 'pending_vendor')) AS pending, SUM(w.status = 'rejected') AS rejected
            FROM warranty_registrations w LEFT JOIN vendor_details vd ON w.vendor_details_id IS NULL AND vd.user_id = w.user_id
-          WHERE (w.vendor_details_id IN (?) OR (w.vendor_details_id IS NULL AND w.user_id IN (?))) AND w.product_type IN (?)
+          WHERE ${all.sql}
           GROUP BY COALESCE(w.vendor_details_id, vd.id)`,
-        [stores.map(s => s.store_id), stores.map(s => s.user_id), SEAT_TYPES]
+        all.params
     );
     const byStore = new Map<string, any>(counts.map((c: any) => [String(c.store_id), c]));
 
-    const where = [scope]; const params: unknown[] = [ids, userIds, SEAT_TYPES];
+    const where = [mine.sql]; const params: unknown[] = [...mine.params];
     const status = String(q.status ?? '');
     if (status === 'pending') where.push(`w.status IN ('pending', 'pending_vendor')`);
     else if (status === 'validated' || status === 'rejected') { where.push('w.status = ?'); params.push(status); }
@@ -97,19 +113,17 @@ export async function storeWarranties(distributorId: string, q: { store_id?: str
 
 /** Claims on the mapped stores, with each store's counts. Filters: store, open/closed, UID or claim no search, page. */
 export async function storeClaims(distributorId: string, q: { store_id?: string; state?: string; search?: string; page?: unknown }) {
-    const stores = await seatCoverStores(distributorId);
+    const { stores, lines } = await suppliedStores(distributorId);
     if (!stores.length) return { stores: [], rows: [], total: 0, page: 1, pages: 1 };
-    /* Claims are on seat covers; one tied to a warranty of another product is not this distributor's. */
-    const seatOnly = `NOT EXISTS (SELECT 1 FROM warranty_registrations wx WHERE wx.uid = c.warranty_uid AND wx.product_type NOT IN (?))`;
-    const ids = q.store_id && stores.some(s => s.store_id === q.store_id) ? [q.store_id] : stores.map(s => s.store_id);
+    const all = claimScope(lines), mine = claimScope(only(lines, q.store_id));
 
     const [counts]: any = await db.query(
-        `SELECT c.store_id, COUNT(*) AS total, SUM(c.status NOT IN ('closed', 'rejected')) AS open FROM warranty_claims c WHERE c.store_id IN (?) AND ${seatOnly} GROUP BY c.store_id`,
-        [stores.map(s => s.store_id), SEAT_TYPES]
+        `SELECT c.store_id, COUNT(*) AS total, SUM(c.status NOT IN ('closed', 'rejected')) AS open FROM warranty_claims c WHERE ${all.sql} GROUP BY c.store_id`,
+        all.params
     );
     const byStore = new Map<string, any>(counts.map((c: any) => [String(c.store_id), c]));
 
-    const where = ['c.store_id IN (?)', seatOnly]; const params: unknown[] = [ids, SEAT_TYPES];
+    const where = [mine.sql]; const params: unknown[] = [...mine.params];
     if (q.state === 'open') where.push(`c.status NOT IN ('closed', 'rejected')`);
     else if (q.state === 'closed') where.push(`c.status IN ('closed', 'rejected')`);
     const search = String(q.search ?? '').trim().replace(/[%_]/g, '');

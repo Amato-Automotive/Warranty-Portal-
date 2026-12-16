@@ -9,6 +9,11 @@ import { SourceBar } from "./schemeUi";
  * them come from Buy More Get More and how many from the Thailand scheme.
  * `hero` is the dark panel at the top of the page; without it, the pop-ups' panel.
  */
+/** The rule (16 Dec 2026): Thailand's FOC Amaze sets are given through Buy More Get More. */
+export const THAILAND_FOC_NOTE = (tr: (en: string, hi: string) => string) => tr(
+    "Your Thailand Trip 2027 FOC 2-row Amaze sets are given through Buy More Get More: they are counted here with your Buy More free sets once head office approves your reward choice.",
+    "थाईलैंड ट्रिप 2027 के FOC 2-रो Amaze सेट Buy More Get More से दिए जाते हैं: हेड ऑफिस आपका रिवॉर्ड चुनाव मंज़ूर करे, तो वे यहाँ आपके Buy More मुफ़्त सेट के साथ गिने जाते हैं।");
+
 export function FocTotal({ buyMore, thailand, hero, action }: { buyMore: StoreBuyMore; thailand?: StoreThailand | null; hero?: boolean; action?: ReactNode }) {
     const { tr } = useLanguage();
     const f = focTotals(buyMore, thailand);
@@ -47,6 +52,7 @@ export function FocTotal({ buyMore, thailand, hero, action }: { buyMore: StoreBu
                 {row("Buy More Get More", "bg-orange-500", f.buyMore, tr("ready to redeem", "रिडीम के लिए तैयार"))}
                 {thailand && row(tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027"), "bg-sky-500", f.thailand, tr("with your reward choice", "आपके रिवॉर्ड चुनाव के साथ"))}
             </ul>
+            {thailand && <p className={cn("mt-3 text-xs leading-5", hero ? "text-slate-300" : "text-slate-600")}>{THAILAND_FOC_NOTE(tr)}</p>}
         </section>
     );
 }

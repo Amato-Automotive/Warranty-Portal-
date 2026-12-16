@@ -10,7 +10,8 @@ import { NO_THAILAND, points, shortDay, stampDay, type SellMoreMonth, type Store
 import { BuyMoreView } from "./BuyMoreView";
 import { Card, SchemeTabs } from "./schemeUi";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { ThailandCard, ThailandRules } from "./ThailandCard";
+import { ThailandCard } from "./ThailandCard";
+import { THAILAND_FOC_NOTE } from "./FocTotal";
 
 /**
  * Sell More Earn More for a franchise. First it chooses an option, once, with
@@ -72,7 +73,7 @@ export function Banner({ url, title, small }: { url: string; title: string; smal
     );
 }
 
-type SellMoreScheme = { id: string; title: string; terms?: string | null; state: string; banner_url?: string | null; settings?: { option_banners?: { option1?: string; option2?: string } } };
+type SellMoreScheme = { id: string; title: string; terms?: string | null; state: string; banner_url?: string | null; settings?: { option_banners?: { option1?: string; option2?: string; thailand?: string } } };
 
 function ChooseOption({ scheme, only, reload }: { scheme: SellMoreScheme; only: boolean; reload: () => Promise<unknown> }) {
     const { toast } = useToast();
@@ -368,16 +369,17 @@ function Earned({ schemeId, data, reload }: { schemeId: string; data: StoreSellM
 }
 
 /** `thailandOnly` shows just the Thailand scheme, opened from its own card in the list. */
-export function SellMoreView({ scheme, data, onBack, onRefresh, thailandOnly = false }: {
+export function SellMoreView({ scheme, data, onBack, onRefresh, thailandOnly = false, startAdd = false }: {
     scheme: SellMoreScheme; thailandOnly?: boolean;
     data: StoreSellMore; onBack: () => void; onRefresh: () => Promise<unknown>;
+    /** Opened from the list's "Add invoice" on Buy More: its invoice form opens straight away. */
+    startAdd?: boolean;
 }) {
     const { t, tr, locale } = useLanguage();
     const [refreshing, setRefreshing] = useState(false);
     const optionBanner = data.option === "buy_more" ? scheme.settings?.option_banners?.option2 : scheme.settings?.option_banners?.option1;
     const poster = (data.option && optionBanner) || scheme.banner_url;
     const started = data.months.filter(m => !m.future);
-    const showThailand = Boolean(data.thailand || data.can_add_thailand);
     const rules = (
         <div className="space-y-4">
             {poster && <Banner url={poster} title={scheme.title} />}
@@ -387,7 +389,6 @@ export function SellMoreView({ scheme, data, onBack, onRefresh, thailandOnly = f
                     {scheme.terms && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{scheme.terms}</p>}
                 </Card>
             ) : <SellMoreRules target={started[started.length - 1]?.target ?? null} />}
-            {showThailand && <ThailandRules />}
         </div>
     );
     return (
@@ -406,20 +407,23 @@ export function SellMoreView({ scheme, data, onBack, onRefresh, thailandOnly = f
             </div>
             {thailandOnly ? (
                 <>
-                    <ThailandCard schemeId={scheme.id} data={data.thailand ?? NO_THAILAND} buyMore={data.buy_more} canAdd={data.can_add_thailand} reload={onRefresh} />
-                    <ThailandRules />
+                    {scheme.settings?.option_banners?.thailand && <Banner url={scheme.settings.option_banners.thailand} title={tr("Thailand Trip 2027", "थाईलैंड ट्रिप 2027")} small />}
+                    <ThailandCard schemeId={scheme.id} data={data.thailand ?? NO_THAILAND} buyMore={data.buy_more} canAdd={data.can_add_thailand} reload={onRefresh}
+                        note={data.option === "buy_more" ? (
+                            <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm leading-6 text-sky-900">
+                                <Gift className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />{THAILAND_FOC_NOTE(tr)}
+                            </p>
+                        ) : undefined} />
                 </>
             ) : data.option === "buy_more" && data.buy_more ? (
-                <BuyMoreView schemeId={scheme.id} data={data.buy_more} thailand={data.thailand} canAddThailand={data.can_add_thailand} rules={rules} reload={onRefresh} />
+                <BuyMoreView schemeId={scheme.id} data={data.buy_more} thailand={data.thailand} rules={rules} reload={onRefresh} startAdd={startAdd} />
             ) : data.option ? (
                 <Tabs defaultValue="points">
                     <SchemeTabs tabs={[
                         { id: "points", label: tr("My points", "मेरे पॉइंट") },
-                        ...(showThailand ? [{ id: "thailand", label: tr("Thailand", "थाईलैंड"), dot: Boolean(data.thailand?.left) }] : []),
                         { id: "rules", label: tr("Rules", "नियम") },
                     ]} />
                     <TabsContent value="points" className="mt-5 space-y-4"><Earned schemeId={scheme.id} data={data} reload={onRefresh} /></TabsContent>
-                    {showThailand && <TabsContent value="thailand" className="mt-5"><ThailandCard schemeId={scheme.id} data={data.thailand ?? NO_THAILAND} canAdd={data.can_add_thailand} reload={onRefresh} /></TabsContent>}
                     <TabsContent value="rules" className="mt-5">{rules}</TabsContent>
                 </Tabs>
             ) : (
