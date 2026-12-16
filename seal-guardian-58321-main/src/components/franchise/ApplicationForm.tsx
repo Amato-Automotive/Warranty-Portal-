@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Check, FileText, ImagePlus, Loader2, X } from "l
 import { compressImage } from "@/lib/imageCompression";
 import { cn } from "@/lib/utils";
 import {
-    APPROACHES, AREA_POTENTIAL, BRANDS, COUNTER_PERSONS, FEE_STATUS, GO_AHEAD, LEGAL_AGREEMENT, MAX_STORE_IMAGES, OWNERSHIP_TYPES, PREMISES,
+    APPROACHES, AREA_POTENTIAL, BRANDS, COUNTER_PERSONS, FEE_STATUS, GO_AHEAD, LEGAL_AGREEMENT, MAX_STORE_IMAGES, MIN_STORE_IMAGES, OWNERSHIP_TYPES, PREMISES,
     QUALIFICATIONS, REPUTATION, SHOP_CATEGORIES, YES_NO,
 } from "@/lib/franchiseEnquiries";
 
@@ -101,7 +101,7 @@ export function ApplicationForm({ initial, kept, mobile, withAssessment, initial
         { title: "Applicant", need: () => (f.client_name?.trim() ? null : "Enter the client name") },
         { title: "Business", need: () => (f.store_name?.trim() ? null : "Enter the store name") },
         { title: "Shop", need: () => (!f.address?.trim() ? "Enter the shop address" : !/^[1-9]\d{5}$/.test(f.pincode ?? "") ? "Enter the 6-digit pincode" : null) },
-        { title: "Photos", need: () => null },
+        { title: "Photos", need: () => (photoCount < MIN_STORE_IMAGES ? `Add at least ${MIN_STORE_IMAGES} store photos: shop front, inside the shop and the road view` : null) },
         ...(withAssessment ? [{ title: "Your assessment", need: () => null }] : []),
     ];
     const last = step === steps.length - 1;
@@ -204,7 +204,7 @@ export function ApplicationForm({ initial, kept, mobile, withAssessment, initial
 
                 {step === 4 && (
                     <>
-                        <Field label="Store images" hint={`${photoCount} of ${MAX_STORE_IMAGES}`}>
+                        <Field label="Store images" need hint={`${photoCount} of ${MAX_STORE_IMAGES} · at least ${MIN_STORE_IMAGES}`}>
                             <p className="text-sm text-slate-500">Shop front, inside the shop, and the road view standing in front of the shop facing the road.</p>
                             <div className="grid grid-cols-2 gap-2.5">
                                 {keepImgs.map(u => (

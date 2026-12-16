@@ -27,6 +27,8 @@ export const LEGAL_AGREEMENT = ["MoU", "Not yet"];
 export const FEE_STATUS = ["Full fee received", "Partially received", "Not yet"];
 
 export const MAX_STORE_IMAGES = 4;
+/** At least 3 store photos (16 Dec 2026): shop front, inside, road view. Matches the server. */
+export const MIN_STORE_IMAGES = 3;
 
 /** States and union territories, spelt as the server spells them (server: indianStates.ts). */
 export const STATES = [
@@ -71,6 +73,8 @@ export interface Enquiry {
     site_status: string | null; received_at: string | null; asm_id: string | null; asm_name: string | null; asm_by: string | null;
     admin_only: boolean; status: EnquiryStatus; applied_brand?: string | null; filled_by: "applicant" | "asm" | null; filled_at: string | null; form_sent_at: string | null;
     updated_at: string;
+    /** Sent with head office's list (16 Dec 2026) for its filters, columns and export; not with the ASM's. */
+    application?: Application | null; assessment?: Assessment | null; filled_by_name?: string | null; form_sent_by?: string | null;
 }
 
 export interface EnquiryDetail extends Enquiry {

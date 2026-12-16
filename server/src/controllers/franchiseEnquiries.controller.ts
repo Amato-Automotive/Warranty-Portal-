@@ -55,6 +55,9 @@ async function addHistory(id: string, entry: Record<string, unknown>) {
     await db.execute('UPDATE franchise_enquiries SET history = ? WHERE id = ?', [JSON.stringify(list.slice(-200)), id]);
 }
 
+/** Statuses an ASM may set only with a note. */
+const NEEDS_NOTE = new Set(['approved', 'closed']);
+
 const who = (req: AuthRequest, asmName?: string | null) => req.user?.role === 'asm' ? `${asmName || (req.user as any)?.name || 'ASM'} (ASM)` : `Head office${(req.user as any)?.name ? ` · ${(req.user as any).name}` : ''}`;
 
 const logAction = (req: AuthRequest, actionType: string, r: any, details: Record<string, unknown> = {}) =>
@@ -158,13 +161,22 @@ const bodyOf = (req: Request, key: string) => {
 export class FranchiseEnquiriesController {
     /* ---------------- Head office ---------------- */
 
-    /** GET /api/franchise-enquiries/admin — every enquiry, newest first. */
+    /**
+     * GET /api/franchise-enquiries/admin — every enquiry, newest first, with
+     * its application and assessment for head office's filters, columns and
+     * Excel export (16 Dec 2026). Not the form token: the link stays behind
+     * its own button.
+     */
     static async adminList(_req: AuthRequest, res: Response) {
         try {
             const [rows]: any = await db.query(
-                `SELECT ${LIST_COLS} FROM franchise_enquiries e LEFT JOIN asms a ON a.id = e.asm_id ORDER BY COALESCE(e.received_at, e.created_at) DESC, e.id DESC`);
+                `SELECT ${LIST_COLS}, e.application, e.assessment, e.filled_by_name, e.form_sent_by
+                   FROM franchise_enquiries e LEFT JOIN asms a ON a.id = e.asm_id ORDER BY COALESCE(e.received_at, e.created_at) DESC, e.id DESC`);
             const [asms]: any = await db.query('SELECT id, name, is_active FROM asms ORDER BY name');
-            res.json({ success: true, enquiries: rows.map(card), asms: asms.map((a: any) => ({ id: String(a.id), name: a.name, active: Boolean(a.is_active) })), sync: await syncState() });
+            res.json({ success: true, enquiries: rows.map((r: any) => ({
+                ...card(r), application: parse(r.application, null), assessment: parse(r.assessment, null),
+                filled_by_name: r.filled_by_name ?? null, form_sent_by: r.form_sent_by ?? null,
+            })), asms: asms.map((a: any) => ({ id: String(a.id), name: a.name, active: Boolean(a.is_active) })), sync: await syncState() });
         } catch (e) { console.error('[Franchise enquiries] list:', e); res.status(500).json({ success: false, error: 'Could not load the enquiries' }); }
     }
 
@@ -315,7 +327,13 @@ export class FranchiseEnquiriesController {
     static async asmUpdate(req: AuthRequest, res: Response) {
         try {
             const got = await asmEnquiry(req, res);
-            if (got) return applyUpdate(req, res, got.r, who(req, got.asm.name));
+            if (!got) return;
+            /* An ASM approving or closing an enquiry says why (16 Dec 2026); the note goes in its history. */
+            const to = req.body?.status != null ? readStatus(req.body.status) : null;
+            if (to && NEEDS_NOTE.has(to) && to !== got.r.status && !String(req.body?.note ?? '').trim()) {
+                return res.status(400).json({ success: false, error: `Add a note saying why it is ${STATUS_LABEL[to]?.toLowerCase() ?? to}` });
+            }
+            return applyUpdate(req, res, got.r, who(req, got.asm.name));
         } catch (e) { console.error('[Franchise enquiries] asm update:', e); res.status(500).json({ success: false, error: 'Could not save' }); }
     }
 

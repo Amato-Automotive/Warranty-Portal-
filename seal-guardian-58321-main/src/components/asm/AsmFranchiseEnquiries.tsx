@@ -23,6 +23,8 @@ import {
 
 const AVATAR = ["bg-orange-500", "bg-blue-500", "bg-purple-500", "bg-emerald-500", "bg-rose-500", "bg-amber-500"];
 const avatarFor = (seed: string) => AVATAR[[...seed].reduce((t, c) => t + c.charCodeAt(0), 0) % AVATAR.length];
+/** Statuses the ASM sets only with a note saying why. */
+const NOTE_FOR = new Set(["approved", "closed"]);
 const Pill = ({ s, small }: { s: string; small?: boolean }) => { const st = statusOf(s); return <span className={cn("whitespace-nowrap rounded-full font-bold ring-1", small ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs", st.tone)}>{st.label}</span>; };
 const shortDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }) : "");
 const tenDigits = (m: string | null) => (m && /^\d{10}$/.test(m) ? m : null);
@@ -139,6 +141,8 @@ function EnquiryView({ id, onBack }: { id: string; onBack: () => void }) {
     const [confirmSend, setConfirmSend] = useState(false);
     const [busy, setBusy] = useState<string | null>(null);
     const [note, setNote] = useState("");
+    /** Approved or Closed waits here for its reason (16 Dec 2026). */
+    const [closing, setClosing] = useState<{ to: string; label: string; why: string } | null>(null);
 
     const load = useCallback(() => api.get(`/asm-portal/franchise-enquiries/${id}`).then(r => setD(r.data.enquiry))
         .catch(e => { toast({ title: "Could not open the enquiry", description: getErrorMessage(e, "Try again"), variant: "destructive" }); onBack(); }), [id, toast, onBack]);
@@ -294,12 +298,28 @@ function EnquiryView({ id, onBack }: { id: string; onBack: () => void }) {
                 <div className="flex flex-wrap gap-1.5">
                     {STATUSES.map(s => (
                         <button key={s.id} type="button" disabled={busy === "status" || d.status === s.id}
-                            onClick={() => act("status", () => api.put(`/asm-portal/franchise-enquiries/${id}`, { status: s.id }), `Marked ${s.label.toLowerCase()}`)}
-                            className={cn("h-9 rounded-full px-3.5 text-[13px] font-bold transition", d.status === s.id ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-600 active:bg-slate-50")}>
+                            onClick={() => NOTE_FOR.has(s.id) ? setClosing({ to: s.id, label: s.label, why: "" })
+                                : act("status", () => api.put(`/asm-portal/franchise-enquiries/${id}`, { status: s.id }), `Marked ${s.label.toLowerCase()}`)}
+                            className={cn("h-9 rounded-full px-3.5 text-[13px] font-bold transition", d.status === s.id ? "bg-slate-900 text-white" : closing?.to === s.id ? "border-2 border-orange-400 bg-orange-50 text-orange-800" : "border border-slate-200 bg-white text-slate-600 active:bg-slate-50")}>
                             {s.label}
                         </button>
                     ))}
                 </div>
+                {closing && (
+                    <div className="grid gap-2 rounded-xl border border-orange-200 bg-orange-50/60 p-3">
+                        <label htmlFor="fe-why" className="text-[13px] font-bold text-slate-700">Why is it {closing.label.toLowerCase()}?<span className="text-orange-600"> *</span></label>
+                        <textarea id="fe-why" rows={3} autoFocus value={closing.why} onChange={e => setClosing({ ...closing, why: e.target.value })}
+                            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[15px] outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100" />
+                        <div className="flex gap-2">
+                            <button type="button" disabled={!closing.why.trim() || busy === "status"}
+                                onClick={async () => { if (await act("status", () => api.put(`/asm-portal/franchise-enquiries/${id}`, { status: closing.to, note: closing.why.trim() }), `Marked ${closing.label.toLowerCase()}`)) setClosing(null); }}
+                                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-500 text-sm font-black text-white disabled:bg-slate-200 disabled:text-slate-400">
+                                {busy === "status" && <Loader2 className="h-4 w-4 animate-spin" />}Mark {closing.label.toLowerCase()}
+                            </button>
+                            <button type="button" disabled={busy === "status"} onClick={() => setClosing(null)} className="h-11 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-600">Cancel</button>
+                        </div>
+                    </div>
+                )}
                 <div className="flex gap-2">
                     <input id="fe-note" value={note} onChange={e => setNote(e.target.value)} placeholder="Add a note" aria-label="Note"
                         className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3.5 text-[15px] outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100" />
