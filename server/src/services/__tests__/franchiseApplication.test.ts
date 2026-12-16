@@ -3,22 +3,23 @@ import assert from 'node:assert/strict';
 import { readApplication, readAssessment, readStatus } from '../franchiseApplication.js';
 import { phoneForMessage, readManualLead, siteFields, tenDigits } from '../franchiseLeadFields.js';
 
-const base = { brand: 'AFAC', client_name: 'Rohit Yadav', store_name: 'Yadav Car Decor', address: 'Shop 12, Sector 14 Market', pincode: '122001' };
+const photos = ['https://x/front.jpg', 'https://x/inside.jpg', 'https://x/road.jpg'];
+const base = { brand: 'AFAC', client_name: 'Rohit Yadav', store_name: 'Yadav Car Decor', address: 'Shop 12, Sector 14 Market', pincode: '122001', keep_store_images: photos };
 
 describe('readApplication', () => {
-    test('the four needed answers are enough', () => {
+    test('the needed answers and 3 store photos are enough', () => {
         const r = readApplication(base);
         assert.ok('value' in r);
         assert.equal(r.value.pincode, '122001');
         assert.equal(r.value.brand, 'AFAC');
-        assert.deepEqual(r.value.store_images, []);
+        assert.deepEqual(r.value.store_images, photos);
         assert.equal(r.value.gst_number, null);
     });
 
     test('says what is missing', () => {
         const r = readApplication({ pincode: '12345' });
         assert.ok('errors' in r);
-        assert.equal(r.errors.length, 5);
+        assert.equal(r.errors.length, 6);
         assert.ok(r.errors[0].startsWith('Applying for brand'));
         assert.ok(r.errors.some(e => e.startsWith('Pincode')));
     });
@@ -47,6 +48,15 @@ describe('readApplication', () => {
         const bad = readApplication({ ...base, shop_size_sqft: 'big', gst_number: '123', email: 'nope' });
         assert.ok('errors' in bad);
         assert.equal(bad.errors.length, 3);
+    });
+
+    test('fewer than 3 store photos is refused', () => {
+        const none = readApplication({ ...base, keep_store_images: [] });
+        assert.ok('errors' in none && none.errors[0].startsWith('Store images: add at least 3'));
+        const two = readApplication({ ...base, keep_store_images: photos.slice(0, 2) });
+        assert.ok('errors' in two);
+        const kept2new1 = readApplication({ ...base, keep_store_images: photos.slice(0, 2) }, { store_images: ['https://x/new.jpg'] });
+        assert.ok('value' in kept2new1 && kept2new1.value.store_images.length === 3);
     });
 
     test('store photos: kept and new together, at most 4', () => {

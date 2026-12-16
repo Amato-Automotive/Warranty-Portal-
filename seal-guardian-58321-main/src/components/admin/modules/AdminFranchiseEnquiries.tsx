@@ -1,27 +1,59 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CloudDownload, Copy, Loader2, Plus, RefreshCw, Search, Send } from "lucide-react";
+import * as XLSX from "xlsx";
+import { CloudDownload, Columns3, Copy, Download, Loader2, Plus, RefreshCw, Search, Send, X } from "lucide-react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApplicationSummary, AssessmentSummary } from "@/components/franchise/ApplicationSummary";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { NewEnquiryForm } from "@/components/franchise/NewEnquiry";
-import { STATUSES, historyText, placeText, sentBy, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState } from "@/lib/franchiseEnquiries";
+import {
+    BRANDS, FEE_STATUS, OWNERSHIP_TYPES, PREMISES, SHOP_CATEGORIES, STATUSES,
+    historyText, placeText, sentBy, sourceLabel, statusOf, when, type Enquiry, type EnquiryDetail, type SyncState,
+} from "@/lib/franchiseEnquiries";
+import { BUILT_IN, ENQUIRY_FIELDS, applicationStage, type FieldGroup } from "@/lib/franchiseEnquiryFields";
 
 /**
  * Franchise Enquiries (1 Dec 2026): the website's franchise leads, for head
  * office. A lead goes to the ASM of its state; a state with no ASM stays here,
  * and so do the older ones with no place, unless given to an ASM.
+ *
+ * 16 Dec 2026: filters on every field the enquiry and its application carry,
+ * extra columns from the application and the assessment, and an Excel / CSV
+ * export of what the filters show, with every field.
  */
 
 type Asm = { id: string; name: string; active: boolean };
 const PAGE = 100;
 const sel = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm";
 const Pill = ({ s }: { s: string }) => { const st = statusOf(s); return <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ring-1", st.tone)}>{st.label}</span>; };
+
+/** The filters besides status, ASM and the search box; "" is "any". */
+const NO_FILTERS = {
+    from: "", to: "", state: "", city: "", category: "", source: "", brand: "", stage: "", filledBy: "",
+    assessed: "", fee: "", premises: "", ownership: "", shopCategory: "",
+};
+type Filters = typeof NO_FILTERS;
+const NONE = "__none";
+
+/** The India-time day of a timestamp, "2026-12-16", to compare with the date boxes. */
+const dayOf = (iso: string | null | undefined) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+};
+
+/** A value matches a filter: any, "none" (blank), or equal. */
+const fits = (want: string, have: string | null | undefined) => !want || (want === NONE ? !have : have === want);
+
+const COLS_KEY = "franchise-enquiries-columns";
+const GROUPS: FieldGroup[] = ["Enquiry", "Application", "Assessment"];
 
 export function AdminFranchiseEnquiries() {
     const { toast } = useToast();
@@ -33,25 +65,72 @@ export function AdminFranchiseEnquiries() {
     const [status, setStatus] = useState("");
     const [asm, setAsm] = useState("");
     const [q, setQ] = useState("");
+    const [f, setF] = useState<Filters>(NO_FILTERS);
     const [page, setPage] = useState(0);
     const [openId, setOpenId] = useState<string | null>(null);
     const [adding, setAdding] = useState(false);
+    const [extra, setExtra] = useState<string[]>(() => {
+        try { const v = JSON.parse(localStorage.getItem(COLS_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x: unknown) => typeof x === "string") : []; } catch { return []; }
+    });
+    useEffect(() => { try { localStorage.setItem(COLS_KEY, JSON.stringify(extra)); } catch { /* private mode */ } }, [extra]);
 
     const load = useCallback(() => api.get("/franchise-enquiries/admin").then(r => { setRows(r.data.enquiries); setAsms(r.data.asms); setSync(r.data.sync); })
         .catch(e => toast({ title: "Could not load the enquiries", description: getErrorMessage(e, "Try again"), variant: "destructive" })), [toast]);
     useEffect(() => { load(); }, [load]);
 
-    const shown = useMemo(() => {
+    const set = (k: keyof Filters) => (v: string) => setF(x => ({ ...x, [k]: v, ...(k === "state" ? { city: "" } : {}) }));
+    const opts = useMemo(() => {
+        const list = rows ?? [];
+        const uniq = (vals: (string | null | undefined)[]) => [...new Set(vals.filter((v): v is string => Boolean(v)))].sort((a, b) => a.localeCompare(b));
+        return {
+            states: uniq(list.map(e => e.state)),
+            cities: uniq(list.filter(e => !f.state || e.state === f.state).map(e => e.city)),
+            categories: uniq(list.map(e => e.category)),
+            sources: uniq(list.map(e => e.source)),
+        };
+    }, [rows, f.state]);
+
+    /* Everything but the status, so the status tiles count what the other filters leave. */
+    const filtered = useMemo(() => {
         const t = q.trim().toLowerCase();
-        return (rows ?? []).filter(e => (!status || e.status === status)
-            && (!asm || (asm === "none" ? !e.asm_id && !e.admin_only : asm === "ho" ? e.admin_only && !e.asm_id : e.asm_id === asm))
-            && (!t || [e.name, e.mobile, e.email, e.store_name, e.location, e.city, e.state, e.pincode, e.enquiry_no].some(v => String(v ?? "").toLowerCase().includes(t))));
-    }, [rows, status, asm, q]);
-    useEffect(() => { setPage(0); }, [status, asm, q]);
+        return (rows ?? []).filter(e => {
+            const app = e.application, as = e.assessment, day = dayOf(e.received_at);
+            return (!asm || (asm === "none" ? !e.asm_id && !e.admin_only : asm === "ho" ? e.admin_only && !e.asm_id : e.asm_id === asm))
+                && (!f.from || (day && day >= f.from)) && (!f.to || (day && day <= f.to))
+                && fits(f.state, e.state) && fits(f.city, e.city) && fits(f.category, e.category) && fits(f.source, e.source)
+                && fits(f.brand, app?.brand) && (!f.stage || applicationStage(e) === f.stage) && (!f.filledBy || e.filled_by === f.filledBy)
+                && (!f.assessed || (f.assessed === "yes" ? Boolean(as) : !as))
+                && fits(f.fee, as?.fee_status) && fits(f.premises, app?.premises) && fits(f.ownership, app?.ownership_type) && fits(f.shopCategory, as?.shop_category)
+                && (!t || [e.name, e.mobile, e.email, e.store_name, e.location, e.city, e.state, e.pincode, e.enquiry_no, app?.client_name, app?.store_name, app?.gst_number, app?.address, app?.email]
+                    .some(v => String(v ?? "").toLowerCase().includes(t)));
+        });
+    }, [rows, asm, f, q]);
+    const shown = useMemo(() => filtered.filter(e => !status || e.status === status), [filtered, status]);
+    useEffect(() => { setPage(0); }, [status, asm, q, f]);
+
+    const active = Object.values(f).filter(Boolean).length + (asm ? 1 : 0) + (q.trim() ? 1 : 0) + (status ? 1 : 0);
+    const clearAll = () => { setF(NO_FILTERS); setAsm(""); setQ(""); setStatus(""); };
+    const extraFields = ENQUIRY_FIELDS.filter(x => extra.includes(x.id));
+
+    /* What the filters show, every field, newest first. */
+    const exportAs = (kind: "xlsx" | "csv") => {
+        if (!shown.length) return;
+        const header = ENQUIRY_FIELDS.map(x => x.label);
+        const data = shown.map(e => Object.fromEntries(ENQUIRY_FIELDS.map(x => [x.label, x.get(e) ?? ""])));
+        const ws = XLSX.utils.json_to_sheet(data, { header });
+        ws["!cols"] = header.map(h => ({ wch: Math.min(40, Math.max(10, h.length + 2)) }));
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Franchise enquiries");
+        const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        XLSX.writeFile(wb, `franchise-enquiries_${day}.${kind}`, { bookType: kind });
+    };
 
     if (!rows) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
-    const count = (s: string) => rows.filter(e => e.status === s).length;
+    const count = (s: string) => filtered.filter(e => e.status === s).length;
     const pageRows = shown.slice(page * PAGE, page * PAGE + PAGE);
+    const cell = (v: string | number | null) => (v == null || v === "" ? <span className="text-slate-300">—</span>
+        : typeof v === "string" && /^https?:\/\//.test(v) ? <a href={v.split("\n")[0]} target="_blank" rel="noreferrer" onClick={ev => ev.stopPropagation()} className="font-semibold text-orange-700">{v.includes("\n") ? `${v.split("\n").length} photos` : "Open"}</a>
+        : v);
 
     return (
         <div className="space-y-4">
@@ -60,13 +139,17 @@ export function AdminFranchiseEnquiries() {
                     <h1 className="text-2xl font-black text-slate-900">Franchise Enquiries</h1>
                     <p className="text-sm text-slate-500">From the website's Become a Franchise form, and added by hand</p>
                 </div>
-                {canWrite && <Button onClick={() => setAdding(true)} className="bg-orange-500 font-bold hover:bg-orange-600"><Plus className="mr-1.5 h-4 w-4" />Add enquiry</Button>}
+                <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" disabled={!shown.length} onClick={() => exportAs("xlsx")}><Download className="mr-1.5 h-4 w-4" />Excel</Button>
+                    <Button variant="outline" disabled={!shown.length} onClick={() => exportAs("csv")}><Download className="mr-1.5 h-4 w-4" />CSV</Button>
+                    {canWrite && <Button onClick={() => setAdding(true)} className="bg-orange-500 font-bold hover:bg-orange-600"><Plus className="mr-1.5 h-4 w-4" />Add enquiry</Button>}
+                </div>
             </div>
 
             {sync && <SyncBar sync={sync} canWrite={canWrite} onChanged={load} />}
 
             <div className="flex flex-wrap gap-2">
-                {[{ id: "", label: "All", n: rows.length }, ...STATUSES.map(s => ({ id: s.id, label: s.label, n: count(s.id) }))].map(c => (
+                {[{ id: "", label: "All", n: filtered.length }, ...STATUSES.map(s => ({ id: s.id, label: s.label, n: count(s.id) }))].map(c => (
                     <button key={c.id} type="button" onClick={() => setStatus(c.id)}
                         className={cn("grid min-w-[92px] rounded-lg border px-3 py-1.5 text-left", status === c.id ? "border-orange-400 bg-orange-50" : "border-slate-200 bg-white")}>
                         <span className="text-xs text-slate-500">{c.label}</span><span className="text-lg font-black tabular-nums text-slate-900">{c.n}</span>
@@ -74,21 +157,45 @@ export function AdminFranchiseEnquiries() {
                 ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[240px] flex-1"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-                    <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Name, mobile, email, store, city, state or pincode" className="h-9 pl-8" aria-label="Search" /></div>
-                <select value={asm} onChange={e => setAsm(e.target.value)} className={sel} aria-label="ASM">
-                    <option value="">All ASMs</option>
-                    <option value="none">No ASM</option>
-                    <option value="ho">Head office only (older leads)</option>
-                    {asms.map(a => <option key={a.id} value={a.id}>{a.name}{a.active ? "" : " (inactive)"}</option>)}
-                </select>
+            <div className="grid gap-2 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-[240px] flex-1"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+                        <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Name, mobile, email, store, GST, address, city, state or pincode" className="h-9 pl-8" aria-label="Search" /></div>
+                    <select value={asm} onChange={e => setAsm(e.target.value)} className={sel} aria-label="ASM">
+                        <option value="">All ASMs</option>
+                        <option value="none">No ASM</option>
+                        <option value="ho">Head office only (older leads)</option>
+                        {asms.map(a => <option key={a.id} value={a.id}>{a.name}{a.active ? "" : " (inactive)"}</option>)}
+                    </select>
+                    <label className="flex items-center gap-1.5 text-sm text-slate-600">From
+                        <Input type="date" value={f.from} max={f.to || undefined} onChange={e => set("from")(e.target.value)} className="h-9 w-[150px]" aria-label="Received from" /></label>
+                    <label className="flex items-center gap-1.5 text-sm text-slate-600">To
+                        <Input type="date" value={f.to} min={f.from || undefined} onChange={e => set("to")(e.target.value)} className="h-9 w-[150px]" aria-label="Received to" /></label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Pick label="State" value={f.state} onChange={set("state")} options={opts.states} blank="No state" />
+                    <Pick label="City" value={f.city} onChange={set("city")} options={opts.cities} blank="No city" />
+                    <Pick label="Type" value={f.category} onChange={set("category")} options={opts.categories} />
+                    <Pick label="Source" value={f.source} onChange={set("source")} options={opts.sources} labels={Object.fromEntries(opts.sources.map(s => [s, sourceLabel(s)]))} />
+                    <Pick label="Application" value={f.stage} onChange={set("stage")} options={["not_sent", "sent", "filled"]} labels={{ not_sent: "Form not sent", sent: "Sent, not filled", filled: "Filled" }} />
+                    <Pick label="Filled by" value={f.filledBy} onChange={set("filledBy")} options={["applicant", "asm"]} labels={{ applicant: "Applicant", asm: "ASM" }} />
+                    <Pick label="Applying for" value={f.brand} onChange={set("brand")} options={BRANDS.map(b => b.id)} labels={Object.fromEntries(BRANDS.map(b => [b.id, b.label]))} blank="Not filled" />
+                    <Pick label="Premises" value={f.premises} onChange={set("premises")} options={PREMISES} blank="Not given" />
+                    <Pick label="Ownership" value={f.ownership} onChange={set("ownership")} options={OWNERSHIP_TYPES} blank="Not given" />
+                    <Pick label="Assessment" value={f.assessed} onChange={set("assessed")} options={["yes", "no"]} labels={{ yes: "Assessed by ASM", no: "Not assessed" }} />
+                    <Pick label="Shop category" value={f.shopCategory} onChange={set("shopCategory")} options={SHOP_CATEGORIES} blank="Not given" />
+                    <Pick label="Franchise fee" value={f.fee} onChange={set("fee")} options={FEE_STATUS} blank="Not given" />
+                    <span className="ml-auto flex items-center gap-2">
+                        <ColumnPicker extra={extra} onChange={setExtra} />
+                        {active > 0 && <Button variant="ghost" size="sm" onClick={clearAll}><X className="mr-1 h-3.5 w-3.5" />Clear filters ({active})</Button>}
+                    </span>
+                </div>
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                 <table className="w-full min-w-[980px] text-sm">
                     <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                        <tr>{["Received", "Applicant", "Place", "Store", "Type", "ASM", "Status", "Application"].map(h => <th key={h} className="px-3 py-2.5 font-bold">{h}</th>)}</tr>
+                        <tr>{[...["Received", "Applicant", "Place", "Store", "Type", "ASM", "Status", "Application"], ...extraFields.map(x => x.label)].map(h => <th key={h} className="whitespace-nowrap px-3 py-2.5 font-bold">{h}</th>)}</tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {pageRows.map(e => (
@@ -101,9 +208,10 @@ export function AdminFranchiseEnquiries() {
                                 <td className="px-3 py-2.5">{e.asm_name ? e.asm_name : e.admin_only ? <span className="text-slate-500">Head office only</span> : <span className="font-semibold text-rose-600">No ASM</span>}</td>
                                 <td className="px-3 py-2.5"><Pill s={e.status} /></td>
                                 <td className="px-3 py-2.5 text-xs text-slate-500">{e.filled_at ? (e.filled_by === "asm" ? "By ASM" : "By applicant") : e.form_sent_at ? `Sent ${when(e.form_sent_at)}` : "—"}{e.applied_brand && <StoreTypeTag b={e.applied_brand} />}</td>
+                                {extraFields.map(x => <td key={x.id} className="max-w-[260px] break-words px-3 py-2.5 text-slate-700">{cell(x.get(e))}</td>)}
                             </tr>
                         ))}
-                        {!pageRows.length && <tr><td colSpan={8} className="px-4 py-10 text-center text-slate-500">{rows.length ? "No enquiry matches." : "No enquiries yet."}</td></tr>}
+                        {!pageRows.length && <tr><td colSpan={8 + extraFields.length} className="px-4 py-10 text-center text-slate-500">{rows.length ? "No enquiry matches." : "No enquiries yet."}</td></tr>}
                     </tbody>
                 </table>
             </div>
@@ -128,6 +236,47 @@ export function AdminFranchiseEnquiries() {
             )}
             {openId && <EnquiryDialog id={openId} asms={asms} contactName={sync?.contact?.name ?? null} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={load} />}
         </div>
+    );
+}
+
+/** One filter dropdown: "All …", an optional "blank" choice, then the values. */
+function Pick({ label, value, onChange, options, labels, blank }: { label: string; value: string; onChange: (v: string) => void; options: string[]; labels?: Record<string, string>; blank?: string }) {
+    return (
+        <select value={value} onChange={e => onChange(e.target.value)} aria-label={label}
+            className={cn(sel, value && "border-orange-400 bg-orange-50 font-semibold text-orange-900")}>
+            <option value="">{label}: all</option>
+            {blank && <option value={NONE}>{blank}</option>}
+            {options.map(o => <option key={o} value={o}>{labels?.[o] ?? o}</option>)}
+        </select>
+    );
+}
+
+/** Extra columns for the table, from every field the enquiry, its form and the assessment carry. */
+function ColumnPicker({ extra, onChange }: { extra: string[]; onChange: (v: string[]) => void }) {
+    const pickable = ENQUIRY_FIELDS.filter(x => !BUILT_IN.has(x.id));
+    const toggle = (id: string, on: boolean) => onChange(on ? pickable.map(x => x.id).filter(x => x === id || extra.includes(x)) : extra.filter(x => x !== id));
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button variant="outline" size="sm"><Columns3 className="mr-1.5 h-3.5 w-3.5" />Columns{extra.length ? ` (${extra.length})` : ""}</Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[70vh] w-80 overflow-y-auto p-3">
+                <div className="mb-2 flex items-center justify-between">
+                    <span className="text-sm font-bold text-slate-900">Show more columns</span>
+                    {extra.length > 0 && <button type="button" onClick={() => onChange([])} className="text-xs font-semibold text-orange-700">Clear</button>}
+                </div>
+                {GROUPS.map(g => (
+                    <div key={g} className="mb-2">
+                        <p className="mb-1 text-[11px] font-black uppercase tracking-wide text-slate-400">{g === "Enquiry" ? "Enquiry" : g === "Application" ? "Application form" : "ASM assessment"}</p>
+                        {pickable.filter(x => x.group === g).map(x => (
+                            <label key={x.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-slate-50">
+                                <Checkbox checked={extra.includes(x.id)} onCheckedChange={v => toggle(x.id, v === true)} />{x.label}
+                            </label>
+                        ))}
+                    </div>
+                ))}
+            </PopoverContent>
+        </Popover>
     );
 }
 

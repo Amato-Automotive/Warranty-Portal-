@@ -758,6 +758,7 @@ export function registerAsmRoutes(on: On, S: any, d: Deps) {
     });
     on("PUT", "/asm-portal/franchise-enquiries/:id", ({ p, body }: any) => {
         const e = enquiryOf(p[0]);
+        if (["approved", "closed"].includes(body.status) && body.status !== e.status && !String(body.note ?? "").trim()) d.fail(400, `Add a note saying why it is ${body.status}`);
         if (body.status) { log(e, "Status changed", { from: e.status, to: body.status }); e.status = body.status; }
         if (String(body.note ?? "").trim()) log(e, "Note", { note: String(body.note).trim() });
         return { success: true, enquiry: e };

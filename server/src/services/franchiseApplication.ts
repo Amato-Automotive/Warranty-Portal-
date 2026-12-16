@@ -26,6 +26,11 @@ export const FEE_STATUS = ['Full fee received', 'Partially received', 'Not yet']
 
 /** Up to 4 store photos: shop front, inside, and the road seen from the shop. */
 export const MAX_STORE_IMAGES = 4;
+/**
+ * At least 3 (16 Dec 2026): the step was optional and an applicant sent the
+ * form with none, which left head office nothing to judge the shop by.
+ */
+export const MIN_STORE_IMAGES = 3;
 
 export interface Application {
     brand: string;
@@ -119,6 +124,7 @@ export function readApplication(body: any, files: FormFiles = {}): { value: Appl
 
     const store_images = [...urls(body?.keep_store_images), ...(files.store_images ?? [])];
     if (store_images.length > MAX_STORE_IMAGES) errors.push(`Store images: up to ${MAX_STORE_IMAGES} photos`);
+    else if (store_images.length < MIN_STORE_IMAGES) errors.push(`Store images: add at least ${MIN_STORE_IMAGES} photos (shop front, inside the shop and the road view)`);
     const view_blocked = pick(body?.view_blocked, YES_NO, 'Anything blocking the view', errors);
 
     const value: Application = {
