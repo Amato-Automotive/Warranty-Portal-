@@ -163,6 +163,19 @@ describe('diffSubmission', () => {
         assert.ok('Serial Number' in diffSubmission(before, after, 'ppf'));
     });
 
+    test('a corrected seat-cover UID is reported', () => {
+        const changes = diffSubmission(
+            { uid: '26082302468220', product_details: {} },
+            { uid: '26102202484297', product_details: {} },
+            'seat-cover',
+        );
+        assert.deepEqual(changes, { UID: { before: '26082302468220', after: '26102202484297' } });
+    });
+
+    test('an unchanged UID is not reported', () => {
+        assert.deepEqual(diffSubmission({ uid: '26082302468220' }, { uid: '26082302468220' }, 'seat-cover'), {});
+    });
+
     test('fields and photos are reported together', () => {
         const changes = diffSubmission(
             { customer_name: 'Kunal', product_details: { photos: { warranty: 'old.jpg' } } },

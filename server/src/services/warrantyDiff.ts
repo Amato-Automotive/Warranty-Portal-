@@ -176,6 +176,17 @@ export function diffSubmission(
         changes[label] = { before: wasSerial, after: nowSerial };
     }
 
+    /*
+     * A seat cover's UID lives on the row itself. It was never compared, so a
+     * store correcting the UID an admin had rejected left a history that only
+     * said the purchase date changed — and the admin rejected it again.
+     */
+    if ('uid' in after) {
+        const wasUid = normaliseValue(before?.uid);
+        const nowUid = normaliseValue(after.uid);
+        if (wasUid !== nowUid) changes['UID'] = { before: wasUid, after: nowUid };
+    }
+
     return changes;
 }
 
