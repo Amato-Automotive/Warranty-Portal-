@@ -1719,25 +1719,32 @@ export class SchemeController {
             const scheme = await loadScheme(req.params.id);
             if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
             const [parts]: any = await db.execute(
-                `SELECT sp.store_id, sp.terms, vd.store_name, vd.store_code, vd.city, vd.state, vd.is_franchise, COALESCE(vd.allowed_brands, 'AF') AS brand
-                   FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id WHERE sp.scheme_id = ?`, [scheme.id]);
+                `SELECT sp.store_id, sp.terms, vd.user_id, a.name AS asm, vd.store_name, vd.store_code, vd.city, vd.state, vd.is_franchise, COALESCE(vd.allowed_brands, 'AF') AS brand
+                   FROM scheme_participants sp JOIN vendor_details vd ON vd.id = sp.store_id LEFT JOIN asms a ON a.id = vd.asm_id WHERE sp.scheme_id = ?`, [scheme.id]);
             const [invRows]: any = await db.execute('SELECT * FROM scheme_buy_invoices WHERE scheme_id = ? ORDER BY created_at DESC', [scheme.id]);
             const [claimRows]: any = await db.execute('SELECT id, store_id, offer, offer1_qty, offer2_qty, used, status, note, requested_at, sent_at FROM scheme_free_sets WHERE scheme_id = ?', [scheme.id]);
             const [thaiClaimRows]: any = await db.execute('SELECT * FROM scheme_thailand_claims WHERE scheme_id = ? ORDER BY requested_at DESC', [scheme.id]);
             const thaiClaims = thaiClaimRows.map(readThailandClaim);
             const [dists]: any = await db.execute('SELECT id, name FROM distributors');
             const distName = new Map<string, string>(dists.map((d: any) => [String(d.id), String(d.name)]));
+            /* For the download: each store's distributors, and who reviewed an invoice. */
+            const [maps]: any = await db.execute('SELECT fd.franchise_user_id AS u, TRIM(d.name) AS name FROM franchise_distributors fd JOIN distributors d ON d.id = fd.distributor_id ORDER BY d.name');
+            const distsOf = new Map<string, string[]>();
+            for (const m of maps) distsOf.set(String(m.u), [...(distsOf.get(String(m.u)) ?? []), String(m.name)]);
+            const [reviewers]: any = await db.execute('SELECT DISTINCT p.id, p.name FROM scheme_buy_invoices i JOIN profiles p ON p.id = i.reviewed_by WHERE i.scheme_id = ?', [scheme.id]);
+            const reviewer = new Map<string, string>(reviewers.map((x: any) => [String(x.id), String(x.name ?? '').trim()]));
             const store = new Map<string, any>(parts.map((p: any) => [String(p.store_id), p]));
             const info = (id: string) => {
                 const p = store.get(id);
                 return { store_id: id, store_name: String(p?.store_name ?? 'Store').trim(), store_code: p?.store_code ?? null, city: p?.city ?? null, state: p?.state ?? null,
-                    type: !p ? null : p.is_franchise ? String(p.brand ?? 'AF').toUpperCase() : 'Distributor', option: p ? optionOf(json<any>(p.terms, {})) : null };
+                    type: !p ? null : p.is_franchise ? String(p.brand ?? 'AF').toUpperCase() : 'Distributor', option: p ? optionOf(json<any>(p.terms, {})) : null,
+                    distributors: distsOf.get(String(p?.user_id)) ?? [], asm: p?.asm ?? null };
             };
             const invoices = invRows.map((r: any) => {
                 const i = readInvoice(r);
                 return {
                     ...info(i.store_id), id: i.id, track: r.track === 'thailand' ? 'thailand' : 'buy_more', invoice_no: i.invoice_no, invoice_date: i.invoice_date,
-                    status: i.status, sets: i.sets, thailand_sets: readThailandSets(r.thailand_sets), review_note: i.review_note, reviewed_at: i.reviewed_at, created_at: i.created_at,
+                    status: i.status, sets: i.sets, thailand_sets: readThailandSets(r.thailand_sets), review_note: i.review_note, reviewed_at: i.reviewed_at, reviewed_by: reviewer.get(String(r.reviewed_by)) || null, created_at: i.created_at,
                     files: i.files.map(({ sha256: _h, ...f }: any) => f),
                     added_by: i.added_by_admin ? `Head office (${i.added_by_admin})` : i.added_by_distributor_id ? (distName.get(i.added_by_distributor_id) ?? 'Distributor') : 'Store',
                 };
@@ -1794,9 +1801,16 @@ export class SchemeController {
                 };
             });
 
+            const rewardRows = [...(await sellMoreRewards(scheme.id, sell.stores.map((s: any) => s.store_id))).values()].flatMap(m => [...m.values()].flat());
             res.json({
                 success: true, generated_at: new Date().toISOString(),
-                sell: { ...sell, stores: sellStores },
+                sell: {
+                    ...sell, stores: sellStores,
+                    products: sell.stores.flatMap((s: any) => Object.entries(s.months).flatMap(([month, m]: any) => m.products.map((x: any) => ({ store_id: s.store_id, month, ...x })))),
+                    requests: rewardRows.map((x: any) => ({ store_id: x.store_id, month: x.month, sets: x.sets, points: x.points, status: x.status, note: x.note ?? null, requested_at: x.requested_at, sent_at: x.sent_at })),
+                },
+                free_requests: claimRows.map((c: any) => ({ store_id: String(c.store_id), offer1: pickOf(c).offer1, offer2: pickOf(c).offer2, used: c.used ? readSets(json(c.used, {})) : null, status: c.status, note: c.note ?? null, requested_at: c.requested_at, sent_at: c.sent_at })),
+                thailand_requests: thaiClaims,
                 buy, thailand: thai, invoices,
                 stores: ids.map(id => info(id)),
             });
