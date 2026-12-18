@@ -8,6 +8,7 @@ import { cn, downloadCSV } from "@/lib/utils";
 import { storeMatches } from "@/lib/storeSearch";
 import { PART_TITLE, shortDay, stampDay, type ProgramPart } from "@/lib/sellMore";
 import type { Sets } from "@/lib/buyMoreReader";
+import { saveProgram, when, type Row, type SheetPart } from "./programWorkbook";
 
 /**
  * The detailed view of the Sell More Earn More program (11 Dec 2026): read
@@ -17,7 +18,7 @@ import type { Sets } from "@/lib/buyMoreReader";
  * the Thailand scheme, plus every invoice and a leaderboard.
  */
 
-interface StoreInfo { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; type: string | null; option: "sell_more" | "buy_more" | null }
+interface StoreInfo { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; type: string | null; option: "sell_more" | "buy_more" | null; distributors: string[]; asm: string | null }
 interface SellMonth { tier: string | null; target: number | null; calculated: number; store_points: number; warranties: number; no_series: number; reward: "requested" | "sent" | null; reward_sets: number | null; due_sets: number; earned_sets: number; claimed_sets: number }
 interface Foc { approved: number; waiting: number; ready: number; total: number }
 /** Sets of one product in one scheme: sold, the part that earned FOC sets, and its share of those FOC sets. */
@@ -27,10 +28,14 @@ interface SellStore { foc: Foc; sold: SoldLine[]; store_id: string; store_name: 
 interface Split { mixes: number; twelve: number; free: number; carry: Sets; stood_in: { set: string; place: string; n: number }[]; how: string[] }
 interface BuyStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; approved: Sets; used: Sets; available: Sets; old: Split; new: Split; requested: number; given: number; foc: Foc; sold: SoldLine[] }
 interface ThaiStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; sportz: number; any: number; option1: number; option2: number; qualifications: number; amaze: number; buy_more_invoices: number; left: number; approved_reward: Chosen; waiting_reward: Chosen; foc: Foc; sold: SoldLine[] }
-interface Invoice extends StoreInfo { id: string; track: "buy_more" | "thailand"; invoice_no: string; invoice_date: string; status: "pending" | "approved" | "rejected"; sets: Sets; thailand_sets: { sportz: number; any: number } | null; review_note: string | null; reviewed_at: string | null; created_at: string; files: { name: string; url: string }[]; added_by: string }
+interface Invoice extends StoreInfo { id: string; track: "buy_more" | "thailand"; invoice_no: string; invoice_date: string; status: "pending" | "approved" | "rejected"; sets: Sets; thailand_sets: { sportz: number; any: number } | null; review_note: string | null; reviewed_at: string | null; reviewed_by: string | null; created_at: string; files: { name: string; url: string }[]; added_by: string }
 interface Report {
     generated_at: string;
-    sell: { months: { key: string; label: string }[]; tiers: { id: string; name: string }[]; stores: SellStore[] };
+    sell: { months: { key: string; label: string }[]; tiers: { id: string; name: string }[]; stores: SellStore[];
+        products: { store_id: string; month: string; series: string | null; product: string; warranties: number; points: number }[];
+        requests: { store_id: string; month: string; sets: number; points: number; status: string; note: string | null; requested_at: string | null; sent_at: string | null }[] };
+    free_requests: { store_id: string; offer1: number; offer2: number; used: Sets | null; status: string; note: string | null; requested_at: string; sent_at: string | null }[];
+    thailand_requests: { store_id: string; status: string; qualifications: number; trips: number; amaze: number; note: string | null; requested_at: string; reviewed_at: string | null; reviewed_by_name: string | null }[];
     buy: BuyStore[]; thailand: ThaiStore[]; invoices: Invoice[]; stores: StoreInfo[];
 }
 
@@ -134,6 +139,44 @@ const addFoc = (list: Foc[]): Foc => ({ approved: sumOf(list, f => f.approved), 
 /** "10 approved · 2 waiting · 5 not asked yet", only what there is. */
 const focText = (f: Foc) => [f.approved && `${f.approved} approved`, f.waiting && `${f.waiting} waiting`, f.ready && `${f.ready} not asked yet`].filter(Boolean).join(" · ");
 const chosenText = (c: Chosen) => [c.trips && `${c.trips} trip${c.trips === 1 ? "" : "s"}`, c.covers && `${num(c.covers)} covers`].filter(Boolean).join(" + ");
+
+/* ─── the download ─── */
+
+const STATUS: Record<string, string> = { pending: "Waiting", requested: "Waiting", approved: "Approved", sent: "Given", rejected: "Rejected" };
+/** Who a line is about, the same columns on every tab of the file. */
+const who = (r: Report, id: string): Row => {
+    const s = r.stores.find(x => x.store_id === id);
+    return { Store: s?.store_name ?? "", Code: s?.store_code ?? "", City: s?.city ?? "", State: s?.state ?? "", Distributor: s?.distributors.join(", ") ?? "", ASM: s?.asm ?? "" };
+};
+const numbersOf = (list: Invoice[]): Row => Object.fromEntries((["approved", "pending", "rejected"] as const).map(st => [`${STATUS[st]} invoice nos`, list.filter(i => i.status === st).map(i => i.invoice_no).join(", ")]));
+/** Every invoice on its own line: number, date, sets of each series, status and why, and links to its files. */
+function invoiceSheet(r: Report, list: Invoice[]): SheetPart {
+    const buy = list.some(i => i.track === "buy_more"), thai = list.some(i => i.track === "thailand");
+    const files = Math.max(0, ...list.map(i => i.files.length));
+    const total = (i: Invoice) => (i.track === "thailand" ? (i.thailand_sets ? i.thailand_sets.sportz + i.thailand_sets.any : 0) : tot(i.sets));
+    const sets = (l: Invoice[]): Row => {
+        const b = l.filter(i => i.track === "buy_more"), t = l.filter(i => i.track === "thailand");
+        return {
+            ...(buy ? Object.fromEntries(K.map(k => [NM[k], b.length ? sumOf(b, i => i.sets[k] || 0) : ""])) : {}),
+            ...(thai ? { Sportz: t.length ? sumOf(t, i => i.thailand_sets?.sportz ?? 0) : "", "Any other series": t.length ? sumOf(t, i => i.thailand_sets?.any ?? 0) : "" } : {}),
+            "Total sets": sumOf(l, total),
+        };
+    };
+    const sorted = [...list].sort((a, b) => b.invoice_date.localeCompare(a.invoice_date) || a.store_name.localeCompare(b.store_name));
+    return {
+        name: "Invoices",
+        rows: sorted.map(i => ({
+            "Invoice no": i.invoice_no, "Invoice date": i.invoice_date, ...who(r, i.store_id), ...(buy && thai ? { Scheme: i.track === "thailand" ? "Thailand" : "Buy More" } : {}),
+            ...sets([i]), Status: STATUS[i.status], "Sent on": when(i.created_at), "Added by": i.added_by, "Reviewed on": when(i.reviewed_at), "Reviewed by": i.reviewed_by ?? "", Note: i.review_note ?? "",
+            ...Object.fromEntries(Array.from({ length: files }, (_, n) => [`File ${n + 1}`, i.files[n]?.url ?? ""])),
+        })),
+        totals: (["approved", "pending", "rejected"] as const).map(st => ({ st, l: list.filter(i => i.status === st) })).filter(x => x.l.length)
+            .map(x => ({ "Invoice no": `TOTAL ${STATUS[x.st]}`, Store: `${x.l.length} invoice${x.l.length === 1 ? "" : "s"}`, ...sets(x.l), Status: STATUS[x.st] })),
+        links: Object.fromEntries(Array.from({ length: files }, (_, n) => [`File ${n + 1}`, "Open"])),
+    };
+}
+/** A scheme's invoices for the stores on screen; with nothing filtered, all of them, also of a store that has since changed option. */
+const invoicesFor = (r: Report, track: Invoice["track"], ids: Set<string>, all: boolean) => r.invoices.filter(i => i.track === track && (all || ids.has(i.store_id)));
 
 /* ─── the views ─── */
 
@@ -268,15 +311,22 @@ function SellView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
         return { warranties: sumOf(l, m => m.warranties), store_points: sumOf(l, m => m.store_points), calculated: sumOf(l, m => m.calculated), target: sumOf(l, m => m.target ?? 0), hit: l.filter(m => m.target && m.calculated >= m.target).length, sets: sumOf(l, m => m.earned_sets) };
     };
     const whole = addFoc(rows.map(x => x.s.foc));
-    exp(() => downloadCSV([...rows.map(({ s, total }) => ({
-        Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "",
+    const ids = new Set(rows.map(x => x.s.store_id));
+    const label = (k: string) => months.find(m => m.key === k)?.label ?? k;
+    exp(() => saveProgram("sell_more_detailed", [{ name: "Stores", rows: rows.map(({ s, total }) => ({
+        ...who(r, s.store_id),
         ...Object.fromEntries(months.flatMap(m => { const x = s.months[m.key]; return x ? [[`${m.label} category`, tier(x.tier)], [`${m.label} warranties`, x.warranties], [`${m.label} warranty points`, x.store_points], [`${m.label} category points`, x.calculated], [`${m.label} target`, x.target ?? "Not set"], [`${m.label} achieved %`, pct(x.calculated, x.target)], [`${m.label} reward sets`, x.earned_sets], [`${m.label} reward`, x.reward ?? ""]] : []; })),
         "Total warranties": wars(s), "Total category points": total, "FOC 2 Row Amaze sets": s.foc.total, "What the store receives": months.map(m => s.months[m.key] && got(s.months[m.key], m.label)).filter(Boolean).join("; "),
-    })), {
+    })), totals: [{
         Store: `TOTAL (${stores(rows.length)})`,
         ...Object.fromEntries(months.flatMap(m => { const t = monthSum(m.key); return [[`${m.label} warranties`, t.warranties], [`${m.label} warranty points`, t.store_points], [`${m.label} category points`, t.calculated], [`${m.label} target`, t.target], [`${m.label} reward sets`, t.sets]]; })),
         "Total warranties": sumOf(rows, x => wars(x.s)), "Total category points": sumOf(rows, x => x.total), "FOC 2 Row Amaze sets": whole.total, "What the store receives": focText(whole),
-    }], "sell_more_detailed.csv"));
+    }] }, {
+        name: "Products sold", rows: r.sell.products.filter(x => ids.has(x.store_id)).map((x): Row => ({ ...who(r, x.store_id), Month: label(x.month), Series: x.series ?? "Not in the points table", Product: x.product, Warranties: x.warranties, "Category points": x.points }))
+            .sort((a, b) => String(a.Store).localeCompare(String(b.Store))),
+    }, {
+        name: "Reward requests", rows: r.sell.requests.filter(x => ids.has(x.store_id)).map(x => ({ ...who(r, x.store_id), Month: label(x.month), "Reward sets": x.sets, Status: STATUS[x.status] ?? x.status, "Asked on": when(x.requested_at), "Given on": when(x.sent_at), Note: x.note ?? "" })),
+    }]));
     return (
         <div className="space-y-3">
             <p className="text-sm text-slate-600">Points: every registered warranty earns its series' points; category points = warranty points × the store's category (Big Daddy ×2). Once the month's target is reached: 12 points = 1 FOC set of 2 Row Amaze, then 1 more every 6 points. A month with no target set earns nothing until one is set.</p>
@@ -332,27 +382,31 @@ function SellView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
 function BuyView({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
     const [show, setShow] = useState<"all" | "free" | "changed" | "asked">("all");
     const [openRow, setOpenRow] = useState<string | null>(null);
-    const rows = r.buy.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]))
+    const rows = r.buy.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state, ...invOf(r, s.store_id, "buy_more").map(i => i.invoice_no)]))
         .filter(s => show === "all" || (show === "free" ? s.new.free > 0 : show === "changed" ? s.new.free !== s.old.free : s.requested > 0))
         .sort((a, b) => (b.new.free - b.old.free) - (a.new.free - a.old.free) || b.new.free - a.new.free || tot(b.available) - tot(a.available));
     const add = (f: (s: BuyStore) => number) => sumOf(rows, f);
     const whole = addFoc(rows.map(s => s.foc));
     const gain = add(s => s.new.free - s.old.free);
-    exp(() => downloadCSV([...rows.map(s => ({
-        Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Type: s.type ?? "",
-        "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected,
+    const ids = new Set(rows.map(s => s.store_id));
+    const unfiltered = show === "all" && !q.trim();
+    exp(() => saveProgram("buy_more_detailed", [{ name: "Stores", rows: rows.map(s => ({
+        ...who(r, s.store_id), Type: s.type ?? "",
+        "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected, ...numbersOf(invOf(r, s.store_id, "buy_more")),
         ...Object.fromEntries(K.map(k => [NM[k], s.available[k]])), "Total sets": tot(s.available),
         "OLD 7+1": s.old.mixes, "OLD 12+1": s.old.twelve, "OLD free sets": s.old.free, "OLD carry forward": tot(s.old.carry),
         "NEW 7+1": s.new.mixes, "NEW 12+1": s.new.twelve, "NEW free sets": s.new.free, "NEW carry forward": tot(s.new.carry), Change: s.new.free - s.old.free,
         "OLD rule: how it is counted": s.old.how.join(" "), "NEW rule: how it is counted": s.new.how.join(" "), "What the store receives (NEW)": receives(s.new),
         "Free sets asked (waiting)": s.requested, "Free sets given": s.given, "Total FOC 2 Row Amaze": s.foc.total,
-    })), {
+    })), totals: [{
         Store: `TOTAL (${stores(rows.length)})`, "Invoices sent": add(s => s.sent), Approved: add(s => s.approved_invoices), Waiting: add(s => s.waiting), Rejected: add(s => s.rejected),
         ...Object.fromEntries(K.map(k => [NM[k], add(s => s.available[k])])), "Total sets": add(s => tot(s.available)),
         "OLD 7+1": add(s => s.old.mixes), "OLD 12+1": add(s => s.old.twelve), "OLD free sets": add(s => s.old.free), "OLD carry forward": add(s => tot(s.old.carry)),
         "NEW 7+1": add(s => s.new.mixes), "NEW 12+1": add(s => s.new.twelve), "NEW free sets": add(s => s.new.free), "NEW carry forward": add(s => tot(s.new.carry)), Change: gain,
         "Free sets asked (waiting)": add(s => s.requested), "Free sets given": add(s => s.given), "Total FOC 2 Row Amaze": whole.total,
-    }], "buy_more_old_vs_new.csv"));
+    }] }, invoiceSheet(r, invoicesFor(r, "buy_more", ids, unfiltered)), {
+        name: "Free set requests", rows: r.free_requests.filter(x => unfiltered || ids.has(x.store_id)).map(x => ({ ...who(r, x.store_id), "7+1 sets": x.offer1, "12+1 sets": x.offer2, "Free sets": x.offer1 + x.offer2, Status: STATUS[x.status] ?? x.status, "Asked on": when(x.requested_at), "Given on": when(x.sent_at), "Sets used": x.used ? short(x.used) : "", Note: x.note ?? "" })),
+    }]));
     return (
         <div className="space-y-3">
             <p className="text-sm text-slate-600"><b>7+1:</b> 4 Velora + 1 Doble + 1 Signature + 1 Emporio = 1 FOC set. <b>12+1:</b> any 12 sets = 1 FOC set. Every FOC set is a 2 Row Amaze. 7+1 is counted first, then 12+1 from what is left. <b>OLD (before):</b> each place in the mix must be its own series. <b>NEW (live):</b> a higher-value set can fill a lower place (Emporio › Signature › Doble › Velora); Other only counts for 12+1. Click the arrow or the invoice count on a row to see the counting and the store's invoices.</p>
@@ -414,7 +468,7 @@ function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
     const [show, setShow] = useState<"all" | "yes" | "no" | "both">("all");
     const [openRow, setOpenRow] = useState<string | null>(null);
     const group = (s: ThaiStore) => (s.option === "sell_more" ? "Thailand + Sell More" : s.buy_more_invoices ? "Thailand + Buy More" : "Thailand only");
-    const rows = r.thailand.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]))
+    const rows = r.thailand.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state, ...invOf(r, s.store_id, "thailand").map(i => i.invoice_no)]))
         .filter(s => show === "all" || (show === "yes" ? s.qualifications > 0 : show === "no" ? !s.qualifications : group(s) !== "Thailand only"))
         .sort((a, b) => b.qualifications - a.qualifications || (b.sportz + b.any) - (a.sportz + a.any));
     const reward = (s: ThaiStore) => [
@@ -427,14 +481,18 @@ function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
     const whole = addFoc(rows.map(s => s.foc));
     const both = (k: "approved_reward" | "waiting_reward") => chosenText({ trips: add(s => s[k].trips), covers: add(s => s[k].covers) });
     const rewards = [both("approved_reward") && `${both("approved_reward")} approved`, both("waiting_reward") && `${both("waiting_reward")} waiting`, add(s => s.left) && `${add(s => s.left)} not chosen yet`].filter(Boolean).join("; ");
-    exp(() => downloadCSV([...rows.map(s => ({
-        Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Group: group(s),
-        "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected, Sportz: s.sportz, "Any other series": s.any, Total: s.sportz + s.any,
+    const ids = new Set(rows.map(s => s.store_id));
+    const unfiltered = show === "all" && !q.trim();
+    exp(() => saveProgram("thailand_detailed", [{ name: "Stores", rows: rows.map(s => ({
+        ...who(r, s.store_id), Group: group(s),
+        "Invoices sent": s.sent, Approved: s.approved_invoices, Waiting: s.waiting, Rejected: s.rejected, ...numbersOf(invOf(r, s.store_id, "thailand")), Sportz: s.sportz, "Any other series": s.any, Total: s.sportz + s.any,
         "24 Sportz": s.option1, "36 any": s.option2, Qualifications: s.qualifications, "FOC 2 Row Amaze sets": s.foc.total, "FOC approved": s.foc.approved, "FOC waiting": s.foc.waiting, "FOC not asked yet": s.foc.ready, "Trip or covers": recv(s),
-    })), {
+    })), totals: [{
         Store: `TOTAL (${stores(rows.length)})`, "Invoices sent": add(s => s.sent), Approved: add(s => s.approved_invoices), Waiting: add(s => s.waiting), Rejected: add(s => s.rejected), Sportz: add(s => s.sportz), "Any other series": add(s => s.any), Total: add(s => s.sportz + s.any),
         "24 Sportz": add(s => s.option1), "36 any": add(s => s.option2), Qualifications: add(s => s.qualifications), "FOC 2 Row Amaze sets": whole.total, "FOC approved": whole.approved, "FOC waiting": whole.waiting, "FOC not asked yet": whole.ready, "Trip or covers": rewards,
-    }], "thailand_detailed.csv"));
+    }] }, invoiceSheet(r, invoicesFor(r, "thailand", ids, unfiltered)), {
+        name: "Reward requests", rows: r.thailand_requests.filter(x => unfiltered || ids.has(x.store_id)).map(x => ({ ...who(r, x.store_id), Qualifications: x.qualifications, Trips: x.trips, "Steering covers": (x.qualifications - x.trips) * COVERS, "FOC 2 Row Amaze": x.amaze, Status: STATUS[x.status] ?? x.status, "Asked on": when(x.requested_at), "Reviewed on": when(x.reviewed_at), "Reviewed by": x.reviewed_by_name ?? "", Note: x.note ?? "" })),
+    }]));
     return (
         <div className="space-y-3">
             <p className="text-sm text-slate-600"><b>24 Sportz:</b> 24 sets of the Sportz series. <b>36 any:</b> 36 sets of any series (Sportz included); Sportz used for 24 Sportz is not counted again. A store qualifies as many times as its approved sets allow. Each qualification: a Thailand trip or 180 Unstitch Steering Covers (one trip per store at most), plus FOC 2 Row Amaze sets (2 with Option 1, 3 with Option 2).</p>
@@ -515,10 +573,7 @@ function Invoices({ r, q, open, exp }: { r: Report; q: string; open: (id: string
     };
     const n = (st: Invoice["status"]) => rows.filter(i => i.status === st).length;
     const counts = [n("approved") && `${n("approved")} approved`, n("pending") && `${n("pending")} waiting`, n("rejected") && `${n("rejected")} rejected`].filter(Boolean).join(" · ");
-    exp(() => downloadCSV([...rows.map(i => ({
-        "Sent on": stampDay(i.created_at), Store: i.store_name, Code: i.store_code ?? "", City: i.city ?? "", Scheme: i.track === "thailand" ? "Thailand" : "Buy More",
-        "Invoice no": i.invoice_no, "Invoice date": i.invoice_date, Sets: invSets(i), Status: i.status, "Added by": i.added_by, "Reviewed on": i.reviewed_at ? stampDay(i.reviewed_at) : "", Note: i.review_note ?? "", Files: i.files.map(f => f.url).join(" "),
-    })), { "Sent on": "TOTAL", Store: `${rows.length} invoices`, Sets: setsIn(rows), Status: counts }], "program_invoices.csv"));
+    exp(() => saveProgram("program_invoices", [invoiceSheet(r, rows)]));
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
@@ -566,7 +621,7 @@ function Who({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => 
     const [g, setG] = useState("all");
     const [openRow, setOpenRow] = useState<string | null>(null);
     const rows = all.filter(x => (g === "all" || x.g === g) && storeMatches(q, [x.s.store_name, x.s.store_code, x.s.city, x.s.state])).sort((a, b) => a.s.store_name.localeCompare(b.s.store_name));
-    exp(() => downloadCSV(rows.map(({ s, g: gg }) => ({ Store: s.store_name, Code: s.store_code ?? "", City: s.city ?? "", State: s.state ?? "", Type: s.type ?? "", "Option in portal": OPTION[s.option ?? ""] ?? "Not chosen", "Takes part in": gg })), "who_is_in_what.csv"));
+    exp(() => saveProgram("who_is_in_what", [{ name: "Stores", rows: rows.map(({ s, g: gg }) => ({ ...who(r, s.store_id), Type: s.type ?? "", "Option in portal": OPTION[s.option ?? ""] ?? "Not chosen", "Takes part in": gg, Invoices: invOf(r, s.store_id).length })) }]));
     return (
         <div className="space-y-3">
             <Chips value={g} set={setG} items={[["all", `All (${all.length})`], ...groups.map(x => [x, `${x} (${all.filter(y => y.g === x).length})`] as [string, string])]} />
