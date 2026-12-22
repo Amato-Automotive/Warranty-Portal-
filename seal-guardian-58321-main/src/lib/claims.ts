@@ -39,7 +39,7 @@ export const REQUEST_TYPES: Record<RequestType, { label: string; hint: string; t
  * Head office still raises every kind, and claims already raised keep theirs.
  * Mirrors the server; empty both lists to bring them back.
  */
-export const PAUSED_REQUEST_TYPES: RequestType[] = ['chargeable', 'unregistered'];
+export const PAUSED_REQUEST_TYPES: RequestType[] = []; // 22 Dec 2026: Chargeable and Not registered live again for store and ASM
 
 export interface Claim {
     id: number;

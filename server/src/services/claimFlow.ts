@@ -110,7 +110,7 @@ export const REQUEST_TYPES: Record<RequestType, string> = { warranty: 'Warranty 
  * Head office still raises every kind, and claims already raised keep theirs.
  * Empty this list to bring them back.
  */
-export const PAUSED_REQUEST_TYPES: RequestType[] = ['chargeable', 'unregistered'];
+export const PAUSED_REQUEST_TYPES: RequestType[] = []; // 22 Dec 2026: Chargeable and Not registered live again for store and ASM
 /** The bill photo is asked only where it is the proof: no warranty on the portal (9 Dec 2026). */
 export const needsBill = (t: RequestType) => t === 'unregistered';
 export const readRequestType = (v: unknown): RequestType | null => (typeof v === 'string' && v in REQUEST_TYPES ? v as RequestType : null);
