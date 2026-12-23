@@ -553,11 +553,12 @@ async function createClaim(req: AuthRequest, w: any, input: {
 async function warrantiesOfStore(storeId: string, withOld = false) {
     const [ws]: any = await db.execute(
         `SELECT * FROM warranty_registrations WHERE vendor_details_id = ? AND status = 'validated' ORDER BY created_at DESC LIMIT 500`, [storeId]);
-    if (!withOld) return ws.map(warrantyCard);
     /* A chargeable request may be on any warranty, its period over too: the store's old (pre-portal) ones as well (7 Dec 2026). */
     const [olds]: any = await db.execute(
         `SELECT ${OLD_COLS} FROM old_warranties_seatcovers WHERE store_id = ? ORDER BY purchase_date DESC LIMIT 1000`, [storeId]);
-    return [...ws.map(warrantyCard), ...olds.map(oldCard)];
+    /* A warranty claim lists the store's old (pre-portal) warranties still in their period too (23 Dec 2026). */
+    const oldOnes = withOld ? olds : olds.filter((o: any) => oldCover(o) === 'covered');
+    return [...ws.map(warrantyCard), ...oldOnes.map(oldCard)];
 }
 
 /** Warranties by phone, UID or car number across all stores, plus the store's own old (pre-portal) ones. */

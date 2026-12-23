@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Loader2, RefreshCw, MessageSquare, AlertCircle, CheckCircle, Clock, Users, Building2, Package, Receipt, Store, Wrench, ShieldCheck, HelpCircle, Paperclip, Plus, X, Upload, Factory, Truck, UserCheck, Eye, Box, Monitor } from "lucide-react";
+import { Loader2, RefreshCw, MessageSquare, AlertCircle, CheckCircle, Clock, Users, Building2, Package, Receipt, Store, Wrench, ShieldCheck, HelpCircle, Paperclip, Plus, X, Upload, Factory, Truck, UserCheck, Eye, Box, Monitor, ArrowRight } from "lucide-react";
 import { Pagination } from "./Pagination";
 import { WarrantySpecSheet } from "@/components/warranty/WarrantySpecSheet";
 
@@ -88,8 +88,14 @@ const FALLBACK_CATEGORIES = [
 ];
 
 
-const VendorGrievances = () => {
+/**
+ * onOpenClaims (franchise side, 23 Dec 2026): warranty claims and alterations
+ * are raised in the Warranty Claim / Alteration tab, not as complaints. The
+ * page says so in a popup each time it opens, and in a line at the top.
+ */
+const VendorGrievances = ({ onOpenClaims }: { onOpenClaims?: () => void } = {}) => {
     const { toast } = useToast();
+    const [claimsNotice, setClaimsNotice] = useState(Boolean(onOpenClaims));
     const [grievances, setGrievances] = useState<Grievance[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedGrievance, setSelectedGrievance] = useState<Grievance | null>(null);
@@ -263,6 +269,43 @@ const VendorGrievances = () => {
 
     return (
         <div className="animate-in fade-in duration-700 space-y-6">
+            {onOpenClaims && (
+                <Dialog open={claimsNotice} onOpenChange={setClaimsNotice}>
+                    <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-3xl sm:rounded-3xl p-0 gap-0 overflow-hidden border-0 [&>button]:text-white [&>button]:opacity-80">
+                        <div className="bg-gradient-to-br from-orange-500 to-orange-600 px-6 pt-8 pb-6 text-center">
+                            <div className="mx-auto h-16 w-16 rounded-2xl bg-white/20 grid place-items-center ring-4 ring-white/10">
+                                <ShieldCheck className="h-8 w-8 text-white" />
+                            </div>
+                            <DialogTitle className="mt-4 text-xl font-black text-white leading-tight">Warranty claim or alteration?</DialogTitle>
+                        </div>
+                        <div className="px-6 pt-5 pb-6 text-center">
+                            <DialogDescription className="text-[15px] leading-relaxed text-slate-600">
+                                Raise it in the <span className="font-bold text-slate-900">Warranty Claim / Alteration</span> tab, not as a complaint.
+                            </DialogDescription>
+                            <div className="mt-6 space-y-2">
+                                <Button className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 text-base font-bold shadow-lg shadow-orange-500/25"
+                                    onClick={() => { setClaimsNotice(false); onOpenClaims(); }}>
+                                    Click here<ArrowRight className="h-5 w-5 ml-2" />
+                                </Button>
+                                <Button variant="ghost" className="w-full h-12 rounded-2xl text-slate-500 font-semibold" onClick={() => setClaimsNotice(false)}>
+                                    Continue to complaints
+                                </Button>
+                            </div>
+                        </div>
+                    </DialogContent>
+                </Dialog>
+            )}
+            {onOpenClaims && (
+                <button type="button" onClick={onOpenClaims}
+                    className="w-full flex items-center gap-3 rounded-2xl border border-orange-200 bg-gradient-to-r from-orange-50 to-amber-50 p-3 md:p-4 text-left hover:border-orange-300 transition-colors">
+                    <span className="shrink-0 h-10 w-10 rounded-xl bg-orange-500 grid place-items-center"><ShieldCheck className="h-5 w-5 text-white" /></span>
+                    <span className="min-w-0 flex-1 text-sm leading-snug text-slate-700">
+                        Warranty claim or alteration? Use the <span className="font-bold text-slate-900">Warranty Claim / Alteration</span> tab.
+                    </span>
+                    <span className="shrink-0 hidden sm:inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 h-9 text-sm font-bold text-white">Click here<ArrowRight className="h-4 w-4" /></span>
+                    <ArrowRight className="shrink-0 h-5 w-5 text-orange-500 sm:hidden" />
+                </button>
+            )}
             {/* Unified Header */}
             <div className="flex justify-between items-center bg-white py-3 md:py-4 px-4 md:px-6 rounded-2xl md:rounded-3xl border border-orange-100 shadow-[0_8px_30px_rgba(0,0,0,0.02)]">
                 <h2 className="text-base md:text-lg font-black text-slate-800 tracking-tight">Complaints</h2>

@@ -874,7 +874,8 @@ const FranchiseDashboard = () => {
             case 'grievances':
                 return (
                     <div className="-mt-8 md:-mt-14">
-                        <VendorGrievances />
+                        {/* Franchise side: claims and alterations go to their own tab (23 Dec 2026). */}
+                        <VendorGrievances onOpenClaims={isDistributor && !isFranchise ? undefined : () => setActiveModule('claim-process')} />
                     </div>
                 );
             case 'profile':

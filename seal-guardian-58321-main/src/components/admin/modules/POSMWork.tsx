@@ -352,6 +352,8 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
         return (depot === "all" || l.source === depot)
             && (status === "all" ? true : status === "open" ? !["Dispatched", "In Transit", "Delivered", "Return"].includes(l.status) : status === "reason" ? l.needs_reason : status === "urgent" ? isUrgentOpen(l) : l.status === status)
             && (!term || [l.portal_store_name, l.sheet_store_name, l.store_code, l.distributor, l.design, l.docket_no, l.request_note, l.office_note, l.remarks].some(v => String(v ?? "").toLowerCase().includes(term)))
+            /* Choosing Expected or Dispatch shows only the lines that have that date (23 Dec 2026). */
+            && (dateBy === "request_date" || day !== "")
             && (!from || (day !== "" && day >= from)) && (!to || (day !== "" && day <= to))
             && PICKS.every(p => {
                 const want = picks[p.key];
@@ -366,13 +368,16 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
         return [p.key, [...n.entries()].sort((a, b) => (a[0] === BLANK ? 1 : b[0] === BLANK ? -1 : a[0].localeCompare(b[0])))];
     })), [lines, passes]);
     const shown = useMemo(() => {
-        return (lines ?? []).filter(l => passes(l, null))
-            /* Urgent open lines first, then by the date shown (newest first); lines with no date last. */
-            .sort((a, b) => Number(isUrgentOpen(b)) - Number(isUrgentOpen(a)) || String(b.request_date ?? "").localeCompare(String(a.request_date ?? "")) || String(b.dispatch_date ?? "").localeCompare(String(a.dispatch_date ?? "")));
-    }, [lines, passes]);
+        const list = (lines ?? []).filter(l => passes(l, null));
+        /* By Expected: soonest (most overdue) first. By Dispatch: newest first. */
+        if (dateBy === "expected_dispatch") return list.sort((a, b) => String(a.expected_dispatch ?? "").localeCompare(String(b.expected_dispatch ?? "")) || Number(isUrgentOpen(b)) - Number(isUrgentOpen(a)));
+        if (dateBy === "dispatch_date") return list.sort((a, b) => String(b.dispatch_date ?? "").localeCompare(String(a.dispatch_date ?? "")));
+        /* Urgent open lines first, then by the date shown (newest first); lines with no date last. */
+        return list.sort((a, b) => Number(isUrgentOpen(b)) - Number(isUrgentOpen(a)) || String(b.request_date ?? "").localeCompare(String(a.request_date ?? "")) || String(b.dispatch_date ?? "").localeCompare(String(a.dispatch_date ?? "")));
+    }, [lines, passes, dateBy]);
     useEffect(() => { setPage(0); }, [passes]);
-    const active = Object.values(picks).filter(Boolean).length + (from ? 1 : 0) + (to ? 1 : 0);
-    const clear = () => { setPicks({}); setFrom(""); setTo(""); };
+    const active = Object.values(picks).filter(Boolean).length + (from ? 1 : 0) + (to ? 1 : 0) + (dateBy !== "request_date" ? 1 : 0);
+    const clear = () => { setPicks({}); setFrom(""); setTo(""); setDateBy("request_date"); };
     /* Totals of what the filters show (every page), by item. */
     const totals = useMemo(() => {
         const by = new Map<string, { lines: number; qty: number }>();
@@ -413,7 +418,7 @@ export function PlantTab({ canEdit, canOrder, canUrgent = false }: { canEdit: bo
                 <label className="space-y-0.5">
                     <span className="block text-[11px] font-semibold text-slate-500">Date of</span>
                     <span className="flex items-center gap-1">
-                        <select value={dateBy} onChange={e => setDateBy(e.target.value as DateBy)} className={sel} aria-label="Which date">{DATE_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                        <select value={dateBy} onChange={e => setDateBy(e.target.value as DateBy)} className={cn(sel, dateBy !== "request_date" && "border-orange-400 bg-orange-50 font-semibold text-orange-800")} aria-label="Which date">{DATE_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
                         <Input type="date" value={from} onChange={e => setFrom(e.target.value)} className={cn("h-9 w-[140px]", from && "border-orange-400 bg-orange-50")} aria-label="From" />
                         <span className="text-xs text-slate-400">to</span>
                         <Input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={cn("h-9 w-[140px]", to && "border-orange-400 bg-orange-50")} aria-label="To" />
