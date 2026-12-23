@@ -30,8 +30,11 @@ export function programBook(parts: SheetPart[]) {
     }
     return wb;
 }
+/** Added to every download's name while the detailed view shows one month ("_2026-11"). */
+let fileTag = "";
+export const setProgramFileTag = (tag: string) => { fileTag = tag; };
 export const saveProgram = (file: string, parts: SheetPart[]) =>
-    XLSX.writeFile(programBook(parts), `${file}_${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(programBook(parts), `${file}${fileTag}_${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)}.xlsx`);
 
 /** "2026-12-03 15:45" in IST: sorts as text in Excel. */
 export const when = (v: string | null | undefined) => {
