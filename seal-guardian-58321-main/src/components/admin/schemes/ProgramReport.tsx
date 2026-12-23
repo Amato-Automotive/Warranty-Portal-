@@ -8,7 +8,8 @@ import { cn, downloadCSV } from "@/lib/utils";
 import { storeMatches } from "@/lib/storeSearch";
 import { PART_TITLE, shortDay, stampDay, type ProgramPart } from "@/lib/sellMore";
 import type { Sets } from "@/lib/buyMoreReader";
-import { saveProgram, when, type Row, type SheetPart } from "./programWorkbook";
+import { saveProgram, setProgramFileTag, when, type Row, type SheetPart } from "./programWorkbook";
+import { forMonth, reportMonths } from "./programMonth";
 
 /**
  * The detailed view of the Sell More Earn More program (11 Dec 2026): read
@@ -18,18 +19,18 @@ import { saveProgram, when, type Row, type SheetPart } from "./programWorkbook";
  * the Thailand scheme, plus every invoice and a leaderboard.
  */
 
-interface StoreInfo { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; type: string | null; option: "sell_more" | "buy_more" | null; distributors: string[]; asm: string | null }
-interface SellMonth { tier: string | null; target: number | null; calculated: number; store_points: number; warranties: number; no_series: number; reward: "requested" | "sent" | null; reward_sets: number | null; due_sets: number; earned_sets: number; claimed_sets: number }
-interface Foc { approved: number; waiting: number; ready: number; total: number }
+export interface StoreInfo { store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; type: string | null; option: "sell_more" | "buy_more" | null; distributors: string[]; asm: string | null }
+export interface SellMonth { tier: string | null; target: number | null; calculated: number; store_points: number; warranties: number; no_series: number; reward: "requested" | "sent" | null; reward_sets: number | null; due_sets: number; earned_sets: number; claimed_sets: number; sent_sets?: number }
+export interface Foc { approved: number; waiting: number; ready: number; total: number }
 /** Sets of one product in one scheme: sold, the part that earned FOC sets, and its share of those FOC sets. */
-interface SoldLine { scheme: "sell_more" | "buy_more" | "thailand"; series: string; product: string | null; sold: number; used: number; foc: number }
-interface Chosen { trips: number; covers: number }
-interface SellStore { foc: Foc; sold: SoldLine[]; store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; months: Record<string, SellMonth> }
-interface Split { mixes: number; twelve: number; free: number; carry: Sets; stood_in: { set: string; place: string; n: number }[]; how: string[] }
-interface BuyStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; approved: Sets; used: Sets; available: Sets; old: Split; new: Split; requested: number; given: number; foc: Foc; sold: SoldLine[] }
-interface ThaiStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; sportz: number; any: number; option1: number; option2: number; qualifications: number; amaze: number; buy_more_invoices: number; left: number; approved_reward: Chosen; waiting_reward: Chosen; foc: Foc; sold: SoldLine[] }
-interface Invoice extends StoreInfo { id: string; track: "buy_more" | "thailand"; invoice_no: string; invoice_date: string; status: "pending" | "approved" | "rejected"; sets: Sets; thailand_sets: { sportz: number; any: number } | null; review_note: string | null; reviewed_at: string | null; reviewed_by: string | null; created_at: string; files: { name: string; url: string }[]; added_by: string }
-interface Report {
+export interface SoldLine { scheme: "sell_more" | "buy_more" | "thailand"; series: string; product: string | null; sold: number; used: number; foc: number }
+export interface Chosen { trips: number; covers: number }
+export interface SellStore { foc: Foc; sold: SoldLine[]; store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null; months: Record<string, SellMonth> }
+export interface Split { mixes: number; twelve: number; free: number; carry: Sets; stood_in: { set: string; place: string; n: number }[]; how: string[] }
+export interface BuyStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; approved: Sets; used: Sets; available: Sets; old: Split; new: Split; requested: number; given: number; foc: Foc; sold: SoldLine[] }
+export interface ThaiStore extends StoreInfo { sent: number; approved_invoices: number; waiting: number; rejected: number; sportz: number; any: number; option1: number; option2: number; qualifications: number; amaze: number; buy_more_invoices: number; left: number; approved_reward: Chosen; waiting_reward: Chosen; foc: Foc; sold: SoldLine[] }
+export interface Invoice extends StoreInfo { id: string; track: "buy_more" | "thailand"; invoice_no: string; invoice_date: string; status: "pending" | "approved" | "rejected"; sets: Sets; thailand_sets: { sportz: number; any: number } | null; review_note: string | null; reviewed_at: string | null; reviewed_by: string | null; created_at: string; files: { name: string; url: string }[]; added_by: string }
+export interface Report {
     generated_at: string;
     sell: { months: { key: string; label: string }[]; tiers: { id: string; name: string }[]; stores: SellStore[];
         products: { store_id: string; month: string; series: string | null; product: string; warranties: number; points: number }[];
@@ -768,6 +769,12 @@ export function ProgramReport({ schemeId, open, onClose, only }: { schemeId: str
     const tabs = only ? TABS.filter(([k]) => k === PART_TAB[only]) : TABS;
     const [q, setQ] = useState("");
     const [focus, setFocus] = useState<string | null>(null);
+    /* One month only, or every month (23 Dec 2026). */
+    const [month, setMonth] = useState("all");
+    const months = useMemo(() => (r ? reportMonths(r) : []), [r]);
+    const rm = useMemo(() => (r && month !== "all" ? forMonth(r, month) : r), [r, month]);
+    const monthLabel = months.find(m => m.key === month)?.label;
+    useEffect(() => { setProgramFileTag(month === "all" ? "" : `_${month}`); return () => setProgramFileTag(""); }, [month]);
     /* Each view hands over how to export what it shows now. */
     const exporter = useRef<(() => void) | null>(null);
     const exp = (f: () => void) => { exporter.current = f; };
@@ -787,6 +794,14 @@ export function ProgramReport({ schemeId, open, onClose, only }: { schemeId: str
                         <div className="flex flex-1 gap-1 overflow-x-auto">
                             {tabs.length > 1 && tabs.map(([k, l]) => <button key={k} type="button" aria-pressed={tab === k && !focus} onClick={() => go(k)} className={cn("whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-semibold", tab === k && !focus ? "bg-orange-100 text-orange-800" : "text-slate-600 hover:bg-slate-100")}>{l}</button>)}
                         </div>
+                        {months.length > 1 && (
+                            <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-700">Month
+                                <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Month" className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm">
+                                    <option value="all">All months</option>
+                                    {months.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
+                                </select>
+                            </label>
+                        )}
                         {tab !== "summary" && !focus && (
                             <div className="relative w-full sm:w-56"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="Store, code, city or invoice" className="h-9 pl-8" aria-label="Search stores" /></div>
                         )}
@@ -796,16 +811,21 @@ export function ProgramReport({ schemeId, open, onClose, only }: { schemeId: str
                 </DialogHeader>
                 <div className="flex-1 overflow-y-auto bg-slate-50 p-4">
                     {!r && !err && <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-orange-500" /></div>}
+                    {rm && monthLabel && (
+                        <p className="mb-3 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm text-orange-900">
+                            <b>{monthLabel} only.</b> Bills dated in {monthLabel}; Sell More: {monthLabel} points and target. Buy More is counted on this month's approved bills alone, so sets do not carry in from or out to other months; free sets asked or given are set against the oldest month first.
+                        </p>
+                    )}
                     {err && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">Could not load the detailed view: {err}. <button type="button" className="font-semibold underline" onClick={load}>Try again</button></div>}
-                    {r && focus && <StorePanel r={r} id={focus} back={() => setFocus(null)} only={only} />}
-                    {r && !focus && tab === "summary" && <Summary r={r} />}
-                    {r && !focus && tab === "compare" && <CompareView r={r} q={q} open={setFocus} exp={exp} />}
-                    {r && !focus && tab === "sell" && <SellView r={r} q={q} open={setFocus} exp={exp} />}
-                    {r && !focus && tab === "buy" && <BuyView r={r} q={q} open={setFocus} exp={exp} />}
-                    {r && !focus && tab === "thailand" && <ThaiView r={r} q={q} open={setFocus} exp={exp} />}
-                    {r && !focus && tab === "leaders" && <Leaders r={r} q={q} open={setFocus} />}
-                    {r && !focus && tab === "invoices" && <Invoices r={r} q={q} open={setFocus} exp={exp} />}
-                    {r && !focus && tab === "who" && <Who r={r} q={q} open={setFocus} exp={exp} />}
+                    {rm && focus && <StorePanel r={rm} id={focus} back={() => setFocus(null)} only={only} />}
+                    {rm && !focus && tab === "summary" && <Summary r={rm} />}
+                    {rm && !focus && tab === "compare" && <CompareView r={rm} q={q} open={setFocus} exp={exp} />}
+                    {rm && !focus && tab === "sell" && <SellView r={rm} q={q} open={setFocus} exp={exp} />}
+                    {rm && !focus && tab === "buy" && <BuyView r={rm} q={q} open={setFocus} exp={exp} />}
+                    {rm && !focus && tab === "thailand" && <ThaiView r={rm} q={q} open={setFocus} exp={exp} />}
+                    {rm && !focus && tab === "leaders" && <Leaders r={rm} q={q} open={setFocus} />}
+                    {rm && !focus && tab === "invoices" && <Invoices r={rm} q={q} open={setFocus} exp={exp} />}
+                    {rm && !focus && tab === "who" && <Who r={rm} q={q} open={setFocus} exp={exp} />}
                 </div>
             </DialogContent>
         </Dialog>
