@@ -43,7 +43,6 @@ import asmRoutes from './routes/asm.routes.js';
 import asmPortalRoutes from './routes/asmPortal.routes.js';
 import depotRoutes from './routes/depot.routes.js';
 import { ensureDepotTables } from './services/depot.service.js';
-import { ensureOrderChainTables } from './services/orderChain.service.js';
 import franchiseEnquiryRoutes from './routes/franchiseEnquiries.routes.js';
 import { startFranchiseSyncSchedule } from './services/franchiseEnquiries.service.js';
 import { AssignmentSchedulerService } from './services/assignment-scheduler.service.js';
@@ -604,8 +603,6 @@ async function runMigrations() {
     await pool.query(`CREATE TABLE IF NOT EXISTS franchise_distributor_lines (franchise_user_id VARCHAR(36) NOT NULL, distributor_id VARCHAR(36) NOT NULL, line VARCHAR(64) NOT NULL, created_by VARCHAR(36) NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (franchise_user_id, distributor_id, line), KEY idx_fdl_distributor (distributor_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     /* Depot level (16 Dec 2026): depots, each distributor's depot, depot logins and their task marks. */
     await ensureDepotTables(pool);
-    /* 23 Dec 2026: order chain — each line's stage, its history, one stock table for every level, holds, change requests, plant logins. */
-    await ensureOrderChainTables(pool);
     const [srrMonth]: any = await pool.query("SHOW COLUMNS FROM scheme_reward_requests LIKE 'month'");
     if (!srrMonth.length) {
       await pool.query("ALTER TABLE scheme_reward_requests ADD COLUMN month VARCHAR(7) NULL, ADD COLUMN source VARCHAR(10) NOT NULL DEFAULT 'store'");
