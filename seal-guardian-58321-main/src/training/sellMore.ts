@@ -119,7 +119,7 @@ export function storeSellMore(s: SellMoreState, onlyBuyMore: boolean) {
         const m = months(s);
         return { ...base, total: m[0].points, warranties: m[0].warranties, months: m };
     }
-    return { ...base, total: 0, warranties: 0, months: [], buy_more: s.option === "buy_more" ? buyMore(s) : null, can_add_thailand: s.option === "buy_more", thailand: s.option === "buy_more" ? thailandView(s.thailand ?? [], s.thaiInvoices) : null };
+    return { ...base, total: 0, warranties: 0, months: [], buy_more: s.option === "buy_more" ? buyMore(s) : null, can_add_thailand: false, thailand: s.option === "buy_more" ? thailandView(s.thailand ?? [], s.thaiInvoices) : null };
 }
 
 export function sellMoreCard(s: SellMoreState, onlyBuyMore: boolean) {

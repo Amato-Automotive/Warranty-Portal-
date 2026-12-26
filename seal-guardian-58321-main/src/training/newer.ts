@@ -216,7 +216,7 @@ export function registerNewerRoutes(on: On, S: any, d: Deps) {
     }));
     on("GET", "/schemes/distributor/:id", ({ p }: any) => {
         if (p[0] !== SELL_MORE_ID || d.mode !== "distributor") d.fail(404, "Scheme not found");
-        return { success: true, distributor: S.profile.store_name, scheme: scheme(), can_add: true, can_add_thailand: true, stores: S.distBuyMore.map(storeView), thailand_stores: S.distSellMore.map((b: any) => ({
+        return { success: true, distributor: S.profile.store_name, scheme: scheme(), can_add: true, can_add_thailand: false, stores: S.distBuyMore.map(storeView), thailand_stores: S.distSellMore.map((b: any) => ({
             store_id: b.store_id, store_name: b.store_name, store_code: b.store_code, city: b.city, state: "Madhya Pradesh",
             thailand: b.thaiInvoices.length ? { ...thailandStanding({ sportz: 0, any: 0 }, []), claims: [], invoices: b.thaiInvoices } : null,
         })), products: PRODUCTS };

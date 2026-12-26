@@ -97,7 +97,7 @@ export function InvoiceForm({ open, schemeId, products, again, onClose, onDone, 
     /* Each scheme takes its own invoices: the offer date only in Thailand, every other date only in Buy More. */
     const wrongDate = !submit && invoiceDate && offerDateProblem(thailand ? "thailand" : "buy_more", invoiceDate)
         ? thailand ? tr("Only invoices dated 24 Nov 2026 can be added here.", "यहाँ सिर्फ़ 24 नवंबर 2026 की तारीख़ वाले इनवॉइस जोड़े जा सकते हैं।")
-            : tr("An invoice dated 24 Nov 2026 goes in Thailand, not in Buy More.", "24 नवंबर 2026 का इनवॉइस थाईलैंड में जोड़ें, Buy More में नहीं।")
+            : tr("An invoice dated 24 Nov 2026 is for the Thailand scheme, not Buy More. Head office adds those.", "24 नवंबर 2026 का इनवॉइस थाईलैंड स्कीम का है, Buy More का नहीं। उसे हेड ऑफ़िस जोड़ता है।")
         : null;
     const ready = files.length > 0 && invoiceNo.trim() && invoiceDate && !wrongDate && total > 0 && !reading && extraReady;
 

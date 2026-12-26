@@ -863,6 +863,10 @@ const thailandSetsOf = (invoices: { status: string; thailand_sets: ThailandSets 
         .reduce((t, i) => ({ sportz: t.sportz + i.thailand_sets!.sportz, any: t.any + i.thailand_sets!.any }), { sportz: 0, any: 0 });
 
 /** The Thailand scheme for each of these stores that has an invoice in it; the others are left out. */
+/** Thailand scheme invoices are added by head office only; stores and distributors no longer add them (26 Dec 2026). */
+const THAILAND_ADD_BY_STORES = false;
+const THAILAND_ADMIN_ONLY = 'Thailand scheme invoices are added by head office only';
+
 async function thailandForStores(scheme: Scheme, storeIds: string[]) {
     const out = new Map<string, any>();
     if (!storeIds.length) return out;
@@ -3118,7 +3122,7 @@ export class SchemeController {
                             opted: Boolean(sm.option), option: sm.option, total: sm.total, month_label: latest?.label ?? null, month_points: latest?.points ?? 0,
                             free_sets: buy?.rewards ?? 0, approved_sets: buy?.eligibility.total ?? 0,
                             thailand: await thailandCard(s, store.id),
-                            can_add_thailand: s.status === 'published' && Boolean(sm.option),
+                            can_add_thailand: THAILAND_ADD_BY_STORES && s.status === 'published' && Boolean(sm.option),
                         },
                     });
                     continue;
@@ -3159,7 +3163,7 @@ export class SchemeController {
             }
             if (isSellMore(scheme.id)) {
                 const sm = await sellMoreForStore(scheme, store.id);
-                return res.json({ success: true, scheme: sellMoreVisible(scheme), joined: true, can_submit: false, sell_more: { ...sm, can_add_thailand: scheme.status === 'published' && Boolean(sm.option), thailand: (await thailandForStores(scheme, [store.id])).get(store.id) ?? null, only_option: store.is_franchise ? null : 'buy_more' } });
+                return res.json({ success: true, scheme: sellMoreVisible(scheme), joined: true, can_submit: false, sell_more: { ...sm, can_add_thailand: THAILAND_ADD_BY_STORES && scheme.status === 'published' && Boolean(sm.option), thailand: (await thailandForStores(scheme, [store.id])).get(store.id) ?? null, only_option: store.is_franchise ? null : 'buy_more' } });
             }
             if (scheme.settings.run === 'targets') {
                 const { eligibility: _e, ...visible } = scheme;
@@ -3284,6 +3288,7 @@ export class SchemeController {
     /** The Thailand scheme: an invoice of the offer date the store sends, on either option. Counts once head office approves it. */
     static async storeThailandInvoice(req: Request, res: Response) {
         try {
+            if (!THAILAND_ADD_BY_STORES) return res.status(403).json({ error: THAILAND_ADMIN_ONLY });
             const store = await myStore(req);
             if (!store) return res.status(404).json({ error: 'Store not found' });
             const scheme = await loadScheme(req.params.id);
@@ -3360,7 +3365,7 @@ export class SchemeController {
                     thailand: scheme.settings.option_banners?.thailand || null,
                 },
                 sell_more: sellMoreView,
-                can_add: mayAdd, can_add_thailand: mayAdd, stores,
+                can_add: mayAdd, can_add_thailand: THAILAND_ADD_BY_STORES && mayAdd, stores,
                 thailand_stores: sellMore.map((st: { store_id: string }) => ({ ...st, thailand: thailand.get(st.store_id) ?? null })), products: await seatCoverNames(scheme),
             });
         } catch (error: any) {
@@ -3411,6 +3416,7 @@ export class SchemeController {
             const scheme = await loadScheme(req.params.id);
             if (!dist || !scheme || !isSellMore(scheme.id) || scheme.status !== 'published') return res.status(404).json({ error: 'Scheme not found' });
             if (!(await distributorMayAdd(scheme.id, dist.id))) return res.status(403).json({ error: 'Head office has not let you add invoices for now' });
+            if (thailand && !THAILAND_ADD_BY_STORES) return res.status(403).json({ error: THAILAND_ADMIN_ONLY });
             const storeId = String(req.body?.store_id ?? '');
             const mine = await distributorStores(scheme, dist.id);
             if (thailand) mine.push(...await distributorStores(scheme, dist.id, 'sell_more'));
