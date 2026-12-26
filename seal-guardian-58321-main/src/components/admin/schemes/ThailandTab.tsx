@@ -10,7 +10,7 @@ import { cn, downloadCSV } from "@/lib/utils";
 import { SET_KINDS, type Sets } from "@/lib/buyMoreReader";
 import { SET_LABEL, setsLine, shortDay, stampDay, type AdminBuyMore, type AdminBuyMoreInvoice, type AdminThailandReward, type BuyMoreInvoice } from "@/lib/sellMore";
 import { ThailandRewards } from "./ThailandRewards";
-import { AdminAddInvoice, StoreInvoices, type Review } from "./BuyMoreTab";
+import { AdminAddInvoice, StoreInvoices, type EditDetails, type Review } from "./BuyMoreTab";
 
 /*
  * The Thailand scheme (invoices dated 24 Nov 2026). They all count in Buy More
@@ -101,6 +101,17 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
             return true;
         } catch (e) {
             toast({ title: "Could not update the invoice", description: getErrorMessage(e, "Try again"), variant: "destructive" });
+            return false;
+        }
+    };
+    const editDetails: EditDetails = async (inv, invoice_no, invoice_date) => {
+        try {
+            await api.put(`/schemes/admin/${schemeId}/buy-more/invoices/${inv.id}/details`, { invoice_no, invoice_date });
+            await load();
+            toast({ title: "Invoice changed" });
+            return true;
+        } catch (e) {
+            toast({ title: "Could not change the invoice", description: getErrorMessage(e, "Try again"), variant: "destructive" });
             return false;
         }
     };
@@ -260,7 +271,7 @@ export function ThailandTab({ schemeId, refreshKey }: { schemeId: string; refres
             {checking && (() => {
                 const list = d.invoices.filter(i => i.store_id === checking.store && i.track === view);
                 if (!list.length) return null;
-                return <StoreInvoices key={checking.store} store={list[0]} invoices={list.map(asReview)} startId={checking.id} onReview={review} onClose={() => setChecking(null)} thailand={view === "thailand"} />;
+                return <StoreInvoices key={checking.store} store={list[0]} invoices={list.map(asReview)} startId={checking.id} onReview={review} onEdit={editDetails} onClose={() => setChecking(null)} thailand={view === "thailand"} />;
             })()}
             {adding && (bm
                 ? <AdminAddInvoice thailand schemeId={schemeId} stores={bm.stores} products={bm.products ?? []} preset={null}

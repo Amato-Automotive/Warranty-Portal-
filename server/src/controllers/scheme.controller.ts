@@ -2104,6 +2104,46 @@ export class SchemeController {
     }
 
     /**
+     * Head office corrects an invoice's number or date (26 Dec 2026). The status
+     * and sets stay as they are. The new number must not already be on another of
+     * the store's invoices here or in another scheme; the date stays in the period.
+     */
+    static async adminBuyMoreInvoiceDetails(req: Request, res: Response) {
+        try {
+            const scheme = await loadScheme(req.params.id);
+            if (!scheme || !isSellMore(scheme.id)) return res.status(404).json({ error: 'Scheme not found' });
+            const [[inv]]: any = await db.execute('SELECT id, store_id, status, invoice_no, invoice_date, files FROM scheme_buy_invoices WHERE id = ? AND scheme_id = ?', [req.params.invoiceId, scheme.id]);
+            if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+            const invoice_no = String(req.body?.invoice_no ?? '').trim().slice(0, 60);
+            const invoice_date = String(req.body?.invoice_date ?? '').trim();
+            const wasDate = day(inv.invoice_date);
+            if (!invoice_no) return res.status(400).json({ error: 'Enter the invoice number' });
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(invoice_date)) return res.status(400).json({ error: 'Enter the invoice date' });
+            if (invoice_date < scheme.starts_on || invoice_date > scheme.ends_on) return res.status(400).json({ error: 'The invoice date is outside the program period' });
+            if (invoice_date > dayOf(new Date())) return res.status(400).json({ error: "The invoice date can't be in the future" });
+            const numberChanged = invoiceKey(invoice_no) !== invoiceKey(inv.invoice_no);
+            if (!numberChanged && invoice_no === inv.invoice_no && invoice_date === wasDate) return res.json({ success: true });
+            /* A rejected invoice doesn't hold its number, so only a live one is checked. */
+            if (numberChanged && inv.status !== 'rejected') {
+                const [others]: any = await db.execute("SELECT invoice_no, created_at FROM scheme_buy_invoices WHERE scheme_id = ? AND store_id = ? AND id <> ? AND status <> 'rejected'", [scheme.id, inv.store_id, inv.id]);
+                const same = others.find((r: any) => invoiceKey(r.invoice_no) === invoiceKey(invoice_no));
+                if (same) return res.status(400).json({ error: `Invoice ${invoice_no} was already sent on ${dayOf(same.created_at)}` });
+                const elsewhere = await inAnotherScheme('buy', String(inv.store_id), [invoice_no], []);
+                if (elsewhere) return res.status(400).json({ error: elsewhere });
+            }
+            await db.execute('UPDATE scheme_buy_invoices SET invoice_no = ?, invoice_date = ? WHERE id = ?', [invoice_no, invoice_date, inv.id]);
+            log(req, 'SCHEME_BUY_INVOICE_DETAILS_EDITED', scheme, {
+                invoice_id: inv.id, store_id: String(inv.store_id),
+                was: { invoice_no: inv.invoice_no, invoice_date: wasDate }, now: { invoice_no, invoice_date },
+            });
+            res.json({ success: true });
+        } catch (error: any) {
+            console.error('[Schemes] buy more invoice details:', error);
+            res.status(500).json({ error: 'Could not change the invoice' });
+        }
+    }
+
+    /**
      * Head office adds an invoice for a store on Option 2: the store sent it on
      * WhatsApp or by email, or a distributor handed it in. Same checks as a
      * store's own invoice (period, no future date, the same number or file only
