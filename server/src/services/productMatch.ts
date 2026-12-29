@@ -12,7 +12,7 @@
  * this is a pure function and should not need one to be exercised.
  */
 
-export const PRODUCTS = ['Seat Covers', 'Mats', 'Accessories'] as const;
+export const PRODUCTS = ['Seat Covers', 'Mats', 'Accessories', 'EV Accessories'] as const;
 export type Product = (typeof PRODUCTS)[number];
 
 const PRODUCT_PATTERNS: Array<[Product, RegExp]> = [
@@ -20,6 +20,8 @@ const PRODUCT_PATTERNS: Array<[Product, RegExp]> = [
     // looser mat pattern would otherwise claim it.
     ['Seat Covers', /seat\s*-?\s*covers?|seatcovers?|\bcovers?\b/i],
     ['Mats', /\bmats?\b|floor\s*mats?|car\s*mats?/i],
+    // EV before the plain line, which would otherwise claim "EV accessories" (29 Dec 2026).
+    ['EV Accessories', /\bev\b.*(accessor|\baccs?\b)|electric\s*vehicle/i],
     ['Accessories', /accessor|\baccs?\b/i],
 ];
 

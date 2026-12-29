@@ -492,6 +492,7 @@ const PRODUCT_STYLE: Record<string, string> = {
     "Seat Covers": "bg-orange-50 text-orange-700 border-orange-200",
     Mats: "bg-violet-50 text-violet-700 border-violet-200",
     Accessories: "bg-sky-50 text-sky-700 border-sky-200",
+    "EV Accessories": "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
 /**
@@ -1198,7 +1199,7 @@ export const AdminLeadsList = () => {
             label: "Product", value: product, set: setProduct,
             options: [
                 ["all", "Any"],
-                ...["Seat Covers", "Mats", "Accessories"].map(p => [p, p, counts?.product[p]] as [string, string, number?]),
+                ...["Seat Covers", "Mats", "Accessories", "EV Accessories"].map(p => [p, p, counts?.product[p]] as [string, string, number?]),
                 ["none", "Not given", counts?.product.none],
             ],
         },
@@ -2588,6 +2589,7 @@ export const AdminLeadsList = () => {
                                             <SelectItem value="Seat Covers">Seat Covers</SelectItem>
                                             <SelectItem value="Mats">Mats</SelectItem>
                                             <SelectItem value="Accessories">Accessories</SelectItem>
+                                            <SelectItem value="EV Accessories">EV Accessories</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>

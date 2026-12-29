@@ -9,7 +9,7 @@
 /* The channels and outcomes by default; Lead Management passes the admin's
    own lists (leadOptions), so a channel or outcome added there is charted. */
 export const CHART_CHANNELS = ['whatsapp', 'instagram', 'ivr', 'website', 'whatsapp_manual', 'instagram_dm', 'facebook_dm'];
-export const CHART_PRODUCTS = ['Seat Covers', 'Mats', 'Accessories'] as const;
+export const CHART_PRODUCTS = ['Seat Covers', 'Mats', 'Accessories', 'EV Accessories'] as const;
 export const FORWARD_KINDS = ['store', 'asm', 'distributor', 'support'] as const;
 export const REVIEW_OUTCOMES = [
     'follow_up', 'closed_won', 'closed_lost', 'no_response',

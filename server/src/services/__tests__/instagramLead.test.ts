@@ -248,6 +248,11 @@ describe('normaliseProduct', () => {
         ['Car Seat Covers', 'Seat Covers'],
         ['Car Mats', 'Mats'],
         ['Car Accessories', 'Accessories'],
+        // EV accessories are their own line (29 Dec 2026), not plain accessories.
+        ['EV Accessories', 'EV Accessories'],
+        ['ev accessories', 'EV Accessories'],
+        ['accessories for my electric vehicle', 'EV Accessories'],
+        ['Seat cover for EV', 'Seat Covers'],
 
         // Typed instead of tapped.
         ['seat cover', 'Seat Covers'],

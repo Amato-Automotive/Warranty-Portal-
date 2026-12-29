@@ -1684,7 +1684,7 @@ export class AsmController {
                 customers: customersIn(matching),
                 customers_total: customersIn(sourceBase),
                 stage: Object.fromEntries(LEAD_STAGES.map(s => [s, 0])),
-                product: { 'Seat Covers': 0, Mats: 0, Accessories: 0, none: 0 } as Record<string, number>,
+                product: { 'Seat Covers': 0, Mats: 0, Accessories: 0, 'EV Accessories': 0, none: 0 } as Record<string, number>,
                 channel: Object.fromEntries(leadLists.channels.map(c => [c, 0])) as Record<string, number>,
                 review_pending: matching.filter((r: any) => !r.review_status).length,
                 // The Vehicle pills: every other filter, not its own.

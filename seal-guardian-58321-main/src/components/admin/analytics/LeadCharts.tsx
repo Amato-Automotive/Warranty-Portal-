@@ -45,7 +45,7 @@ const channelsOf = (o: LeadOptions): Channel[] => o.channels.map(c => ({ key: c.
 const totalOf = (channels: Channel[], d: LeadChartsData["by_day"][number]) => channels.reduce((n, c) => n + (Number(d[c.key]) || 0), d.other);
 
 const PRODUCT_COLOR: Record<string, string> = {
-    "Seat Covers": "#ea580c", Mats: "#7c3aed", Accessories: "#0284c7", none: "#cbd5e1",
+    "Seat Covers": "#ea580c", Mats: "#7c3aed", Accessories: "#0284c7", "EV Accessories": "#059669", none: "#cbd5e1",
 };
 
 const WENT_TO_LABEL: Record<string, string> = {

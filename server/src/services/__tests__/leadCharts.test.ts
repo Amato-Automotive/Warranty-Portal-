@@ -20,9 +20,9 @@ describe('buildLeadCharts', () => {
         assert.deepEqual(c.by_day[1], { day: '2026-09-30', whatsapp: 1, instagram: 0, ivr: 1, website: 0, whatsapp_manual: 0, instagram_dm: 0, facebook_dm: 0, other: 1 });
     });
 
-    test('products always list all three plus "not given"', () => {
-        const c = buildLeadCharts([row({ product: 'Mats' }), row({ product: 'PPF' }), row({})]);
-        assert.deepEqual(c.product.map(p => [p.key, p.count]), [['Seat Covers', 0], ['Mats', 1], ['Accessories', 0], ['none', 2]]);
+    test('products always list all four plus "not given"', () => {
+        const c = buildLeadCharts([row({ product: 'Mats' }), row({ product: 'EV Accessories' }), row({ product: 'PPF' }), row({})]);
+        assert.deepEqual(c.product.map(p => [p.key, p.count]), [['Seat Covers', 0], ['Mats', 1], ['Accessories', 0], ['EV Accessories', 1], ['none', 2]]);
     });
 
     test('where it went: each kind once per lead, and "none" when nobody', () => {

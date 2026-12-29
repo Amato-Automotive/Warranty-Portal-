@@ -17,7 +17,7 @@ export interface AsmLead {
 export const phoneTail = (raw: string | null) => (raw || "").replace(/\D/g, "").slice(-10);
 
 /** Products arrive already labelled ("Seat Covers", "Mats", "Accessories"). */
-export const PRODUCTS = ["Seat Covers", "Mats", "Accessories"] as const;
+export const PRODUCTS = ["Seat Covers", "Mats", "Accessories", "EV Accessories"] as const;
 
 export const SOURCE_LABEL: Record<string, string> = {
     whatsapp: "WhatsApp", instagram: "Instagram", ivr: "Phone call", website: "Website", sheet: "Lead sheet",
