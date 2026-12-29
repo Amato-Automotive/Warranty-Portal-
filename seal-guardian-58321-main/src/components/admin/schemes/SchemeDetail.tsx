@@ -18,6 +18,7 @@ import { SellMoreProgram } from "./SellMoreProgram";
 import { PART_TITLE, SELL_MORE_SCHEME_ID, type ProgramPart } from "@/lib/sellMore";
 import { SchemeOverview } from "./SchemeOverview";
 import { ReviewQueue, type InvoiceOut } from "./ReviewQueue";
+import { BoardBills } from "./BoardBills";
 import { type AdminEntry as Entry, type AdminDetail as Detail, stateKey, stateLabel, istDay } from "./adminTypes";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, Check, X, Download, Loader2, Paperclip, Pencil, Send, Ban, Copy as CopyIcon, Plus, Trash2, Search, RefreshCw, FileSpreadsheet, FilePlus2, CalendarDays, Gift, ChevronRight } from "lucide-react";
@@ -93,6 +94,8 @@ export function SchemeDetail({ id, part, onBack, onEdit, onChanged, startOnRevie
     /* The entries list by day (all stores together) or by store, each store's days inside it. */
     const [groupBy, setGroupBy] = useState<"day" | "store">("day");
     const [openStores, setOpenStores] = useState<Set<string>>(new Set());
+    /* Leaderboard stores opened to show their bills. */
+    const [openBoard, setOpenBoard] = useState<Set<string>>(new Set());
     /* An entry sent to the review queue from the table opens there first. */
     const [queueStart, setQueueStart] = useState<string | null>(null);
     const [lf, setLf] = useState(LF_DEFAULT);
@@ -704,12 +707,21 @@ export function SchemeDetail({ id, part, onBack, onEdit, onChanged, startOnRevie
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
-                                        {board.map(r => (
-                                            <tr key={r.store_id}>
+                                        {board.map(r => {
+                                            const billsOpen = openBoard.has(r.store_id);
+                                            return (
+                                            <Fragment key={r.store_id}>
+                                            <tr className={cn(billsOpen && "bg-orange-50/40")}>
                                                 {hasScore && <td className="px-3 py-2.5 font-bold tabular-nums text-slate-700">#{r.rank}</td>}
                                                 <td className="px-3 py-2.5">
-                                                    <div className="font-semibold text-slate-800">{r.store_name}</div>
-                                                    <div className="text-xs text-slate-400">{[r.city, r.state].filter(Boolean).join(", ")}</div>
+                                                    <button type="button" className="flex items-start gap-1.5 text-left" aria-expanded={billsOpen}
+                                                        onClick={() => setOpenBoard(m => { const n = new Set(m); if (n.has(r.store_id)) n.delete(r.store_id); else n.add(r.store_id); return n; })}>
+                                                        <ChevronRight className={cn("mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform", billsOpen && "rotate-90")} />
+                                                        <span>
+                                                            <span className="block font-semibold text-slate-800 hover:text-orange-700">{r.store_name}</span>
+                                                            <span className="block text-xs text-slate-400">{[r.city, r.state].filter(Boolean).join(", ")}</span>
+                                                        </span>
+                                                    </button>
                                                 </td>
                                                 {hasScore && <td className="px-3 py-2.5 font-semibold tabular-nums">{r.score}</td>}
                                                 {s.clubs.length > 0 && <td className="px-3 py-2.5">{r.club ? <ClubBadge club={r.club} /> : <span className="text-slate-300">—</span>}</td>}
@@ -744,7 +756,18 @@ export function SchemeDetail({ id, part, onBack, onEdit, onChanged, startOnRevie
                                                         : r.dispatched_at ? <div className="text-[10px] text-slate-400 mt-0.5">since {formatDay(String(r.dispatched_at))}</div> : null}
                                                 </td>
                                             </tr>
-                                        ))}
+                                            {billsOpen && (
+                                                <tr className="bg-orange-50/40">
+                                                    <td colSpan={(hasScore ? 2 + boardMonths.length : 0) + (s.clubs.length > 0 ? 1 : 0) + 5} className="px-3 pb-3 pt-0">
+                                                        <BoardBills scheme={s}
+                                                            entries={data.entries.filter(e => e.store_id === r.store_id && e.status === "approved")}
+                                                            adjustments={data.adjustments.filter(a => a.store_id === r.store_id)} />
+                                                    </td>
+                                                </tr>
+                                            )}
+                                            </Fragment>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>
