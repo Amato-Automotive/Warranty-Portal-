@@ -1,4 +1,4 @@
-import { storeMatches } from "@/lib/storeSearch";
+import { filterStores } from "@/lib/storeSearch";
 import { StoreTypeTag } from "@/components/posm/StoreTypeTag";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Link2, Loader2, Search, Trash2 } from "lucide-react";
@@ -197,7 +197,7 @@ function Unlinked({ onChanged }: { onChanged: () => void }) {
     }, [linking, stores.length, toast]);
     const matches = useMemo(() => {
         const q = find.trim().toLowerCase();
-        return stores.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city])).slice(0, 8);
+        return filterStores(stores, q, s => [s.store_name, s.store_code, s.city]).slice(0, 8);
     }, [stores, find]);
     const link = async (storeId: string, name: string) => {
         if (!linking) return;
@@ -390,8 +390,7 @@ export function POSMHistory() {
 
     const rows = useMemo(() => {
         const term = q.trim().toLowerCase();
-        return (d?.stores ?? [])
-            .filter(s => storeMatches(term, [s.store_name, s.store_code, s.city, s.state, s.distributor, s.asm]))
+        return filterStores((d?.stores ?? []), term, s => [s.store_name, s.store_code, s.city, s.state, s.distributor, s.asm])
             .filter(s => filter === "all" ? true : filter === "unlinked" ? !s.linked : !s.linked ? false
                 : filter === "needs" ? s.summary.needs_approval : filter === "pending_over" ? (s.summary.frp.state === "pending_over" || s.summary.jacket.state === "pending_over")
                 : filter === "flagged" ? s.flagged > 0 : s.summary.approval === filter)

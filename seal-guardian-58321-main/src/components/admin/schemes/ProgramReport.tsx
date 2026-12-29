@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn, downloadCSV } from "@/lib/utils";
-import { storeMatches } from "@/lib/storeSearch";
+import { filterStores } from "@/lib/storeSearch";
 import { PART_TITLE, shortDay, stampDay, type ProgramPart } from "@/lib/sellMore";
 import type { Sets } from "@/lib/buyMoreReader";
 import { saveProgram, setProgramFileTag, when, type Row, type SheetPart } from "./programWorkbook";
@@ -217,7 +217,7 @@ function CompareView({ r, q, open, exp }: { r: Report; q: string; open: (id: str
     const [scheme, setScheme] = useState<"all" | SoldLine["scheme"]>("all");
     const [by, setBy] = useState<"series" | "product">("series");
     const all = useMemo(() => focRows(r), [r]);
-    const found = all.filter(x => storeMatches(q, [x.s.store_name, x.s.store_code, x.s.city, x.s.state]));
+    const found = filterStores(all, q, x => [x.s.store_name, x.s.store_code, x.s.city, x.s.state]);
     const lines = productLines(found, by).filter(l => scheme === "all" || l.scheme === scheme);
     const order: SoldLine["scheme"][] = ["buy_more", "thailand", "sell_more"];
     const shown = order.filter(k => scheme === "all" || k === scheme);
@@ -300,7 +300,7 @@ function CompareView({ r, q, open, exp }: { r: Report; q: string; open: (id: str
 function SellView({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
     const { months, tiers } = r.sell;
     const tier = (id: string | null) => tiers.find(t => t.id === id)?.name ?? "";
-    const rows = r.sell.stores.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]))
+    const rows = filterStores(r.sell.stores, q, s => [s.store_name, s.store_code, s.city, s.state])
         .map(s => ({ s, total: months.reduce((n, m) => n + (s.months[m.key]?.calculated ?? 0), 0) })).sort((a, b) => b.total - a.total);
     const got = (m: SellMonth, label: string) => m.earned_sets
         ? `${label}: ${m.earned_sets} set${m.earned_sets === 1 ? "" : "s"} 2 Row Amaze (${m.reward === "sent" ? "given" : m.reward === "requested" ? "asked, waiting" : "not asked yet"})`
@@ -383,7 +383,7 @@ function SellView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
 function BuyView({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
     const [show, setShow] = useState<"all" | "free" | "changed" | "asked">("all");
     const [openRow, setOpenRow] = useState<string | null>(null);
-    const rows = r.buy.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state, ...invOf(r, s.store_id, "buy_more").map(i => i.invoice_no)]))
+    const rows = filterStores(r.buy, q, s => [s.store_name, s.store_code, s.city, s.state, ...invOf(r, s.store_id, "buy_more").map(i => i.invoice_no)])
         .filter(s => show === "all" || (show === "free" ? s.new.free > 0 : show === "changed" ? s.new.free !== s.old.free : s.requested > 0))
         .sort((a, b) => (b.new.free - b.old.free) - (a.new.free - a.old.free) || b.new.free - a.new.free || tot(b.available) - tot(a.available));
     const add = (f: (s: BuyStore) => number) => sumOf(rows, f);
@@ -469,7 +469,7 @@ function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
     const [show, setShow] = useState<"all" | "yes" | "no" | "both">("all");
     const [openRow, setOpenRow] = useState<string | null>(null);
     const group = (s: ThaiStore) => (s.option === "sell_more" ? "Thailand + Sell More" : s.buy_more_invoices ? "Thailand + Buy More" : "Thailand only");
-    const rows = r.thailand.filter(s => storeMatches(q, [s.store_name, s.store_code, s.city, s.state, ...invOf(r, s.store_id, "thailand").map(i => i.invoice_no)]))
+    const rows = filterStores(r.thailand, q, s => [s.store_name, s.store_code, s.city, s.state, ...invOf(r, s.store_id, "thailand").map(i => i.invoice_no)])
         .filter(s => show === "all" || (show === "yes" ? s.qualifications > 0 : show === "no" ? !s.qualifications : group(s) !== "Thailand only"))
         .sort((a, b) => b.qualifications - a.qualifications || (b.sportz + b.any) - (a.sportz + a.any));
     const reward = (s: ThaiStore) => [
@@ -531,7 +531,8 @@ function ThaiView({ r, q, open, exp }: { r: Report; q: string; open: (id: string
 
 function Leaders({ r, q, open }: { r: Report; q: string; open: (id: string) => void }) {
     const [shown, setShown] = useState<string | null>(null);
-    const m = (s: { store_name: string; store_code: string | null; city: string | null; state: string | null }) => storeMatches(q, [s.store_name, s.store_code, s.city, s.state]);
+    const hits = new Set(filterStores<{ store_id: string; store_name: string; store_code: string | null; city: string | null; state: string | null }>([...r.sell.stores, ...r.buy, ...r.thailand], q, s => [s.store_name, s.store_code, s.city, s.state]).map(s => s.store_id));
+    const m = (s: { store_id: string }) => hits.has(s.store_id);
     const sell = r.sell.stores.map(s => ({ s, v: r.sell.months.reduce((n, mm) => n + (s.months[mm.key]?.calculated ?? 0), 0) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
     const buy = r.buy.map(s => ({ s, v: tot(s.approved), f: s.new.free })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
     const thai = r.thailand.map(s => ({ s, v: s.sportz + s.any, f: s.qualifications })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
@@ -567,7 +568,7 @@ function Leaders({ r, q, open }: { r: Report; q: string; open: (id: string) => v
 function Invoices({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => void; exp: (f: () => void) => void }) {
     const [track, setTrack] = useState<"all" | "buy_more" | "thailand">("all");
     const [status, setStatus] = useState<"all" | Invoice["status"]>("all");
-    const rows = r.invoices.filter(i => (track === "all" || i.track === track) && (status === "all" || i.status === status) && storeMatches(q, [i.store_name, i.store_code, i.city, i.state, i.invoice_no]));
+    const rows = filterStores(r.invoices.filter(i => (track === "all" || i.track === track) && (status === "all" || i.status === status)), q, i => [i.store_name, i.store_code, i.city, i.state, i.invoice_no]);
     const setsIn = (list: Invoice[]) => {
         const buy = list.filter(i => i.track !== "thailand"), thai = list.filter(i => i.track === "thailand");
         return [buy.length && `Buy More ${num(sumOf(buy, i => tot(i.sets)))}`, thai.length && `Thailand ${num(sumOf(thai, i => (i.thailand_sets ? i.thailand_sets.sportz + i.thailand_sets.any : 0)))}`].filter(Boolean).join(" · ");
@@ -621,7 +622,7 @@ function Who({ r, q, open, exp }: { r: Report; q: string; open: (id: string) => 
     const groups = [...new Set(all.map(x => x.g))].sort((a, b) => all.filter(x => x.g === b).length - all.filter(x => x.g === a).length);
     const [g, setG] = useState("all");
     const [openRow, setOpenRow] = useState<string | null>(null);
-    const rows = all.filter(x => (g === "all" || x.g === g) && storeMatches(q, [x.s.store_name, x.s.store_code, x.s.city, x.s.state])).sort((a, b) => a.s.store_name.localeCompare(b.s.store_name));
+    const rows = filterStores(all.filter(x => g === "all" || x.g === g), q, x => [x.s.store_name, x.s.store_code, x.s.city, x.s.state]).sort((a, b) => a.s.store_name.localeCompare(b.s.store_name));
     exp(() => saveProgram("who_is_in_what", [{ name: "Stores", rows: rows.map(({ s, g: gg }) => ({ ...who(r, s.store_id), Type: s.type ?? "", "Option in portal": OPTION[s.option ?? ""] ?? "Not chosen", "Takes part in": gg, Invoices: invOf(r, s.store_id).length })) }]));
     return (
         <div className="space-y-3">

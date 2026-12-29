@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { storeMatches } from "@/lib/storeSearch";
+import { filterStores } from "@/lib/storeSearch";
 
 /**
  * Admin › Old Warranties: which store each old store name went to (By
@@ -98,7 +98,7 @@ function PlaceDialog({ group, title, allowNone, onClose, onPlaced }: { group: Gr
             .map((v: any) => ({ id: String(v.vendor_details_id ?? v.id), name: String(v.store_name ?? "").trim(), code: v.store_code ?? null, city: v.city ?? null }))
             .filter((v: PickStore) => v.name).sort((a: PickStore, b: PickStore) => a.name.localeCompare(b.name)))).catch(() => setStores([]));
     }, []);
-    const list = useMemo(() => (q.trim() ? (stores ?? []).filter(s => storeMatches(q.trim().toLowerCase(), [s.name, s.code, s.city])).slice(0, 30) : []), [stores, q]);
+    const list = useMemo(() => (q.trim() ? filterStores((stores ?? []), q.trim().toLowerCase(), s => [s.name, s.code, s.city]).slice(0, 30) : []), [stores, q]);
     const place = async (storeId: string | null, name: string) => {
         setBusy(true);
         try {

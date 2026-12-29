@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn, formatToIST } from "@/lib/utils";
-import { storeMatches } from "@/lib/storeSearch";
+import { filterStores, storeMatches } from "@/lib/storeSearch";
 import { STATUS_LABEL, type Brand, type PosmItem, type PosmLine, type Usage } from "@/lib/posm";
 import { POSMShop, requestForm } from "./POSMShop";
 
@@ -85,7 +85,7 @@ export function DistributorPOSM() {
 
     const list = useMemo(() => (rows ?? []).filter(r => (only === "all" || !DONE.has(r.status || "open"))
         && (!q.trim() || storeMatches(q.trim().toLowerCase(), [r.store_name, r.ticket_id, r.city]))), [rows, only, q]);
-    const pickList = useMemo(() => (stores ?? []).filter(s => !pickQ.trim() || storeMatches(pickQ.trim().toLowerCase(), [s.store_name, s.store_code, s.city])), [stores, pickQ]);
+    const pickList = useMemo(() => filterStores((stores ?? []), pickQ.trim().toLowerCase(), s => [s.store_name, s.store_code, s.city]), [stores, pickQ]);
 
     if (!rows) return <div className="flex justify-center rounded-2xl border border-gray-100 bg-white p-10"><Loader2 className="h-6 w-6 animate-spin text-brand-orange" /></div>;
     const openCount = rows.filter(r => !DONE.has(r.status || "open")).length;

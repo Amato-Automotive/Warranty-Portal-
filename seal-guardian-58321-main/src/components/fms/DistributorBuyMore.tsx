@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Gift, Loader2, Plane, Plus, Search, Sparkles, TrendingUp } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { storeMatches } from "@/lib/storeSearch";
+import { filterStores } from "@/lib/storeSearch";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -114,7 +114,7 @@ export function DistributorBuyMore({ openOther }: { children?: ReactNode; openOt
     const inThailand = thailandStores.filter(s => s.thailand);
     const readyStores = d.stores.filter(s => s.eligibility.split.free > 0);
     /* From 3 letters, spelled loosely. */
-    const named = find.trim().length >= 3 ? d.stores.filter(s => storeMatches(find, [s.store_name, s.store_code, s.city, s.state])) : d.stores;
+    const named = find.trim().length >= 3 ? filterStores(d.stores, find, s => [s.store_name, s.store_code, s.city, s.state]) : d.stores;
     const listed = named.filter(s => only === "all" || (only === "ready" ? s.eligibility.split.free > 0 : pendingOf(s) > 0));
     const showStores = (f: typeof only) => { setOnly(f); setFind(""); setTab("stores"); };
 
@@ -416,7 +416,7 @@ function OtherScheme({ id, onBack }: { id: string; onBack: () => void }) {
     if (!data) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>;
     const s = data.scheme;
     const joined = data.stores.filter(x => x.joined);
-    const shown = find.trim().length >= 3 ? data.stores.filter(x => storeMatches(find, [x.store_name, x.store_code, x.city])) : data.stores;
+    const shown = find.trim().length >= 3 ? filterStores(data.stores, find, x => [x.store_name, x.store_code, x.city]) : data.stores;
     const nextOpen = data.next_window ? new Date(data.next_window.start).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : null;
     const startAdd = (st?: OtherStore) => { if (st) setAdding(st); else { setPick(""); setPicking(true); } };
 

@@ -1,4 +1,4 @@
-import { storeMatches } from "@/lib/storeSearch";
+import { filterStores } from "@/lib/storeSearch";
 import { DistributorTag } from "@/components/ui/DistributorTag";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
@@ -270,7 +270,7 @@ export function AdminAddInvoice({ schemeId, stores, products, preset, onClose, o
     const dists = store?.distributor_list ?? [];
     const matches = useMemo(() => {
         const term = find.trim().toLowerCase();
-        return stores.filter(s => storeMatches(term, [s.store_name, s.store_code, s.city, s.state]))
+        return filterStores(stores, term, s => [s.store_name, s.store_code, s.city, s.state])
             .sort((a, b) => a.store_name.localeCompare(b.store_name)).slice(0, 8);
     }, [stores, find]);
     const pick = (id: string | null) => { setStoreId(id); setFrom(""); setFind(""); };
@@ -771,7 +771,7 @@ function StorePicker({ stores, counts, value, onChange, listAll = false, placeho
     /* `listAll`: a short list (stores with waiting invoices) shows in full before anything is typed. */
     const listing = term.length >= 3 || (listAll && !term);
     const matches = listing
-        ? stores.filter(s => !term || storeMatches(term, [s.store_name, s.store_code, s.city]))
+        ? filterStores(stores, term, s => [s.store_name, s.store_code, s.city])
             .sort((a, b) => (counts.get(b.store_id) ?? 0) - (counts.get(a.store_id) ?? 0) || a.store_name.localeCompare(b.store_name)).slice(0, listAll ? 200 : 8)
         : [];
     if (chosen) return (
@@ -834,7 +834,7 @@ export function BuyMoreTab({ schemeId, refreshKey }: { schemeId: string; refresh
 
     const stores = useMemo(() => {
         const term = q.trim().toLowerCase();
-        return (d?.stores ?? []).filter(s => storeMatches(term, [s.store_name, s.store_code, s.city, s.state]))
+        return filterStores((d?.stores ?? []), term, s => [s.store_name, s.store_code, s.city, s.state])
             .sort((a, b) => b.requests - a.requests || b.eligibility.total - a.eligibility.total || a.store_name.localeCompare(b.store_name));
     }, [d, q]);
 
