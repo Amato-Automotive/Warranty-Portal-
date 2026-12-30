@@ -1,4 +1,5 @@
-﻿import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+﻿import { byCategoryOrder, shopCategories } from "@/lib/categoryOrder";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useB2BCart, type CartItem } from '@/contexts/B2BCartContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
@@ -381,7 +382,8 @@ const B2BOrderManagement: React.FC = () => {
         const effectiveBrand = selectedBrand || franchiseProfile?.allowed_brands;
         const params = (effectiveBrand === 'AF' || effectiveBrand === 'AC') ? `?brand=${effectiveBrand}` : '';
         const res = await api.get(`/catalog/categories${params}`);
-        const cats = res.data.success ? res.data.categories : [];
+        // Retired materials (Reviera) are not offered to stores.
+        const cats: Category[] = res.data.success ? shopCategories(res.data.categories as Category[]) : [];
         setAllCategories(cats);
       } catch (err) {
         console.error("Failed to load category hierarchy:", err);
@@ -892,7 +894,7 @@ const B2BOrderManagement: React.FC = () => {
     const groups: { parentId: string | null; parentName: string; children: { id: string; name: string }[] }[] = [];
     // First add parents that have children
     parentGroupIds.forEach(pid => {
-      const children = all.filter(c => c.parentId === pid).sort((a, b) => a.name.localeCompare(b.name));
+      const children = all.filter(c => c.parentId === pid).sort(byCategoryOrder);
       if (children.length) {
         const parentName = children[0].parentName || pid;
         groups.push({ parentId: pid, parentName, children: children.map(c => ({ id: c.id, name: c.name })) });

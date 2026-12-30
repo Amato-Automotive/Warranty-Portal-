@@ -1,3 +1,4 @@
+import { shopCategories } from "@/lib/categoryOrder";
 import api from './api';
 
 // Types matching backend response
@@ -60,7 +61,7 @@ export async function fetchCategories(): Promise<Category[]> {
     try {
         const res = await api.get('/catalog/categories');
         if (res.data.success) {
-            categoriesCache = res.data.categories;
+            categoriesCache = shopCategories(res.data.categories);
             return categoriesCache;
         }
     } catch (error) {

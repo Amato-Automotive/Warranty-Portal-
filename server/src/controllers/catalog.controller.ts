@@ -1,3 +1,4 @@
+import { byCategoryOrder } from '../utils/categoryOrder.js';
 import { Request, Response } from 'express';
 import db from '../config/database.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -34,6 +35,8 @@ export class CatalogController {
                 categories = rows;
             }
 
+            // Seat cover materials in their own order (Vellora, Doble, Signature, Emporio), the rest A–Z.
+            categories = [...categories].sort(byCategoryOrder);
             res.json({
                 success: true,
                 categories: categories.map((c: any) => ({

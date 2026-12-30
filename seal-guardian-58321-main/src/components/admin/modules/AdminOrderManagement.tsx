@@ -1,3 +1,4 @@
+import { byCategoryOrder } from "@/lib/categoryOrder";
 import { useState, useEffect } from "react";
 import api, { getErrorMessage } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -252,7 +253,7 @@ export const AdminOrderManagement = () => {
     const getChildCategories = (parentId: string | null) =>
         allCategories
             .filter(c => (c.parentId ?? null) === parentId)
-            .sort((a, b) => a.name.localeCompare(b.name));
+            .sort(byCategoryOrder);
 
     const renderCategoryNode = (cat: Category, level: number) => {
         const children = getChildCategories(cat.id);
