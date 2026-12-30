@@ -366,7 +366,7 @@ class GrievanceController {
                 return res.status(401).json({ success: false, error: 'Unauthorized' });
             }
 
-            const { department, departmentDetails, category, subject, description, franchiseId } = req.body;
+            const { department, departmentDetails, category, subject, description, franchiseId, raisedAs } = req.body;
 
             // Only an admin or the store's ASM may name a store; a vendor
             // session is always scoped to its own, so it can never target
@@ -414,7 +414,7 @@ class GrievanceController {
                     [asmOwn ? asmOwn.id : franchiseId, asmOwn ? asmOwn.id : franchiseId]
                 )
                 : await db.execute(
-                    'SELECT id, store_name, store_email as email, user_id FROM vendor_details WHERE user_id = ?',
+                    'SELECT id, store_name, store_email as email, user_id, is_distributor, is_franchise FROM vendor_details WHERE user_id = ?',
                     [userId]
                 );
 
@@ -426,6 +426,12 @@ class GrievanceController {
             }
 
             const vendor = vendorRows[0];
+            // Raised from the distributor side (30 Dec 2026): a distributor-only
+            // login always; a store that is both only when signed in as
+            // Distributor (the portal sends raisedAs). Still a store-kind
+            // grievance (source_type 'franchise'), tagged by who raised it.
+            const asDistributor = !onBehalf && Boolean(vendor.is_distributor)
+                && (!Number(vendor.is_franchise ?? 1) || raisedAs === 'distributor');
             const ticketId = await this.generateTicketId(category);
 
             // Auto-Assignment Mapping
@@ -441,7 +447,7 @@ class GrievanceController {
                 [
                     ticketId,
                     onBehalf ? (vendor.user_id || userId) : userId,
-                    actingAsAdmin ? 'admin' : actingAsAsm ? 'asm' : 'franchise',
+                    actingAsAdmin ? 'admin' : actingAsAsm ? 'asm' : asDistributor ? 'distributor' : 'franchise',
                     userId,
                     department ? department.toLowerCase() : null,
                     departmentDetails || null,

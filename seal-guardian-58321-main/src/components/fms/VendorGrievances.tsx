@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2, RefreshCw, MessageSquare, AlertCircle, CheckCircle, Clock, Users, Building2, Package, Receipt, Store, Wrench, ShieldCheck, HelpCircle, Paperclip, Plus, X, Upload, Factory, Truck, UserCheck, Eye, Box, Monitor, ArrowRight } from "lucide-react";
 import { Pagination } from "./Pagination";
 import { WarrantySpecSheet } from "@/components/warranty/WarrantySpecSheet";
+import { useB2BCart } from "@/contexts/B2BCartContext";
 
 interface Grievance {
     id: number;
@@ -96,6 +97,9 @@ const FALLBACK_CATEGORIES = [
 const VendorGrievances = ({ onOpenClaims }: { onOpenClaims?: () => void } = {}) => {
     const { toast } = useToast();
     const [claimsNotice, setClaimsNotice] = useState(Boolean(onOpenClaims));
+    // Signed in on the distributor side: the complaint is tagged as the distributor's.
+    const { isDistributor, isFranchise } = useB2BCart();
+    const distributorSide = isDistributor && !isFranchise;
     const [grievances, setGrievances] = useState<Grievance[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedGrievance, setSelectedGrievance] = useState<Grievance | null>(null);
@@ -196,7 +200,7 @@ const VendorGrievances = ({ onOpenClaims }: { onOpenClaims?: () => void } = {}) 
 
     const handleSubmitGrievance = async (draft: GrievanceDraft) => {
         try {
-            const response = await api.post('/grievance/franchise', grievancePayload(draft));
+            const response = await api.post('/grievance/franchise', grievancePayload(draft, distributorSide ? { raisedAs: 'distributor' } : {}));
             if (!response.data.success) return false;
             toast({
                 title: "Complaint Submitted",

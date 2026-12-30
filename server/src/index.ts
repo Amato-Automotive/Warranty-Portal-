@@ -285,6 +285,21 @@ async function runMigrations() {
       }
     }
 
+    // A complaint raised from the distributor side is tagged 'distributor' (30 Dec 2026;
+    // applied to the live table by hand that day, so this only matters for another DB).
+    {
+      const [col]: any = await pool.query(
+        `SELECT COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS def FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'grievances' AND COLUMN_NAME = 'created_by_role'`
+      );
+      const type: string = col[0]?.type || '';
+      if (type.startsWith('enum(') && !type.includes("'distributor'")) {
+        const def = col[0].def != null ? ` DEFAULT ${pool.escape(col[0].def)}` : '';
+        await pool.query(`ALTER TABLE grievances MODIFY created_by_role ${type.slice(0, -1)},'distributor') ${col[0].nullable === 'YES' ? 'NULL' : 'NOT NULL'}${def}`);
+        console.log("✅ Migration: grievances.created_by_role now accepts 'distributor'.");
+      }
+    }
+
     // The photo an ASM puts on their own profile. NULL shows initials.
     const [asmPhotoCol]: any = await pool.query("SHOW COLUMNS FROM asms LIKE 'photo_url'");
     if (asmPhotoCol.length === 0) {

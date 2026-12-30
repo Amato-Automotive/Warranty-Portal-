@@ -51,7 +51,7 @@ interface Grievance {
     franchise_address?: string;
     franchise_city?: string;
     source_type?: 'customer' | 'franchise';
-    created_by_role?: 'customer' | 'franchise' | 'admin' | 'asm';
+    created_by_role?: 'customer' | 'franchise' | 'admin' | 'asm' | 'distributor';
     created_by_name?: string | null;
     department?: string;
     department_details?: string;
@@ -233,7 +233,7 @@ export const AdminGrievances = () => {
         if (originFilter !== "all") {
             result = result.filter(g =>
                 originFilter === "franchise"
-                    ? g.created_by_role !== "admin" && g.created_by_role !== "asm"
+                    ? g.created_by_role !== "admin" && g.created_by_role !== "asm" && g.created_by_role !== "distributor"
                     : g.created_by_role === originFilter
             );
         }
@@ -445,7 +445,7 @@ export const AdminGrievances = () => {
                 `"${catLabel(g.category)}"`,
                 `"${g.subject.replace(/"/g, '""')}"`,
                 `"${g.status.replace("_", " ")}"`,
-                `"${g.created_by_role === 'admin' ? 'Admin (on behalf)' : g.created_by_role === 'asm' ? 'ASM (on behalf)' : 'Franchise'}"`,
+                `"${g.created_by_role === 'admin' ? 'Admin (on behalf)' : g.created_by_role === 'asm' ? 'ASM (on behalf)' : g.created_by_role === 'distributor' ? 'Distributor' : 'Franchise'}"`,
                 `"${(g.created_by_name || "").replace(/"/g, '""')}"`,
                 `"${g.assigned_to || 'Unassigned'}"`,
                 `"${g.updated_at ? formatToIST(g.updated_at) : (g.status_updated_at ? formatToIST(g.status_updated_at) : formatToIST(g.created_at))}"`
@@ -593,6 +593,7 @@ export const AdminGrievances = () => {
                                             <SelectItem value="all">Anyone</SelectItem>
                                             <SelectItem value="franchise">By franchise</SelectItem>
                                             <SelectItem value="asm">By ASM</SelectItem>
+                                            <SelectItem value="distributor">By distributor</SelectItem>
                                             <SelectItem value="admin">By admin</SelectItem>
                                         </SelectContent>
                                     </Select>
@@ -668,6 +669,11 @@ export const AdminGrievances = () => {
                                                 {g.created_by_role === 'asm' && (
                                                     <span className="mt-1 w-max text-[9px] font-black uppercase tracking-wider text-sky-700 bg-sky-50 border border-sky-100 px-1.5 py-0.5 rounded">
                                                         By ASM
+                                                    </span>
+                                                )}
+                                                {g.created_by_role === 'distributor' && (
+                                                    <span className="mt-1 w-max text-[9px] font-black uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                                        By distributor
                                                     </span>
                                                 )}
                                             </div>
@@ -763,6 +769,10 @@ export const AdminGrievances = () => {
                                                                 className="text-[9px] font-black uppercase tracking-wider text-sky-700 bg-sky-50 border border-sky-100 px-1.5 py-0.5 rounded"
                                                             >
                                                                 By ASM
+                                                            </span>
+                                                        ) : g.created_by_role === 'distributor' ? (
+                                                            <span className="text-[9px] font-black uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                                                By distributor
                                                             </span>
                                                         ) : (
                                                             <span className="text-[9px] font-black uppercase tracking-wider text-slate-500 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
@@ -895,6 +905,10 @@ export const AdminGrievances = () => {
                                         ) : selectedGrievance.created_by_role === 'asm' ? (
                                             <span className="text-sky-700">
                                                 {selectedGrievance.created_by_name || "the ASM"} (ASM, on the store's behalf)
+                                            </span>
+                                        ) : selectedGrievance.created_by_role === 'distributor' ? (
+                                            <span className="text-amber-700">
+                                                {selectedGrievance.created_by_name || selectedGrievance.customer_name} (distributor)
                                             </span>
                                         ) : (
                                             <span className="text-slate-700">
