@@ -14,6 +14,8 @@ const rank = (id: string) => {
 export const byCategoryOrder = (a: { id: string; name: string }, b: { id: string; name: string }) =>
     rank(a.id) - rank(b.id) || String(a.name ?? '').localeCompare(String(b.name ?? ''));
 
-/** Materials no longer made (Reviera, 30 Dec 2026): hidden from stores' shop; admin still lists them. */
-export const RETIRED_CATEGORIES = ['riviera'];
+/** Materials not offered (30 Dec 2026): Reviera for both brands, and Emporio for
+ *  Autocruze, which makes only Vellora and Signature. Hidden from stores' shop;
+ *  admin still lists them. */
+export const RETIRED_CATEGORIES = ['riviera', 'riviera-ac', 'emporio-ac'];
 export const shopCategories = <T extends { id: string }>(cats: T[]): T[] => cats.filter(c => !RETIRED_CATEGORIES.includes(c.id));
