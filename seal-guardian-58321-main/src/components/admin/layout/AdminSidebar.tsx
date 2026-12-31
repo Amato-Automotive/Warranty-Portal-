@@ -9,6 +9,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { ADMIN_MENU_GROUPS, canSeeAdminModule, type AdminModule } from "./adminModules";
 import { useAdminAttention } from "./useAdminAttention";
+import { useMyTabs } from "./useMyTabs";
 import { Button } from "@/components/ui/button";
 import {
     Tooltip,
@@ -105,6 +106,7 @@ export const SidebarContent = ({
     // Work nobody has picked up yet. This used to count unread notifications
     // of type 'grievance' — a type the server never sends, so it never showed.
     const attention = useAdminAttention();
+    const myTabs = useMyTabs();
 
     const countFor = (id: AdminModule): number =>
         (id === 'grievances' ? attention.grievances
@@ -127,6 +129,13 @@ export const SidebarContent = ({
                 .map(item => ({ ...item, count: countFor(item.id), badge: badgeText(countFor(item.id)) }))
         }))
         .filter(group => group.items.length > 0);
+    /* "Frequently used" (30 Dec 2026): this admin's own most used tabs, just below Overview. The tabs stay in their own groups too. */
+    const visible = new Map(menuGroups.flatMap(g => g.items).map(i => [i.id, i]));
+    const frequent = myTabs.map(id => visible.get(id as AdminModule)).filter((i): i is NonNullable<typeof i> => Boolean(i));
+    if (frequent.length) {
+        const at = menuGroups.findIndex(g => g.label === "Overview");
+        menuGroups.splice(at + 1, 0, { label: "Frequently used", items: frequent });
+    }
 
     return (
         <TooltipProvider>
@@ -165,7 +174,7 @@ export const SidebarContent = ({
                 {/* Nav Items - Always scrollable now */}
                 <nav className={cn("flex-1 px-4 py-8 overflow-y-auto custom-scrollbar", isCollapsed ? "space-y-10" : "space-y-4")}>
                     {menuGroups.map((group) => (
-                        <div key={group.label} className="space-y-2">
+                        <div key={group.label} className={cn("space-y-2", group.label === "Frequently used" && !isCollapsed && "rounded-2xl bg-orange-50/50 py-2")}>
                             {/* Every group is always open: its heading is a label, not a toggle. */}
                             {!isCollapsed && (
                                 <h2 className="px-4 py-1 min-w-0 truncate whitespace-nowrap text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 animate-in-fade">

@@ -96,10 +96,29 @@ export async function storeActivity(storeIds: string[], userIds: string[], days:
     return out;
 }
 
+/**
+ * Each store's warranties (30 Dec 2026), all of them: by status, this month and
+ * the last `days`. The same counting as the admin home page (every registration,
+ * by the store it carries), so the depots add up to the home page's total.
+ */
+export interface WarrantyCounts { total: number; approved: number; pending: number; pending_store: number; rejected: number; this_month: number; recent: number }
+export const NO_WARRANTIES: WarrantyCounts = { total: 0, approved: 0, pending: 0, pending_store: 0, rejected: 0, this_month: 0, recent: 0 };
+export async function storeWarranties(storeIds: string[], days: number): Promise<Map<string, WarrantyCounts>> {
+    const out = new Map<string, WarrantyCounts>();
+    if (!storeIds.length) return out;
+    const [rows]: any = await db.query(
+        `SELECT vendor_details_id s, COUNT(*) total, SUM(status = 'validated') approved, SUM(status = 'pending') pending,
+                SUM(status = 'pending_vendor') pending_store, SUM(status = 'rejected') rejected,
+                SUM(created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) this_month, SUM(created_at >= NOW() - INTERVAL ${Math.round(days)} DAY) recent
+           FROM warranty_registrations WHERE vendor_details_id IN (?) GROUP BY 1`, [storeIds]);
+    for (const r of rows) out.set(String(r.s), { total: n(r.total), approved: n(r.approved), pending: n(r.pending), pending_store: n(r.pending_store), rejected: n(r.rejected), this_month: n(r.this_month), recent: n(r.recent) });
+    return out;
+}
+
 export interface NetStore {
     store_id: string; user_id: string; code: string | null; name: string; city: string | null; state: string | null;
     brands: string | null; asm_id: string | null; asm: string | null; active: boolean;
-    own: boolean; seat_cover: boolean; scope: string; also: string[]; activity: Activity;
+    own: boolean; seat_cover: boolean; scope: string; also: string[]; activity: Activity; /** Head office only. */ warranty?: WarrantyCounts;
     /** The other lines ticked on this link (EV / PPF, …). */
     lines: string[];
 }
@@ -142,7 +161,7 @@ async function distributorsWithStores(opts: { depotId?: string; days: number }):
     const ticked = new Map<string, string[]>();
     for (const t of ticks) { const k = `${t.u}|${t.d}`; ticked.set(k, [...(ticked.get(k) ?? []), String(t.line)]); }
     const storeIds = [...new Set<string>(links.map((l: any) => String(l.store_id)))];
-    const act = await storeActivity(storeIds, userIds, opts.days, opts.depotId ? ids : undefined);
+    const [act, wc] = await Promise.all([storeActivity(storeIds, userIds, opts.days, opts.depotId ? ids : undefined), opts.depotId ? null : storeWarranties(storeIds, opts.days)]);
     return ds.map((d: any) => ({
         id: String(d.id), name: String(d.name), city: d.city ?? null, state: d.state ?? null, brands: d.allowed_brands ?? null,
         login: Boolean(d.profile_id), phone: d.phone_number ? String(d.phone_number) : null, depot_id: d.depot_id ?? null,
@@ -155,6 +174,7 @@ async function distributorsWithStores(opts: { depotId?: string; days: number }):
             lines: (ticked.get(`${l.user_id}|${d.id}`) ?? []).sort(),
             also: (names.get(String(l.user_id)) ?? []).filter(x => x !== String(d.name)),
             activity: act.get(String(l.store_id)) ?? { ...EMPTY },
+            ...(wc ? { warranty: wc.get(String(l.store_id)) ?? { ...NO_WARRANTIES } } : {}),
         })).sort((a: NetStore, b: NetStore) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name)),
     }));
 }
@@ -180,7 +200,8 @@ export async function adminNetwork(days = activityDays()) {
             AND NOT EXISTS (SELECT 1 FROM distributors d WHERE d.profile_id = vd.user_id)
           ORDER BY vd.store_name`
     );
-    const act = await storeActivity(loose.map((r: any) => String(r.store_id)), loose.map((r: any) => String(r.user_id)), days);
+    const looseIds = loose.map((r: any) => String(r.store_id));
+    const [act, wc] = await Promise.all([storeActivity(looseIds, loose.map((r: any) => String(r.user_id)), days), storeWarranties(looseIds, days)]);
     return {
         days,
         depots: list.map((d: any) => ({ ...d, logins: users.filter((u: any) => u.depot_id === d.id).map((u: any) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, active: Boolean(u.is_active) })) })),
@@ -191,6 +212,7 @@ export async function adminNetwork(days = activityDays()) {
             email: r.store_email || null, phone: r.phone_number || null,
             active: !(r.is_active === 0 || r.is_active === false || r.is_active === '0'),
             activity: act.get(String(r.store_id)) ?? { ...EMPTY },
+            warranty: wc.get(String(r.store_id)) ?? { ...NO_WARRANTIES },
         })),
         asms: asms.map((a: any) => ({ id: String(a.id), name: String(a.name) })),
         lines,

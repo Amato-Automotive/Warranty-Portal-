@@ -195,12 +195,15 @@ export class AdminController {
                         SELECT p.name AS customer_name, p.email, p.phone_number
                         FROM profiles p
                         JOIN user_roles ur ON ur.user_id = p.id AND ur.role = 'customer'
-                        WHERE p.email NOT IN (
-                            SELECT vendor_profile.email
+                        -- NOT EXISTS, not NOT IN (30 Dec 2026): two stores have no email, and
+                        -- NOT IN against a list with a NULL left only the 23 guests counted.
+                        WHERE NOT EXISTS (
+                            SELECT 1
                             FROM profiles vendor_profile
                             JOIN user_roles vendor_role
                               ON vendor_role.user_id = vendor_profile.id
                              AND vendor_role.role = 'vendor'
+                            WHERE vendor_profile.email = p.email
                         )
 
                         UNION

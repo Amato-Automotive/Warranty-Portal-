@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import { Router } from 'express';
+
 import { StoreRatingsController } from '../controllers/storeRatings.controller.js';
 import { AdminController } from '../controllers/admin.controller.js';
 import { VendorTabCountsController } from '../controllers/vendorTabCounts.controller.js';
@@ -12,6 +13,7 @@ import { signalAdminAttentionOnSuccess as signalAttention } from '../services/ad
 import type { Request, Response, NextFunction } from 'express';
 import { activityOverview, storeActivity, trackingSince } from '../services/portalActivity.service.js';
 import { DistributorStoresController } from '../controllers/distributorStores.controller.js';
+import { countTab, myTabs } from '../services/adminTabs.service.js';
 
 const router = Router();
 const adminAuth = [authenticateToken, requireRole('admin')];
@@ -42,6 +44,15 @@ const handleAdminImageUpload = (req: Request, res: Response, next: NextFunction)
 
 // Dashboard
 router.get('/stats', ...adminAuth, requirePermission('overview', 'read'), AdminController.getDashboardStats);
+
+// Each admin's own frequently used tabs (30 Dec 2026): no permission needed, only their own.
+router.get('/my-tabs', ...adminAuth, async (req: any, res: Response) => {
+    try { res.json({ tabs: await myTabs(String(req.user.id)) }); } catch { res.json({ tabs: [] }); }
+});
+router.post('/my-tabs', ...adminAuth, async (req: any, res: Response) => {
+    try { await countTab(String(req.user.id), req.body?.tab); } catch { /* a missed count is fine */ }
+    res.json({ ok: true });
+});
 
 // Vendors (Franchises)
 router.get('/vendors', ...adminAuth, requirePermission('vendors', 'read'), AdminController.getAllVendors);

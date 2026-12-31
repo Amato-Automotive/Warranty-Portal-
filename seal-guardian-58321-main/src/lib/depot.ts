@@ -9,6 +9,13 @@ export const ACTIVITY: { key: keyof Activity; label: string; one: string }[] = [
     { key: "scheme_entries", label: "Scheme entries", one: "scheme entry" },
     { key: "orders", label: "Orders", one: "order" },
 ];
+/** A store's warranties, all of them, by status (30 Dec 2026); `recent` = the last `days` of the network. */
+export interface WarrantyCounts { total: number; approved: number; pending: number; pending_store: number; rejected: number; this_month: number; recent: number }
+export const addWarranties = (list: { warranty?: WarrantyCounts }[]): WarrantyCounts => {
+    const t: WarrantyCounts = { total: 0, approved: 0, pending: 0, pending_store: 0, rejected: 0, this_month: 0, recent: 0 };
+    for (const x of list) for (const k of Object.keys(t) as (keyof WarrantyCounts)[]) t[k] += x.warranty?.[k] ?? 0;
+    return t;
+};
 export const emptyActivity = (): Activity => ({ warranties: 0, claims: 0, posm: 0, buy_more: 0, scheme_entries: 0, orders: 0 });
 export const addActivity = (list: { activity: Activity }[]): Activity => {
     const t = emptyActivity();
@@ -21,7 +28,7 @@ export const activityText = (a: Activity) =>
 export interface NetStore {
     store_id: string; user_id: string; code: string | null; name: string; city: string | null; state: string | null;
     brands: string | null; asm_id: string | null; asm: string | null; active: boolean;
-    own: boolean; seat_cover: boolean; scope: string; also: string[]; activity: Activity;
+    own: boolean; seat_cover: boolean; scope: string; also: string[]; activity: Activity; warranty?: WarrantyCounts;
     /** The other lines ticked on this link (EV / PPF, …); seat covers are seat_cover. */
     lines?: string[];
 }

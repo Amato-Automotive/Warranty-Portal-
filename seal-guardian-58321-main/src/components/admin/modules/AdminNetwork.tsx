@@ -10,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import api, { getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
-    ACTIVITY, addActivity, num, place, shortDate, taskKind, uniqueStores,
+    ACTIVITY, addActivity, addWarranties, num, place, shortDate, taskKind, uniqueStores, type WarrantyCounts,
     type Depot, type DepotTask, type LooseStore, type NetDistributor, type Network,
 } from "@/lib/depot";
 
@@ -89,6 +89,40 @@ const Num = ({ v, label }: { v: number; label: string }) => (
     </div>
 );
 
+/** Warranties of these stores (30 Dec 2026): all registered, by status, with this month and the network's last days. */
+const WarrantyStats = ({ w, days }: { w: WarrantyCounts; days: number }) => {
+    const share = (v: number) => (w.total ? `${Math.round((v / w.total) * 1000) / 10}%` : "");
+    const parts: { label: string; v: number; tone: string }[] = [
+        { label: "Approved", v: w.approved, tone: "text-emerald-700" },
+        { label: "Pending (head office)", v: w.pending, tone: "text-amber-700" },
+        { label: "Pending (store)", v: w.pending_store, tone: "text-amber-700" },
+        { label: "Rejected", v: w.rejected, tone: "text-rose-700" },
+    ];
+    return (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-sm text-slate-600"><span className="text-2xl font-bold tabular-nums text-slate-900">{num(w.total)}</span> warranties registered</p>
+                <p className="text-xs text-slate-500 tabular-nums">This month {num(w.this_month)} · Last {days} days {num(w.recent)}</p>
+            </div>
+            {w.total > 0 && (
+                <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-slate-200" aria-hidden>
+                    <div className="bg-emerald-500" style={{ width: share(w.approved) }} />
+                    <div className="bg-amber-400" style={{ width: share(w.pending + w.pending_store) }} />
+                    <div className="bg-rose-500" style={{ width: share(w.rejected) }} />
+                </div>
+            )}
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+                {parts.map(p => (
+                    <div key={p.label}>
+                        <p className={cn("text-base font-bold tabular-nums", p.v ? p.tone : "text-slate-300")}>{num(p.v)}</p>
+                        <p className="text-[11px] text-slate-500">{p.label}{p.v ? ` · ${share(p.v)}` : ""}</p>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+};
+
 const selectCls = "h-9 rounded-md border border-slate-200 bg-white px-2 text-sm";
 
 /* ---------- Depots ---------- */
@@ -142,17 +176,16 @@ const DepotsTab = ({ net, onSaved, onFail }: { net: Network } & Done) => {
                 {columns.map(c => {
                     const all = net.distributors.filter(d => (d.depot_id ?? null) === c.id);
                     const list = all.filter(shown).sort((a, b) => b.stores.length - a.stores.length);
-                    const a = addActivity(uniqueStores(all));
                     return (
                         <section key={c.id} className="rounded-xl border border-slate-200 bg-white">
                             <div className="p-4 border-b border-slate-100">
                                 <h2 className="text-lg font-bold text-slate-900">{c.name}</h2>
                                 {c.city && <p className="text-sm text-slate-500">{c.city}</p>}
-                                <div className="grid grid-cols-3 gap-2 mt-3">
+                                <div className="grid grid-cols-2 gap-2 mt-3">
                                     <Num v={all.length} label="Distributors" />
                                     <Num v={uniqueStores(all).length} label="Stores" />
-                                    <Num v={a.warranties} label="Warranties" />
                                 </div>
+                                <WarrantyStats w={addWarranties(uniqueStores(all))} days={net.days} />
                             </div>
                             <div className="divide-y divide-slate-100">
                                 {list.map(d => (
@@ -201,6 +234,7 @@ const DistributorSheet = ({ net, d, onClose, onDepot, onLine }: { net: Network; 
                             {net.depots.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                         </select>
                     </div>
+                    <WarrantyStats w={addWarranties(d.stores)} days={net.days} />
                     <p className="text-xs text-slate-500 mt-5 mb-2">Last {net.days} days</p>
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                         <Num v={d.stores.length} label="Stores" />
@@ -211,7 +245,7 @@ const DistributorSheet = ({ net, d, onClose, onDepot, onLine }: { net: Network; 
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b">
                                 <th className="px-3 py-2 font-semibold">Store</th><th className="px-3 py-2 font-semibold">Supplies</th><th className="px-3 py-2 font-semibold">ASM</th>
-                                <th className="px-3 py-2 font-semibold text-right">Warranties</th><th className="px-3 py-2 font-semibold text-right">Claims</th>
+                                <th className="px-3 py-2 font-semibold text-right">Warranties (all)</th><th className="px-3 py-2 font-semibold text-right">Pending</th><th className="px-3 py-2 font-semibold text-right">Claims, {net.days} days</th>
                             </tr></thead>
                             <tbody className="divide-y divide-slate-100">
                                 {d.stores.map(s => (
@@ -242,7 +276,8 @@ const DistributorSheet = ({ net, d, onClose, onDepot, onLine }: { net: Network; 
                                             )}
                                         </td>
                                         <td className="px-3 py-2">{s.asm ?? <span className="text-amber-700 font-medium">No ASM</span>}</td>
-                                        <td className={cn("px-3 py-2 text-right tabular-nums", !s.activity.warranties && "text-slate-300")}>{num(s.activity.warranties)}</td>
+                                        <td className={cn("px-3 py-2 text-right tabular-nums", !s.warranty?.total && "text-slate-300")}>{num(s.warranty?.total ?? 0)}</td>
+                                        <td className={cn("px-3 py-2 text-right tabular-nums", (s.warranty?.pending ?? 0) + (s.warranty?.pending_store ?? 0) ? "text-amber-700" : "text-slate-300")}>{num((s.warranty?.pending ?? 0) + (s.warranty?.pending_store ?? 0))}</td>
                                         <td className={cn("px-3 py-2 text-right tabular-nums", !s.activity.claims && "text-slate-300")}>{num(s.activity.claims)}</td>
                                     </tr>
                                 ))}

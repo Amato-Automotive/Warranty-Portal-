@@ -9,6 +9,7 @@ import { Loader2, GraduationCap } from "lucide-react";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 
 import { AdminCommandPalette } from "../AdminCommandPalette";
+import { countTab } from "./useMyTabs";
 
 // Modules load only when selected. This keeps the overview from downloading every
 // management screen (and their dependencies) before it can render.
@@ -71,6 +72,8 @@ export const AdminLayout = () => {
     // Guard: non-super-admins cannot navigate to the 'admins' module
     const setActiveModule = (module: AdminModule) => {
         if (module === 'admins' && !user?.isSuperAdmin) return;
+        // Counted for this admin's "Frequently used" list in the sidebar.
+        if (module !== activeModule) countTab(module);
         setActiveModuleRaw(module);
     };
 
