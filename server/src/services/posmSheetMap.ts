@@ -196,3 +196,18 @@ export function decide(sheet: string, portal: string, lastSheet: string, lastPor
     if (sheetEdit && sheet !== portal) return { toPortal: sheet, clash: false };
     return { clash: false };
 }
+
+/**
+ * Whether a line's stored snapshot already says what this sync would write.
+ * MySQL returns JSON keys in its own order, so fields are compared by name; a
+ * field missing on one side is a difference (it still has to be saved once).
+ */
+export function sameSnapshot(was: unknown, now: { s: object; p: object }): boolean {
+    const old = was as { s?: Record<string, unknown>; p?: Record<string, unknown> } | null;
+    if (!old?.s || !old?.p) return false;
+    const next = JSON.parse(JSON.stringify(now)) as { s: Record<string, unknown>; p: Record<string, unknown> };
+    return ([[old.s, next.s], [old.p, next.p]] as const).every(([a, b]) => {
+        const keys = Object.keys(b);
+        return keys.length === Object.keys(a).length && keys.every(k => k in a && a[k] === b[k]);
+    });
+}

@@ -6,7 +6,7 @@ import {
 } from './posmSheetSync.service.js';
 import {
     NOIDA_COLUMNS, NOIDA_ITEM_COLUMNS, PLANT_COLUMNS, PORTAL_ID_HEADER, PORTAL_NOTE_HEADER, columnsOf, noidaDate, plantDate, qtyOf, readSheetDate,
-    statusFromNoida, statusFromPlant, statusToPlant, decide, portalNote, type NoteRequest,
+    statusFromNoida, statusFromPlant, statusToPlant, decide, portalNote, sameSnapshot, type NoteRequest,
 } from './posmSheetMap.js';
 import { syncDispatchToRequest } from './posmSync.service.js';
 
@@ -368,6 +368,8 @@ async function syncPlantTab(tab: { title: string; id: number }, depot: (typeof P
         if (dry) continue;
         const snap = { s: nextS, p: nextP };
         const sets = Object.entries(toPortal).map(([f, v]) => [f, f === 'qty' ? (Number(v) || Number(l.qty)) : (v === '' ? null : v)] as const);
+        /* Nothing changed on either side since the last sync: the row is not rewritten (it filled MySQL's logs every 5 minutes). */
+        if (!sets.length && sameSnapshot(json(l.sheet_snapshot, null), snap)) continue;
         await db.execute(
             `UPDATE posm_dispatch_history SET ${sets.map(([f]) => `${f} = ?`).concat(['sheet_snapshot = ?', 'sheet_synced_at = NOW()']).join(', ')}
                 ${toPortal.status && toPortal.status !== l.status ? ', status_changed_on = CURDATE(), updated_by = NULL' : ''} WHERE id = ?`,
@@ -561,6 +563,7 @@ async function syncNoidaTab(tab: { title: string; id: number }, w: Writer, dry: 
             if (ch && !ch.qty) { await db.execute('UPDATE posm_dispatch_history SET deleted_at = NOW(), updated_by = NULL WHERE id = ?', [l.id]); continue; }
             const qtyNow = ch ? ch.qty : Number(l.qty);
             const snap = { s: { ...nextS, qty: String(sheetQtyAfter[l.item] ?? 0) }, p: { ...nextP, qty: String(qtyNow) } };
+            if (!sets.length && !ch && sameSnapshot(json(l.sheet_snapshot, null), snap)) continue; // unchanged: not rewritten
             await db.execute(
                 `UPDATE posm_dispatch_history SET ${sets.map(([f]) => `${f} = ?`).concat(['qty = ?', 'sheet_snapshot = ?', 'sheet_synced_at = NOW()']).join(', ')}
                     ${toPortal.status && toPortal.status !== l.status ? ', status_changed_on = CURDATE(), updated_by = NULL' : ''} WHERE id = ?`,

@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { columnsOf, designFit, noidaDate, plantDate, qtyOf, readSheetDate, statusFromNoida, statusFromPlant, statusToPlant, words, PLANT_COLUMNS } from '../posmSheetMap.js';
+import { columnsOf, designFit, noidaDate, plantDate, qtyOf, readSheetDate, statusFromNoida, statusFromPlant, statusToPlant, sameSnapshot, words, PLANT_COLUMNS } from '../posmSheetMap.js';
 
 describe('the plant and Noida sheets', () => {
     test('columns are found by header, however spaced or cased', () => {
@@ -65,5 +65,21 @@ describe('two-way sync: what moves where', () => {
     });
     test('a sheet edit back to what the portal already has moves nothing', () => {
         assert.deepEqual(decide('Trackon', 'Trackon', 'TRACKON', 'Trackon'), { clash: false });
+    });
+});
+
+describe('an unchanged line is not rewritten', () => {
+    const now = { s: { status: 'WIP', qty: '2' }, p: { status: 'WIP', qty: '2' } };
+    test('the same values are the same, whatever order MySQL returns the keys in', () => {
+        assert.equal(sameSnapshot({ p: { qty: '2', status: 'WIP' }, s: { qty: '2', status: 'WIP' } }, now), true);
+    });
+    test('a change on either side is saved', () => {
+        assert.equal(sameSnapshot({ ...now, s: { status: 'WIP', qty: '3' } }, now), false);
+        assert.equal(sameSnapshot({ ...now, p: { status: 'Dispatched', qty: '2' } }, now), false);
+    });
+    test('no snapshot yet, or one without a newly synced field, is saved', () => {
+        assert.equal(sameSnapshot(null, now), false);
+        assert.equal(sameSnapshot({ s: { status: 'WIP' }, p: { status: 'WIP' } }, now), false);
+        assert.equal(sameSnapshot({ s: { ...now.s, old: '' }, p: now.p }, now), false);
     });
 });
