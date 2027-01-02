@@ -345,18 +345,35 @@ const PRODUCT_BRAND = `COALESCE(
       WHERE c.raised_via <> 'sheet' AND LOWER(TRIM(p.name)) = LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.product_name')))) LIMIT 1))`;
 /** The brand of the claim's linked store or distributor. Needs `vd` joined on the claim's store. */
 const STORE_BRAND = `CASE vd.allowed_brands WHEN 'AC' THEN 'AC' WHEN 'AF' THEN 'AF' WHEN 'AFAC' THEN 'AFAC' END`;
+/**
+ * A claim's depot. A sheet row carries its own (the sheet's DEPOT NAME). A
+ * claim raised on the portal takes its store's: the depot of the store's
+ * distributor, the seat cover one first, or of the distributor whose own
+ * store it is. Named as the sheet names them, so each depot is one entry.
+ */
+const DEPOT = `CASE WHEN c.raised_via = 'sheet' THEN JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.depot')) ELSE
+    (SELECT CASE dp.id WHEN 'janak' THEN 'JANAK DEPOT' WHEN 'united' THEN 'UNITED LDHN DEPOT' ELSE UPPER(dp.name) END
+       FROM vendor_details sv
+       JOIN distributors sd ON sd.profile_id = sv.user_id OR sd.id IN (SELECT fd.distributor_id FROM franchise_distributors fd WHERE fd.franchise_user_id = sv.user_id)
+       JOIN depots dp ON dp.id = sd.depot_id
+       LEFT JOIN franchise_distributors sf ON sf.franchise_user_id = sv.user_id AND sf.distributor_id = sd.id
+      WHERE sv.id = c.store_id
+      ORDER BY sf.supplies_sam DESC, sd.name LIMIT 1) END`;
 /** The brand of a sheet row's depot, when a store on the portal goes by that name. */
 const DEPOT_BRAND = `(SELECT CASE v.allowed_brands WHEN 'AC' THEN 'AC' WHEN 'AF' THEN 'AF' WHEN 'AFAC' THEN 'AFAC' END FROM vendor_details v
     WHERE LOWER(TRIM(v.store_name)) = LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.depot')))) LIMIT 1)`;
 /** A claim's brand, for the admin's filter: its design's first, else its store's. */
 const CLAIM_BRAND = `COALESCE(${PRODUCT_BRAND}, ${STORE_BRAND})`;
 /** What the admin's screens show of them. */
-const BRAND_COLUMNS = `${PRODUCT_BRAND} AS product_brand, ${STORE_BRAND} AS store_brand, ${DEPOT_BRAND} AS depot_brand`;
+const BRAND_COLUMNS = `${PRODUCT_BRAND} AS product_brand, ${STORE_BRAND} AS store_brand, ${DEPOT_BRAND} AS depot_brand, ${DEPOT} AS depot_name`;
+
+/** The claim's snapshot with its depot filled in, for the screens (never saved). */
+const withDepot = (snapshot: any, depot: string | null | undefined) => ({ ...(snapshot ?? {}), depot: depot && depot !== 'null' ? depot : null });
 
 const SEARCH_TEXT = `CONCAT_WS(' ', c.claim_no, c.warranty_uid, vd.store_name, c.problem, c.description,
     JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.customer_name')), JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.customer_phone')),
     JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.registration_number')), JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.product_name')),
-    JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.fitted_store')), JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.depot')),
+    JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.fitted_store')), ${DEPOT},
     JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.car')), JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.foc_note')),
     JSON_UNQUOTE(JSON_EXTRACT(c.vehicle, '$.make')), JSON_UNQUOTE(JSON_EXTRACT(c.vehicle, '$.model')),
     JSON_UNQUOTE(JSON_EXTRACT(c.vehicle, '$.major_colour')), JSON_UNQUOTE(JSON_EXTRACT(c.vehicle, '$.minor_colour')),
@@ -1038,8 +1055,8 @@ export default class ClaimsController {
                 /* The franchise page: every claim placed on the store, the plant sheet's included. */
                 where.push('c.store_id = ?'); params.push(store);
             } else if (store) { where.push("c.store_id = ? AND c.raised_via <> 'sheet'"); params.push(store); }
-            // The depot a sheet row came through (the sheet's DEPOT NAME).
-            if (depot) { where.push("JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.depot')) = ?"); params.push(depot); }
+            // The depot: the sheet's DEPOT NAME, or the store's for a portal claim.
+            if (depot) { where.push(`${DEPOT} = ?`); params.push(depot); }
             if (brand === 'AF' || brand === 'AC' || brand === 'AFAC') { where.push(`${CLAIM_BRAND} = ?`); params.push(brand); }
             if (DATE_ONLY.test(from)) { where.push('DATE(c.created_at) >= ?'); params.push(from); }
             if (DATE_ONLY.test(to)) { where.push('DATE(c.created_at) <= ?'); params.push(to); }
@@ -1075,13 +1092,13 @@ export default class ClaimsController {
             const stores = st.map((r: any) => ({ value: r.id ?? `name:${r.name}`, name: r.name, n: Number(r.n), portal: Boolean(r.id) }));
             // The depots to filter by, with how many claims each.
             const [dp]: any = await db.execute(
-                `SELECT JSON_UNQUOTE(JSON_EXTRACT(c.snapshot, '$.depot')) AS name, COUNT(*) AS n
+                `SELECT ${DEPOT} AS name, COUNT(*) AS n
                    FROM warranty_claims c GROUP BY name HAVING name IS NOT NULL AND name <> '' AND name <> 'null' ORDER BY name`);
             const depots = dp.map((r: any) => ({ value: String(r.name), name: String(r.name), n: Number(r.n) }));
             const who = whoOf(req);
             return ok(res, {
                 /* The list never shows the timeline (the claim's own page loads it), so it is left out: about an eighth of the payload. */
-                claims: cs.map(fromRow).map((c: any) => { const { history: _h, ...rest } = view(c, who) as any; return rest; }), counts, stores, depots,
+                claims: cs.map(fromRow).map((c: any) => { const { history: _h, depot_name, ...rest } = view(c, who) as any; return { ...rest, snapshot: withDepot(rest.snapshot, depot_name) }; }), counts, stores, depots,
                 total: Object.entries(counts).reduce((a, [k, v]) => (k === 'change' ? a : a + v), 0),
                 rights: who.rights ?? [],
             });
@@ -1106,6 +1123,7 @@ export default class ClaimsController {
             const [[b]]: any = await db.execute(
                 `SELECT ${BRAND_COLUMNS} FROM warranty_claims c LEFT JOIN vendor_details vd ON vd.id = c.store_id WHERE c.id = ?`, [c.id]);
             out.product_brand = b?.product_brand ?? null; out.store_brand = b?.store_brand ?? null; out.depot_brand = b?.depot_brand ?? null;
+            if (who.actor !== 'customer') out.snapshot = withDepot(out.snapshot, b?.depot_name);
             out.store_name = s[0]?.store_name ?? null;
             out.store_city = s[0]?.city ?? null;
             out.store_phone = s[0]?.phone ?? null;
